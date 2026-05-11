@@ -33,5 +33,5 @@
 - [Completeness](completeness.md)
 
 ---
-- [Index Sampling](index-sampling.md)
+
 - [Sum Check](sum-check.md)

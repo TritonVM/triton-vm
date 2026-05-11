@@ -355,15 +355,15 @@ where
 
     /// The [`ArithmeticDomain`] to [low-degree extend] into.
     /// The larger of the [`quotient_domain`](ProverDomains::quotient) and the
-    /// [`fri_domain`](ProverDomains::fri).
+    /// [domain for the low-degree test](ProverDomains::ldt).
     ///
     /// [low-degree extend]: Self::maybe_low_degree_extend_all_columns_into
     fn evaluation_domain(&self) -> ArithmeticDomain {
         let domains = self.domains();
-        if domains.quotient.len() > domains.fri.len() {
+        if domains.quotient.len() > domains.ldt.len() {
             domains.quotient
         } else {
-            domains.fri
+            domains.ldt
         }
     }
 
@@ -445,7 +445,7 @@ where
     /// [reserved](LdeMemory::reserve) ahead of time. In that case, the
     /// resulting low-degree extended columns can be accessed using
     /// [`quotient_domain_table`][table] and
-    /// [`fri_domain_table`][Self::fri_domain_table]. Does nothing if no memory
+    /// [`ldt_domain_table`][Self::ldt_domain_table]. Does nothing if no memory
     /// was reserved.
     ///
     /// [table]: Self::quotient_domain_table
@@ -551,14 +551,14 @@ where
             .unwrap_or_else(|| WorkingTable::new(num_rows, Self::NUM_COLUMNS))
     }
 
-    /// Return the FRI domain view of the cached low-degree-extended table, if
+    /// Return the low-degree test domain view of the cached low-degree-extended table, if
     /// any.
     ///
     /// This method cannot be implemented generically on the trait because it
     /// returns a pointer to an array and that array has to live somewhere;
     /// it cannot live on stack and from the trait implementation we cannot
     /// access the implementing object's fields.
-    fn fri_domain_table(&self) -> Option<ArrayView2<'_, Self::Field>>;
+    fn ldt_domain_table(&self) -> Option<ArrayView2<'_, Self::Field>>;
 
     /// Get one row of the table at an arbitrary index.
     ///
@@ -778,11 +778,11 @@ where
         (self.domains().trace.len() + max_num_trace_randomizers).saturating_sub(1)
     }
 
-    /// Compute a Merkle tree of the FRI domain table. Every row gives one leaf
+    /// Compute a Merkle tree of the low-degree test domain table. Every row gives one leaf
     /// in the tree.
     fn merkle_tree(&mut self) -> MerkleTree {
         profiler!(start "leafs");
-        let hashed_rows = self.hash_all_fri_domain_rows();
+        let hashed_rows = self.hash_all_ldt_domain_rows();
         profiler!(stop "leafs");
 
         profiler!(start "Merkle tree" ("hash"));
@@ -792,27 +792,27 @@ where
         merkle_tree
     }
 
-    fn hash_all_fri_domain_rows(&mut self) -> Vec<Digest> {
-        if let Some(fri_domain_table) = self.fri_domain_table() {
+    fn hash_all_ldt_domain_rows(&mut self) -> Vec<Digest> {
+        if let Some(ldt_domain_table) = self.ldt_domain_table() {
             profiler!(start "hash rows" ("hash"));
-            let all_digests = Self::hash_rows_of_column_major_table(fri_domain_table);
+            let all_digests = Self::hash_rows_of_column_major_table(ldt_domain_table);
             profiler!(stop "hash rows");
 
             return all_digests;
         }
 
         // Now knowing that the low-degree extensions are not cached, hash the
-        // FRI domain's rows coset by coset. Every coset is as long as the trace
+        // low-degree test domain's rows coset by coset. Every coset is as long as the trace
         // domain, and all columns are low-degree extended onto it at once,
         // which allows hashing the coset's rows in their entirety. Hence, the
         // additional memory is one table the size of the trace table,
         // independent of the number of threads.
         let domains = self.domains();
         let trace_domain = domains.trace;
-        let fri_domain = domains.fri;
+        let ldt_domain = domains.ldt;
         let num_rows = trace_domain.len();
-        let num_cosets = fri_domain.len() / num_rows;
-        assert_eq!(fri_domain.len(), num_cosets * num_rows);
+        let num_cosets = ldt_domain.len() / num_rows;
+        assert_eq!(ldt_domain.len(), num_cosets * num_rows);
 
         profiler!(start "fetch trace randomizers");
         let randomizers = (0..Self::NUM_COLUMNS)
@@ -834,22 +834,22 @@ where
         let num_rows_u64 = u64::try_from(num_rows).unwrap();
         // Every coset overwrites the entire table.
         let mut coset_table = self.working_table().table;
-        let mut all_digests = vec![Digest::default(); fri_domain.len()];
+        let mut all_digests = vec![Digest::default(); ldt_domain.len()];
 
         // The coset that is hashed last stays in the working table. The
-        // first coset of the FRI domain is also one of the cosets the
+        // first coset of the low-degree test domain is also one of the cosets the
         // quotient is computed on, which saves evaluating the columns there
         // a second time.
         let last_coset_index = 0;
         for coset_index in (1..num_cosets).chain([last_coset_index]) {
             // The coset's points are `coset_offset · trace_generator^i`.
             let coset_offset =
-                fri_domain.offset() * fri_domain.generator().mod_pow(coset_index as u64);
+                ldt_domain.offset() * ldt_domain.generator().mod_pow(coset_index as u64);
             let coset = ArithmeticDomain::of_length(num_rows)
                 .unwrap()
                 .with_offset(coset_offset);
             debug_assert_eq!(
-                fri_domain.generator().mod_pow(num_cosets as u64),
+                ldt_domain.generator().mod_pow(num_cosets as u64),
                 coset.generator()
             );
 
@@ -893,7 +893,7 @@ where
 
         // Computing the quotient needs a table like this, too.
         let last_coset_offset =
-            fri_domain.offset() * fri_domain.generator().mod_pow(last_coset_index as u64);
+            ldt_domain.offset() * ldt_domain.generator().mod_pow(last_coset_index as u64);
         self.keep_working_table(WorkingTable {
             table: coset_table,
             coset_offset: Some(last_coset_offset),
@@ -919,7 +919,7 @@ where
             .par_chunks_mut(ROWS_PER_CHUNK)
             .zip(table.axis_chunks_iter(ROW_AXIS, ROWS_PER_CHUNK))
             .for_each(|(digests, rows)| {
-                // The FRI domain table can be a strided view of a longer
+                // The low-degree test domain table can be a strided view of a longer
                 // table. Then, the chunk's columns are not contiguous and have
                 // to be gathered first.
                 let gathered_rows;
@@ -1028,22 +1028,22 @@ where
     /// # Panics
     ///
     /// Panics if any of the requested indices is out of range; that is, larger
-    /// than `min(self.fri_domain().length, u32::MAX)`.
+    /// than `min(self.domains().ldt.len(), u32::MAX)`.
     fn reveal_rows(&self, row_indices: &[usize]) -> Vec<Vec<Self::Field>> {
-        if let Some(fri_domain_table) = self.fri_domain_table() {
+        if let Some(ldt_domain_table) = self.ldt_domain_table() {
             // the cache already contains the requested information
             return row_indices
                 .iter()
-                .map(|&row_idx| fri_domain_table.row(row_idx).to_vec())
+                .map(|&row_idx| ldt_domain_table.row(row_idx).to_vec())
                 .collect();
         }
 
         profiler!(start "recompute rows");
-        // obtain the evaluation points from the FRI domain
+        // obtain the evaluation points from the low-degree test domain
         let domains = self.domains();
         let indeterminates = row_indices
             .par_iter()
-            .map(|&i| domains.fri.value(u32::try_from(i).unwrap()))
+            .map(|&i| domains.ldt.value(u32::try_from(i).unwrap()))
             .map(Self::Field::from)
             .collect::<Vec<_>>();
 
@@ -1263,11 +1263,11 @@ impl MasterTable for MasterMainTable {
         self.working_table = Some(working_table);
     }
 
-    fn fri_domain_table(&self) -> Option<ArrayView2<'_, BFieldElement>> {
+    fn ldt_domain_table(&self) -> Option<ArrayView2<'_, BFieldElement>> {
         let table = self.low_degree_extended_table.as_ref()?;
         let nrows = table.nrows();
-        if nrows > self.domains.fri.len() {
-            let unit_step = nrows / self.domains.fri.len();
+        if nrows > self.domains.ldt.len() {
+            let unit_step = nrows / self.domains.ldt.len();
             Some(table.slice(s![0..nrows;unit_step, ..]))
         } else {
             Some(table.view())
@@ -1342,11 +1342,11 @@ impl MasterTable for MasterAuxTable {
         self.working_table = Some(working_table);
     }
 
-    fn fri_domain_table(&self) -> Option<ArrayView2<'_, XFieldElement>> {
+    fn ldt_domain_table(&self) -> Option<ArrayView2<'_, XFieldElement>> {
         let table = self.low_degree_extended_table.as_ref()?;
         let nrows = table.nrows();
-        if nrows > self.domains.fri.len() {
-            let unit_step = nrows / self.domains.fri.len();
+        if nrows > self.domains.ldt.len() {
+            let unit_step = nrows / self.domains.ldt.len();
             Some(table.slice(s![0..nrows;unit_step, ..]))
         } else {
             Some(table.view())
@@ -2633,20 +2633,20 @@ pub(crate) mod tests {
         StandardUniform: Distribution<FF>,
         XFieldElement: Add<FF, Output = XFieldElement>,
     {
-        assert!(table.fri_domain_table().is_none());
-        let jit_digests = table.hash_all_fri_domain_rows();
+        assert!(table.ldt_domain_table().is_none());
+        let jit_digests = table.hash_all_ldt_domain_rows();
 
-        assert!(table.fri_domain_table().is_none());
+        assert!(table.ldt_domain_table().is_none());
         low_degree_extend_all_columns(&mut table);
 
-        assert!(table.fri_domain_table().is_some());
-        let cache_digests = table.hash_all_fri_domain_rows();
+        assert!(table.ldt_domain_table().is_some());
+        let cache_digests = table.hash_all_ldt_domain_rows();
 
         assert_eq!(jit_digests, cache_digests);
     }
 
     #[macro_rules_attr::apply(test)]
-    fn fri_domain_table_row_hashing_is_independent_of_fri_table_caching() {
+    fn low_degree_test_domain_table_row_hashing_is_independent_of_caching() {
         // ensure caching _can_ happen by overwriting environment variables
         crate::config::overwrite_lde_trace_caching_to(CacheDecision::Cache);
         let artifacts = TestableProgram::new(triton_program!(halt)).generate_proof_artifacts();
@@ -2657,7 +2657,7 @@ pub(crate) mod tests {
     // wasm cannot spawn threads, so building a dedicated thread pool fails there
     #[cfg(not(target_arch = "wasm32"))]
     #[macro_rules_attr::apply(test)]
-    fn fri_domain_table_row_hashing_is_independent_of_caching_with_more_threads_than_columns() {
+    fn low_degree_test_domain_table_row_hashing_is_independent_of_caching_with_more_threads_than_columns() {
         crate::config::overwrite_lde_trace_caching_to(CacheDecision::Cache);
         let artifacts = TestableProgram::new(triton_program!(halt)).generate_proof_artifacts();
 
@@ -2836,13 +2836,13 @@ pub(crate) mod tests {
             StandardUniform: Distribution<FF>,
             XFieldElement: Add<FF, Output = XFieldElement>,
         {
-            assert!(table.fri_domain_table().is_none());
+            assert!(table.ldt_domain_table().is_none());
             let jit_rows = table.reveal_rows(indices);
 
-            assert!(table.fri_domain_table().is_none());
+            assert!(table.ldt_domain_table().is_none());
             low_degree_extend_all_columns(&mut table);
 
-            assert!(table.fri_domain_table().is_some());
+            assert!(table.ldt_domain_table().is_some());
             let cache_rows = table.reveal_rows(indices);
 
             assert_eq!(jit_rows, cache_rows);
@@ -2886,7 +2886,7 @@ pub(crate) mod tests {
             let trace = table.trace_table().to_owned();
 
             assert!(!table.trace_is_interpolated());
-            let digests = table.hash_all_fri_domain_rows();
+            let digests = table.hash_all_ldt_domain_rows();
             let out_of_domain_rows = table.out_of_domain_rows(indeterminates);
             let weighted_sum = table.weighted_sum_of_columns(weights()).into_owned();
             let revealed_rows = table.reveal_rows(row_indices);
@@ -2896,7 +2896,7 @@ pub(crate) mod tests {
             table.interpolate_trace();
             let interpolants = table.trace_table().to_owned();
             assert!(table.trace_is_interpolated());
-            assert_eq!(digests, table.hash_all_fri_domain_rows());
+            assert_eq!(digests, table.hash_all_ldt_domain_rows());
             assert_eq!(out_of_domain_rows, table.out_of_domain_rows(indeterminates));
             assert_eq!(weighted_sum, table.weighted_sum_of_columns(weights()));
             assert_eq!(revealed_rows, table.reveal_rows(row_indices));
@@ -3588,7 +3588,7 @@ pub(crate) mod tests {
             randomized_trace: ArithmeticDomain::of_length(1 << 9).unwrap(),
             quotient: ArithmeticDomain::of_length(1 << 10).unwrap(),
             quotient_overflow: None,
-            fri: ArithmeticDomain::of_length(1 << 11).unwrap(),
+            ldt: ArithmeticDomain::of_length(1 << 11).unwrap(),
         };
         let trace_table = Array2::zeros((domains.trace.len(), MasterAuxTable::NUM_COLUMNS));
 

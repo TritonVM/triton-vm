@@ -377,14 +377,14 @@ fn soundness_chapter_agrees_with_code() {
         .count();
     let tip5_capacity = tip5::STATE_SIZE - tip5::RATE;
     let max_fri = stark.fri(1 << MAX_LOG2_PADDED_HEIGHT).unwrap();
-    let last_fri_domain_len = max_fri.domain.len() >> max_fri.num_rounds();
+    let last_fri_domain_len = max_fri.initial_domain().len() >> max_fri.num_rounds();
 
     let from_code = [
         ("p", BFieldElement::P as f64),
         ("extension_degree", x_field_element::EXTENSION_DEGREE as f64),
-        ("num_queries", stark.num_collinearity_checks as f64),
-        ("fri_expansion_factor", stark.fri_expansion_factor as f64),
-        ("num_trace_randomizers", stark.num_trace_randomizers as f64),
+        ("num_queries", max_fri.num_first_round_queries() as f64),
+        ("fri_expansion_factor", (1_usize << stark.log2_ldt_expansion_factor) as f64),
+        ("num_trace_randomizers", Stark::num_trace_randomizers(&max_fri) as f64),
         ("num_quotient_segments", NUM_QUOTIENT_SEGMENTS as f64),
         ("air_fan_in", AIR_FAN_IN as f64),
         ("constraint_degree", air::TARGET_DEGREE as f64),
@@ -464,15 +464,15 @@ fn soundness_chapter_agrees_with_code() {
     for log2_trace_len in LOG2_TRACE_LENGTHS {
         let fri = stark.fri(1 << log2_trace_len).unwrap();
         let randomized_trace_len =
-            Stark::randomized_trace_len(1 << log2_trace_len, stark.num_trace_randomizers);
+            Stark::randomized_trace_len(1 << log2_trace_len, Stark::num_trace_randomizers(&fri));
         let params = Params {
             log2_field,
             num_queries: c("num_queries"),
             num_segments: c("num_quotient_segments"),
             trace_len: (randomized_trace_len / 2) as f64,
             randomized_trace_len: randomized_trace_len as f64,
-            fri_domain_len: fri.domain.len() as f64,
-            last_fri_domain_len: (fri.domain.len() >> fri.num_rounds()) as f64,
+            fri_domain_len: fri.initial_domain().len() as f64,
+            last_fri_domain_len: (fri.initial_domain().len() >> fri.num_rounds()) as f64,
             num_folding_rounds: fri.num_rounds() as f64,
             max_link_terms_per_row,
             form,
