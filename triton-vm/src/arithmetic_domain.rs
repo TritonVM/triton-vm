@@ -517,6 +517,19 @@ pub(crate) mod tests {
     }
 
     #[macro_rules_attr::apply(proptest)]
+    fn parallel_and_sequential_evaluation_and_interpolation_agree(
+        domain: ArithmeticDomain,
+        #[strategy(arbitrary_polynomial())] poly: Polynomial<'static, XFieldElement>,
+    ) {
+        let codeword = domain.evaluate(&poly);
+        prop_assert_eq!(&codeword, &domain.par_evaluate(&poly));
+        prop_assert_eq!(
+            domain.interpolate(&codeword),
+            domain.par_interpolate(&codeword)
+        );
+    }
+
+    #[macro_rules_attr::apply(proptest)]
     fn evaluate_empty_polynomial(
         domain: ArithmeticDomain,
         #[strategy(arbitrary_polynomial_of_degree(-1))] poly: Polynomial<'static, XFieldElement>,

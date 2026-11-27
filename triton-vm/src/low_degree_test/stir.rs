@@ -900,7 +900,7 @@ impl LowDegreeTest for Stir {
         let mut commitment = StirMerkleTree::new(codeword, folding_factor);
         proof_stream.enqueue(ProofItem::MerkleRoot(commitment.tree.root()));
 
-        let mut poly = domain.interpolate(codeword);
+        let mut poly = domain.par_interpolate(codeword);
         let mut first_round_queried_indices = None;
         profiler!(stop "initialize");
 
@@ -910,7 +910,7 @@ impl LowDegreeTest for Stir {
             let folded_poly = Self::fold_polynomial(&poly, folding_factor, folding_randomness);
             let next_round_domain = Self::next_round_domain(domain);
 
-            let folded_evaluations = next_round_domain.evaluate(&folded_poly);
+            let folded_evaluations = next_round_domain.par_evaluate(&folded_poly);
             let folded_poly_commitment = StirMerkleTree::new(&folded_evaluations, folding_factor);
             proof_stream.enqueue(ProofItem::MerkleRoot(folded_poly_commitment.tree.root()));
 
@@ -941,10 +941,10 @@ impl LowDegreeTest for Stir {
                 .map(|i| folded_domain.value(i))
                 .collect_vec();
             let points_to_quotient_out = queried_domain_values
-                .iter()
+                .par_iter()
                 .map(|&x| folded_poly.evaluate(x))
                 .chain(ood_values)
-                .collect_vec();
+                .collect::<Vec<_>>();
             let domain_values_to_quotient_out = queried_domain_values
                 .into_iter()
                 .map(|bfe| bfe.lift())
