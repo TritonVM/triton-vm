@@ -927,6 +927,24 @@ impl LowDegreeTest for Stir {
 }
 
 impl Stir {
+    /// The folding factor k, the repetition parameters (t_i, s_i) of the full
+    /// rounds, the repetition parameter of the final round, and the degree
+    /// bound of the final polynomial, for the chapter on STIR soundness.
+    #[cfg(test)]
+    pub(crate) fn soundness_parameters(&self) -> (usize, Vec<(usize, usize)>, usize, usize) {
+        let rounds = self
+            .round_queries
+            .iter()
+            .map(|q| (q.in_domain, q.out_of_domain))
+            .collect();
+        (
+            self.folding_factor,
+            rounds,
+            self.final_num_in_domain_queries,
+            self.final_degree,
+        )
+    }
+
     /// (Try to) construct a new STIR instance for the given initial parameters.
     ///
     /// It is equivalent to use the provided trait implementation of

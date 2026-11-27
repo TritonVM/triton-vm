@@ -122,9 +122,12 @@ the resulting polynomial as described in section
 [The Proximity Parameters](#the-proximity-parameters), and evaluates it on $D$.
 The *low-degree test* (LDT) later checks that the committed functions on $D$ are
 close to such evaluations. Triton VM uses
-[FRI](https://eccc.weizmann.ac.il/report/2017/134) as its LDT, applied to one
-word that batches *DEEP quotients*, a technique from
-[DEEP-FRI](https://eprint.iacr.org/2019/336).
+[FRI](https://eccc.weizmann.ac.il/report/2017/134) or
+[STIR](https://eprint.iacr.org/2024/390) as its LDT, applied to one word that
+batches *DEEP quotients*, a technique from
+[DEEP-FRI](https://eprint.iacr.org/2019/336). This page analyzes FRI. The
+chapter on [STIR Soundness](stir-soundness.md) replaces the FRI rounds by STIR
+rounds and keeps rounds 1 to 4 of this page.
 
 The IOP has the following rounds. Every round consists of a prover message, then
 a verifier challenge.
@@ -157,7 +160,7 @@ a verifier challenge.
 5. The prover and the verifier run FRI on the batched DEEP word $y$ defined in
    the section [Round 4](#round-4-deep-batching). FRI has a folding round for
    each of $R$ folding challenges, a query round in which the verifier samples
-   $t = 80$ indices, and a final round in which the verifier checks the last
+   $t = 173$ indices, and a final round in which the verifier checks the last
    codeword. The section [FRI](#fri) describes these rounds.
 
 The verifier also checks, at each queried index of the first FRI round, that $y$
@@ -397,10 +400,11 @@ distance, and with their own symbols. They translate as follows.
 > [BCHKS25, Theorem 1.5](https://eprint.iacr.org/2025/2055) for lines has false
 > witness probability of order $\vert D \vert/(\eta^5 \vert \mathbb{E} \vert)$
 > instead of $\vert D \vert/(\eta^3 \vert \mathbb{E} \vert)$. Replacing
-> $\theta^3$ by $\theta^5$ above and choosing $\eta$ anew changes the proven
-> result by less than 0.01 bits, at both trace lengths: the optimal $\eta$ grows
-> from about $2^{-22}$ to about $2^{-15}$, which keeps the terms with
-> $\varepsilon_\mathsf{fw}$ well below the query term.
+> $\theta^3$ by $\theta^5$ above and choosing $\eta$ anew makes the proven
+> result 4.2 bits worse at $N = 2^{28}$ and 4.5 bits worse at $N = 2^{21}$. The
+> terms with $\varepsilon_\mathsf{fw}$ grow by the factor $\theta^2$, and with
+> the optimal $\eta$ of about $2^{-4.3}$ to $2^{-4.6}$, the term
+> $\varepsilon_{\boldsymbol{\mu\nu\gamma}}$ is one of the largest.
 
 ### Conjectured Regime
 
@@ -939,7 +943,7 @@ $$
 If $f_{r-1}$ is the evaluation of a polynomial of degree less than $2d$, the fold
 is the evaluation of a polynomial of degree less than $d$. The number of folding
 rounds $R$ is chosen so that the last word $f_R$ lives on $D_R$ of length
-$\vert D_R \vert = \vert D \vert / 2^R = 512$. The prover sends $f_R$ in full,
+$\vert D_R \vert = \vert D \vert / 2^R = 1024$. The prover sends $f_R$ in full,
 together with a polynomial of degree less than $\rho \vert D_R \vert = \vert D_R \vert / 4$,
 before the query round.
 
@@ -1159,8 +1163,10 @@ give the same bound for knowledge soundness, with a straight-line extractor.
 
 The first term dominates. Each factor of 2 in $Q$ costs one bit: for example, a
 prover that makes $Q = 2^{64}$ hash evaluations faces a soundness error of
-about $2^{64} \cdot 2^{-80} = 2^{-16}$ in the proven regime, and about
-$2^{64} \cdot 2^{-137} = 2^{-73}$ in the conjectured regime at $N = 2^{28}$.
+about $2^{64} \cdot 2^{-149.18} = 2^{-85.18}$ in the proven regime, and about
+$2^{64} \cdot 2^{-154.93} = 2^{-90.93}$ in the conjectured regime at
+$N = 2^{28}$, with the values of $\varepsilon_\mathsf{rbr}$ of section
+[Concrete Numbers](#concrete-numbers).
 
 ## Concrete Numbers
 
@@ -1172,16 +1178,18 @@ by the test `soundness_chapter_agrees_with_code`:
 | :--- | :--- | :--- | ---: |
 | `p` | $p$ | Size of $\mathbb{F}$ | 18446744069414584321 |
 | `extension_degree` | | Degree of $\mathbb{E}$ over $\mathbb{F}$ | 3 |
-| `num_queries` | $t$ | Number of FRI queries | 80 |
+| `security_level` | | Field `Stark::security_level` of the default parameters | 160 |
+| `num_queries` | $t$ | Number of FRI queries | 173 |
 | `fri_expansion_factor` | $\rho^{-1}$ | Inverse rate | 4 |
-| `num_trace_randomizers` | $h$ | Trace randomizers per column | 105 |
+| `num_trace_randomizers` | $h$ | Trace randomizers per column | 198 |
 | `num_quotient_segments` | $k$ | Quotient segments | 4 |
 | `air_fan_in` | | Rows per AIR constraint, hence the points $\alpha$ and $g\alpha$ | 2 |
 | `constraint_degree` | $\mathsf{d}$ | Maximal constraint degree | 4 |
 | `num_constraints` | $\mathsf{c}$ | AIR constraints | 611 |
 | `num_cascade_clients` | | Cascade lookups per hash-table row | 16 |
 | `max_log2_padded_height` | | Largest $\log_2 N$ the verifier accepts | 28 |
-| `last_fri_domain_len` | $\vert D_R \vert$ | Length of the last FRI codeword | 512 |
+| `last_fri_domain_len` | $\vert D_R \vert$ | Length of the last FRI codeword | 1024 |
+| `stir_folding_factor` | $\mathsf{k}$ | Folding factor of STIR, see [STIR Soundness](stir-soundness.md) | 4 |
 | `tip5_digest_len` | | Field elements per Tip5 digest | 5 |
 | `tip5_capacity` | | Capacity of the Tip5 sponge, in field elements | 6 |
 | `attack_unsafe_index` | | Radius numerator of the attack in [Status of the Conjecture](#status-of-the-conjecture) | 122369 |
@@ -1198,43 +1206,44 @@ minimize $\varepsilon_\mathsf{IOP}$. All errors are given as $\log_2$:
 <!-- soundness-results start -->
 | Key | Quantity | Proven, $N = 2^{28}$ | Conjectured, $N = 2^{28}$ | Proven, $N = 2^{21}$ | Conjectured, $N = 2^{21}$ |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| `num_folding_rounds` | $R$ | 22 | 22 | 15 | 15 |
-| `log2_eta` | $\log_2 \eta$ | -21.94 | -4.20 | -23.00 | -4.44 |
-| `log2_list_size` | $\log_2 \ell$ | 19.9 | 20.4 | 22.0 | 24.1 |
-| `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -139.0 | -138.5 | -143.9 | -141.8 |
-| `eps_quotient_weights` | $\varepsilon_{\boldsymbol{\kappa}}$ | -172.1 | -171.6 | -170.0 | -167.9 |
-| `eps_ood_point` | $\varepsilon_\alpha$ | -140.9 | -140.4 | -145.8 | -143.7 |
-| `eps_deep_weights` | $\varepsilon_{\boldsymbol{\mu\nu\gamma}}$ | -96.8 | -139.6 | -100.6 | -142.9 |
-| `eps_folding` | $\varepsilon_\mathsf{fold}$ | -98.8 | -141.6 | -102.6 | -144.9 |
-| `eps_folding_sum` | $\sum_r \varepsilon_{\mathsf{fold},r}$ | -97.8 | -140.6 | -101.6 | -143.9 |
-| `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -141.1 | -140.6 | -146.0 | -143.9 |
-| `eps_queries` | $\varepsilon_\mathsf{query}$ | -80.0 | -137.3 | -80.0 | -140.5 |
-| `eps_last_round` | $\varepsilon_\mathsf{last}$ | -183.0 | -183.0 | -183.0 | -183.0 |
-| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -80.00 | -137.27 | -80.00 | -140.48 |
-| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -80.00 | -136.31 | -80.00 | -139.56 |
+| `num_folding_rounds` | $R$ | 21 | 21 | 14 | 14 |
+| `log2_eta` | $\log_2 \eta$ | -4.32 | -1.84 | -4.80 | -1.92 |
+| `log2_list_size` | $\log_2 \ell$ | 2.5 | 4.0 | 2.9 | 4.2 |
+| `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -156.4 | -154.9 | -163.0 | -161.7 |
+| `eps_quotient_weights` | $\varepsilon_{\boldsymbol{\kappa}}$ | -189.5 | -188.0 | -189.1 | -187.8 |
+| `eps_ood_point` | $\varepsilon_\alpha$ | -157.0 | -156.2 | -163.8 | -163.1 |
+| `eps_deep_weights` | $\varepsilon_{\boldsymbol{\mu\nu\gamma}}$ | -149.2 | -156.0 | -154.9 | -162.8 |
+| `eps_folding` | $\varepsilon_\mathsf{fold}$ | -151.2 | -158.0 | -156.9 | -164.8 |
+| `eps_folding_sum` | $\sum_r \varepsilon_{\mathsf{fold},r}$ | -150.2 | -157.0 | -155.9 | -163.8 |
+| `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -158.5 | -157.0 | -165.1 | -163.8 |
+| `eps_queries` | $\varepsilon_\mathsf{query}$ | -149.2 | -158.8 | -155.7 | -166.0 |
+| `eps_last_round` | $\varepsilon_\mathsf{last}$ | -182.0 | -182.0 | -182.0 | -182.0 |
+| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -149.18 | -154.93 | -154.86 | -161.71 |
+| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -147.87 | -153.65 | -153.82 | -160.45 |
 <!-- soundness-results stop -->
 
 The last row is the result of this page: the knowledge error of Triton VM's
 IOP. In the conjectured regime, the knowledge claim also assumes an efficient
 decoder; see [Knowledge Soundness](#knowledge-soundness).
 
-In the proven regime, the query term bounds the result. It is
-$(1 - \delta)^t$, and $1 - \delta$ is slightly larger than $\sqrt{\rho} = 1/2$,
-so the query term lies just above $2^{-80}$ for every trace length. In the conjectured regime, the query term and
-the terms multiplied by $\ell$ balance at $\eta \approx 2^{-4.2}$ to $2^{-4.4}$;
-a smaller $\eta$ improves the query term but increases $\ell$ exponentially in
-$1/\eta$.
-There, several terms are of similar size, so their sum $\varepsilon_\mathsf{IOP}$
-is about one bit larger than the largest of them, $\varepsilon_\mathsf{rbr}$.
+In the proven regime, the query term $(1 - \delta)^t$ and the term
+$\varepsilon_{\boldsymbol{\mu\nu\gamma}} = 2 \varepsilon_\mathsf{fw}$ balance. A larger
+$\eta$ lowers $1 - \delta$ and so improves the query term, but
+$\varepsilon_\mathsf{fw}$ grows as $\theta^3$, roughly as $\eta^{-3}$. In the
+conjectured regime, the terms multiplied by $\ell$ determine the result; a
+smaller $\eta$ improves the query term but increases $\ell$ exponentially in
+$1/\eta$. In both regimes, several terms are of similar size, so their sum
+$\varepsilon_\mathsf{IOP}$ is one to two bits larger than the largest of them,
+$\varepsilon_\mathsf{rbr}$.
 
-> **Note:** The field `Stark::security_level` of the default parameters is 160.
-> That value assumes that each query contributes $\log_2 \rho^{-1} = 2$ bits,
-> which corresponds to proximity up to the list-decoding capacity
-> $1 - \rho$. The counterexamples in the next section,
-> [Status of the Conjecture](#status-of-the-conjecture), refute that assumption.
-> The concrete parameters fall short of the advertised 160 bits.
-> The analysis on this page is meant to guide the selection of parameters. The
-> current parameters were selected before it was written.
+> **Note:** The default parameters derive $t$ from the field
+> `Stark::security_level`, which is 160, and from the radius
+> $1 - \sqrt{\rho} - \sqrt{\rho}/20$, so that the query term alone is at most
+> $2^{-160}$ at that radius: $t = \lceil 160 / {-\log_2}(\sqrt{\rho} + \sqrt{\rho}/20) \rceil = 173$.
+> The result above falls short of 160 bits, because it accounts for all rounds
+> and chooses its own radius. The analysis on this page is meant to guide the
+> selection of parameters. The current parameters were selected before it was
+> written.
 
 ## Status of the Conjecture
 
@@ -1307,15 +1316,15 @@ $\log_2 \varepsilon_\mathsf{IOP}$, with $\eta$ chosen anew for each row.
 <!-- soundness-sensitivity start -->
 | Key | Form | $c_1$ or $e_\eta$ | $c_2$ or $e_n$ | $N = 2^{28}$ | $N = 2^{21}$ |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| `exponential` | S-two, $n \cdot c_1 2^{c_2 \mathcal{H}_2(\rho)/\eta}$ (this page) | 1 | 1.37 | -136.3 | -139.6 |
-| `polynomial_linear` | BCIKS20, $n^{e_n} / (\eta\rho)^{e_\eta}$, linear in $n$ | 6.94 | 1 | -120.1 | -125.4 |
-| `polynomial_en_1.5` | BCIKS20 | 5.42 | 1.5 | -114.2 | -122.7 |
-| `polynomial_quadratic` | BCIKS20, quadratic in $n$ | 3.89 | 2 | -107.6 | -119.7 |
-| `polynomial_equal` | BCIKS20, $e_\eta = e_n$ | 2.47 | 2.47 | -100.6 | -116.5 |
+| `exponential` | S-two, $n \cdot c_1 2^{c_2 \mathcal{H}_2(\rho)/\eta}$ (this page) | 1 | 1.37 | -153.7 | -160.5 |
+| `polynomial_linear` | BCIKS20, $n^{e_n} / (\eta\rho)^{e_\eta}$, linear in $n$ | 6.94 | 1 | -132.6 | -139.2 |
+| `polynomial_en_1.5` | BCIKS20 | 5.42 | 1.5 | -123.2 | -133.2 |
+| `polynomial_quadratic` | BCIKS20, quadratic in $n$ | 3.89 | 2 | -113.5 | -127.0 |
+| `polynomial_equal` | BCIKS20, $e_\eta = e_n$ | 2.47 | 2.47 | -104.0 | -120.9 |
 <!-- soundness-sensitivity stop -->
 
-Every form agrees with the attack, yet the results differ by up to 36 bits at
-$N = 2^{28}$ and 23 bits at $N = 2^{21}$.
+Every form agrees with the attack, yet the results differ by up to 50 bits at
+$N = 2^{28}$ and 40 bits at $N = 2^{21}$.
 Until attacks at other code lengths are known, the conjectured number reflects
 the choice of form as much as the evidence.
 
@@ -1329,32 +1338,32 @@ page ends at the Johnson radius.
 
 ## Verifier Checks
 
-This section lists every check that the Rust verifier, `Verifier::verify` in `triton-vm/src/stark.rs`, performs on a proof. A *check* is a place where `Verifier::verify` returns an error, either directly or by propagating one with `?`. The error type is `VerificationError`. It has 16 variants: `Log2PaddedHeightTooLarge`, which enforces the bound on the padded height, and 15 others. One of the 15, `FriValidationError`, stands for the checks of the FRI verifier in `triton-vm/src/fri.rs`, which are listed individually. For each check, the table gives the error it returns, the function that performs it, and the part of this page that relies on it. Functions of the FRI verifier belong to `FriVerifier`.
+This section lists every check that the Rust verifier, `Verifier::verify` in `triton-vm/src/stark.rs`, performs on a proof. A *check* is a place where `Verifier::verify` returns an error, either directly or by propagating one with `?`. The error type is `VerificationError`. It has 16 variants: `Log2PaddedHeightTooLarge`, which enforces the bound on the padded height, and 15 others. One of the 15, `LdtVerificationError`, stands for the checks of the low-degree test. For FRI, whose verifier is in `triton-vm/src/low_degree_test/fri.rs`, they are listed individually below. For STIR, the chapter on [STIR Soundness](stir-soundness.md) lists them. For each check, the table gives the error it returns, the function that performs it, and the part of this page that relies on it. Functions of the FRI verifier belong to `FriVerifier` in `triton-vm/src/low_degree_test/fri.rs`.
 
 | Check | Error | Function | Relied on by |
 | :--- | :--- | :--- | :--- |
-| The proof decodes to a sequence of proof items. | `ProofStreamError::DecodingError`, also wrapped in `FriValidationError` | `ProofStream::try_from` | every round: each message has the type the round prescribes |
-| Each item is of the kind the protocol expects next. Rows and segment values are fixed-size arrays, so this also fixes their widths. | `ProofStreamError::UnexpectedItem`, also wrapped in `FriValidationError` | `ProofItem::try_into_*` | every round, as above |
-| No item is missing. | `ProofStreamError::EmptyQueue`, also wrapped in `FriValidationError` | `ProofStream::dequeue` | every round, as above |
+| The proof decodes to a sequence of proof items. | `ProofStreamError::DecodingError`, also wrapped in `LdtVerificationError` | `ProofStream::try_from` | every round: each message has the type the round prescribes |
+| Each item is of the kind the protocol expects next. Rows and segment values are fixed-size arrays, so this also fixes their widths. | `ProofStreamError::UnexpectedItem`, also wrapped in `LdtVerificationError` | `ProofItem::try_into_*` | every round, as above |
+| No item is missing. | `ProofStreamError::EmptyQueue`, also wrapped in `LdtVerificationError` | `ProofStream::dequeue` | every round, as above |
 | $\log_2 N \leqslant 28$ | `Log2PaddedHeightTooLarge` | `Verifier::verify` | [the note on $N$](#the-interactive-oracle-proof); [Query Round](#query-round), where $\vert D \vert \leqslant 2^{31}$ makes the indices uniform; [Concrete Numbers](#concrete-numbers) |
 | The quotient equation holds. The claim enters it through `Challenges::new`, which computes the terminals of the program digest, the public input, and the public output. | `OutOfDomainQuotientValueMismatch` | `Verifier::verify` | [Round 3](#round-3-out-of-domain-point); the [conditions](#conditions) after round 4 |
-| The last FRI codeword has $\vert D_R \vert$ entries. | `FriValidationError::LastCodewordMismatch` | `initialize` | [Final Round](#final-round) |
-| Each FRI opening reveals $t$ values. | `FriValidationError::IncorrectNumberOfRevealedLeaves` | `assert_enough_leaves_were_received` | [Query Round](#query-round): $t$ queries |
-| The opened values $f_0(x)$ and $f_0(-x)$ are in the tree of $f_0$. | `FriValidationError::BadMerkleAuthenticationPath` | `authenticate_partial_codeword_a_for_first_round`, `authenticate_partial_codeword_b_for_round` | [Query Round](#query-round); [From IOP to Non-Interactive Proof](#from-iop-to-non-interactive-proof) |
-| For $1 \leqslant r < R$, the opened value $f_r(-x^{2^r})$ is in the tree of $f_r$. | `FriValidationError::BadMerkleAuthenticationPath` | `authenticate_partial_codeword_b_for_round` | as above |
-| The last codeword has the committed Merkle root. | `FriValidationError::BadMerkleRootForLastCodeword` | `assert_last_round_codeword_matches_last_round_commitment` | [Final Round](#final-round) |
-| $f_R(x^{2^R})$ equals the value folded from the opened values. | `FriValidationError::LastCodewordMismatch` | `assert_last_round_codeword_agrees_with_last_round_folded_codeword` | [Query Round](#query-round) |
-| The last polynomial has degree less than $\vert D_R \vert / 4$. | `FriValidationError::LastRoundPolynomialHasTooHighDegree` | `assert_last_round_codeword_corresponds_to_low_degree_polynomial` | [Final Round](#final-round) |
-| The last polynomial and the interpolant of the last codeword agree at a random point. | `FriValidationError::LastRoundPolynomialEvaluationMismatch` | `assert_last_round_codeword_corresponds_to_low_degree_polynomial` | [Final Round](#final-round): $\varepsilon_\mathsf{last}$ |
+| The last FRI codeword has $\vert D_R \vert$ entries. | `LdtVerificationError::LastCodewordMismatch` | `initialize` | [Final Round](#final-round) |
+| Each FRI opening reveals $t$ values. | `LdtVerificationError::IncorrectNumberOfRevealedLeaves` | `assert_enough_leaves_were_received` | [Query Round](#query-round): $t$ queries |
+| The opened values $f_0(x)$ and $f_0(-x)$ are in the tree of $f_0$. | `LdtVerificationError::BadMerkleAuthenticationPath` | `authenticate_partial_codeword_a_for_first_round`, `authenticate_partial_codeword_b_for_round` | [Query Round](#query-round); [From IOP to Non-Interactive Proof](#from-iop-to-non-interactive-proof) |
+| For $1 \leqslant r < R$, the opened value $f_r(-x^{2^r})$ is in the tree of $f_r$. | `LdtVerificationError::BadMerkleAuthenticationPath` | `authenticate_partial_codeword_b_for_round` | as above |
+| The last codeword has the committed Merkle root. | `LdtVerificationError::BadMerkleRootForLastCodeword` | `assert_last_round_codeword_matches_last_round_commitment` | [Final Round](#final-round) |
+| $f_R(x^{2^R})$ equals the value folded from the opened values. | `LdtVerificationError::LastCodewordMismatch` | `assert_last_round_codeword_agrees_with_last_round_folded_codeword` | [Query Round](#query-round) |
+| The last polynomial has degree less than $\vert D_R \vert / 4$. | `LdtVerificationError::LastRoundPolynomialHasTooHighDegree` | `assert_last_round_codeword_corresponds_to_low_degree_polynomial` | [Final Round](#final-round) |
+| The last polynomial and the interpolant of the last codeword agree at a random point. | `LdtVerificationError::LastRoundPolynomialEvaluationMismatch` | `assert_last_round_codeword_corresponds_to_low_degree_polynomial` | [Final Round](#final-round): $\varepsilon_\mathsf{last}$ |
 | $t$ rows of the main table, $t$ rows of the auxiliary table, and $t$ rows of the quotient table are opened. | `IncorrectNumberOfMainTableRows`, `IncorrectNumberOfAuxTableRows`, `IncorrectNumberOfQuotientSegmentElements` | `Verifier::verify` | [FRI](#fri): $y$ is checked at every queried position |
 | The opened rows are in the trees of the main, auxiliary, and quotient tables. | `MainCodewordAuthenticationFailure`, `AuxiliaryCodewordAuthenticationFailure`, `QuotientCodewordAuthenticationFailure` | `Verifier::verify`, through `MerkleTreeInclusionProof::verify` | rounds 1 to 3, whose oracles these trees commit to; [From IOP to Non-Interactive Proof](#from-iop-to-non-interactive-proof) |
 | $f_0(x) = y(x)$, where $y(x)$ is computed from the opened rows | `CombinationCodewordMismatch` | `Verifier::verify` | [FRI](#fri) |
 
 The following checks are not relied on by this page.
 
-- `FriSetupError`, and `ArithmeticDomainError`, also when wrapped in `FriValidationError`. They depend on the parameters and on $\log_2 N$ only, and cannot fail for the default parameters and $\log_2 N \leqslant 28$.
-- `IncorrectNumberOfRowIndices` and `IncorrectNumberOfFRIValues`. The FRI verifier returns exactly $t$ indices and $t$ values, so these checks cannot fail.
-- `FriValidationError::MerkleTreeError`. It arises when the verifier builds the Merkle tree of the last codeword, which cannot fail once the length of that codeword is checked.
+- `LdtParameterError`, and `ArithmeticDomainError`, also when wrapped in `LdtVerificationError`. They depend on the parameters and on $\log_2 N$ only, and cannot fail for the default parameters and $\log_2 N \leqslant 28$.
+- `IncorrectNumberOfRowIndices` and `IncorrectNumberOfLowDegTestValues`. The FRI verifier returns exactly $t$ indices and $t$ values, so these checks cannot fail.
+- `LdtVerificationError::MerkleTreeError`. It arises when the verifier builds the Merkle tree of the last codeword, which cannot fail once the length of that codeword is checked.
 - `SuperfluousProofItems`. Items after the last one the protocol reads influence no challenge and no check.
 
 The verifier differs from the protocol on this page in the following four respects.

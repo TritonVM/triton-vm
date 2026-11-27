@@ -30,6 +30,7 @@
 - [Zero-Knowledge](zero-knowledge.md)
 - [Soundness](soundness.md)
     + [FRI Soundness](fri-soundness.md)
+    + [STIR Soundness](stir-soundness.md)
 - [Completeness](completeness.md)
 
 ---

@@ -35,6 +35,11 @@ const FRI_RESULTS_MARKERS: [&str; 2] = [
     "<!-- fri-soundness-results start -->",
     "<!-- fri-soundness-results stop -->",
 ];
+const STIR_SPEC_PATH: &str = "../specification/src/stir-soundness.md";
+const STIR_RESULTS_MARKERS: [&str; 2] = [
+    "<!-- stir-soundness-results start -->",
+    "<!-- stir-soundness-results stop -->",
+];
 
 /// The trace lengths (as log₂) for which the chapter lists results, in the
 /// order of the columns of the results table: worst case, then average case.
@@ -349,6 +354,250 @@ impl Params {
     }
 }
 
+/// The parameters of a STIR instance that the chapter on STIR soundness uses.
+#[derive(Debug, Clone)]
+struct StirParams {
+    /// The folding factor k.
+    folding_factor: f64,
+    /// |L_0| = |D|
+    initial_domain_len: f64,
+    /// d_0 = ρ|D|, the number of coefficients the initial word is tested for.
+    initial_degree: f64,
+    /// (t_{i−1}, s_i) for the full rounds i = 1, …, M.
+    rounds: Vec<(f64, f64)>,
+    /// t_M
+    final_queries: f64,
+    /// For each rate ρ of a code of the protocol, the minimal slack
+    /// 1 − ρ − r_E(ρ) that the conjectured regime allows.
+    min_slack: Vec<(f64, f64)>,
+}
+
+/// The terms of the chapter on STIR soundness, for one regime and one trace
+/// length, as log₂.
+#[derive(Debug, Clone, Copy)]
+struct StirBounds {
+    outer: Bounds,
+    eps_first_fold: f64,
+    eps_out: f64,
+    eps_shift: f64,
+    eps_shift_queries: f64,
+    eps_degree_correction: f64,
+    eps_shift_fold: f64,
+    eps_first_queries: f64,
+    eps_final: f64,
+    eps_rbr: f64,
+    eps_iop: f64,
+    num_rounds: f64,
+    log2_eta_rounds: f64,
+}
+
+impl StirParams {
+    fn new(
+        folding_factor: f64,
+        initial_domain_len: f64,
+        rounds: Vec<(f64, f64)>,
+        final_queries: f64,
+        log2_field: f64,
+    ) -> Self {
+        let initial_degree = initial_domain_len / folding_factor;
+        let rates = (0..=rounds.len() as i32)
+            .map(|i| initial_degree / initial_domain_len / 2_f64.powi(i))
+            .collect_vec();
+        let min_slack = rates
+            .into_iter()
+            .map(|rate| (rate, 1.0 - rate - elias_radius(rate, log2_field)))
+            .collect();
+        Self {
+            folding_factor,
+            initial_domain_len,
+            initial_degree,
+            rounds,
+            final_queries,
+            min_slack,
+        }
+    }
+
+    fn min_slack(&self, rate: f64) -> f64 {
+        self.min_slack
+            .iter()
+            .find(|(r, _)| (r - rate).abs() <= 1e-12 * rate)
+            .map(|&(_, slack)| slack)
+            .expect("rate must be one of the protocol's rates")
+    }
+
+    /// The error `err⋆(d, ρ, δ, m)` of [STIR, Theorem 4.1], over 𝔼, as a
+    /// probability.
+    fn err_star_proven(log2_ext_field: f64, d: f64, rate: f64, delta: f64, m: f64) -> f64 {
+        let q = log2_ext_field.exp2();
+        if delta <= (1.0 - rate) / 2.0 {
+            (m - 1.0) * d / (rate * q)
+        } else {
+            let gap = (1.0 - rate.sqrt() - delta).min(rate.sqrt() / 20.0);
+            (m - 1.0) * d * d / (q * (2.0 * gap).powi(7))
+        }
+    }
+
+    /// The terms of the chapter for slack η, given the outer bounds at η and
+    /// the radius δ_0 of the initial word.
+    fn bounds(
+        &self,
+        params: &Params,
+        regime: Regime,
+        outer: Bounds,
+        eta: f64,
+        eta_rounds: f64,
+        theorem_4_1: bool,
+    ) -> Option<StirBounds> {
+        let log2_e = params.log2_ext_field();
+        let q = log2_e.exp2();
+        let k = self.folding_factor;
+        let n0 = self.initial_domain_len;
+        let d0 = self.initial_degree;
+        let rate = d0 / n0;
+        let delta0 = match regime {
+            Regime::Proven => {
+                let rho_minus = (d0 - 1.0) / n0;
+                1.0 - ((rho_minus.sqrt() + eta) * n0).ceil() / n0
+            }
+            Regime::Conjectured => 1.0 - rate - eta,
+        };
+
+        // The exceptional count for lines of the code of length m with c
+        // coefficients at radius δ.
+        let line_count = |m: f64, c: f64, delta: f64| -> Option<f64> {
+            match regime {
+                Regime::Proven => {
+                    let rho_minus = (c - 1.0) / m;
+                    let eta_code = (1.0 - delta) - rho_minus.sqrt();
+                    if eta_code <= 0.0 {
+                        return None;
+                    }
+                    let theta = (rho_minus.sqrt() / (2.0 * eta_code)).ceil().max(3.0) + 0.5;
+                    Some(8.0 / 3.0 * m * theta.powi(3) / rho_minus)
+                }
+                Regime::Conjectured => {
+                    let code_rate = c / m;
+                    let eta_code = 1.0 - code_rate - delta;
+                    if eta_code < self.min_slack(code_rate) {
+                        return None;
+                    }
+                    Some(params.form.exceptional(m, eta_code, code_rate))
+                }
+            }
+        };
+        // `err⋆(d, ρ, δ, m)` for the code of length `len` with `d` coefficients.
+        let err_star = |len: f64, d: f64, delta: f64, m: f64| -> Option<f64> {
+            if theorem_4_1 && regime == Regime::Proven {
+                Some(Self::err_star_proven(log2_e, d, d / len, delta, m))
+            } else {
+                Some((m - 1.0) * line_count(len, d, delta)? / (q - 1.0))
+            }
+        };
+
+        // first fold, under the assumption of mutual correlated agreement for
+        // curves of degree k − 1
+        let first_fold = (k - 1.0) * line_count(n0 / k, d0 / k, delta0)? / (q - 1.0);
+
+        let outer_terms = [
+            outer.eps_extractor,
+            outer.eps_challenges,
+            outer.eps_quotient_weights,
+            outer.eps_ood_point,
+            outer.eps_deep_weights,
+        ];
+        let mut per_round = vec![first_fold.log2()];
+        per_round.extend(&outer_terms[1..]);
+        let mut sum = first_fold;
+        let (mut out_max, mut shift_max) = (f64::MIN, f64::MIN);
+        let (mut queries_max, mut degcor_max, mut fold_max) = (f64::MIN, f64::MIN, f64::MIN);
+        let mut prev_delta = delta0;
+        let mut first_queries = None;
+        let (mut n, mut d) = (n0, d0);
+        for &(t_prev, s) in &self.rounds {
+            let prev_n = n;
+            n /= 2.0;
+            d /= k;
+            let rate_i = d / n;
+            let (delta, list_size) = match regime {
+                Regime::Proven => {
+                    let delta = 1.0 - rate_i.sqrt() - eta_rounds;
+                    (delta, 1.0 / (2.0 * eta_rounds * rate_i.sqrt()))
+                }
+                Regime::Conjectured => {
+                    if eta_rounds < self.min_slack(rate_i) {
+                        return None;
+                    }
+                    let list = params.form.exceptional(n, eta_rounds, rate_i) / n;
+                    (1.0 - rate_i - eta_rounds, list)
+                }
+            };
+            if delta <= 0.0 || delta >= 1.0 - rate_i - 1.0 / n {
+                return None;
+            }
+
+            let collision = list_size * (list_size - 1.0) / 2.0 * (d / (q - n)).powf(s);
+            let bad_sample = (s * (n + prev_n / k) + s * s) / q;
+            let out = collision + bad_sample;
+
+            let queries = (1.0 - prev_delta).powf(t_prev);
+            first_queries.get_or_insert(queries.log2());
+            let degree_correction = err_star(n, d, delta, t_prev + s + 1.0)?;
+            let fold = err_star(n / k, d / k, delta, k)?;
+            let shift = queries + degree_correction + fold;
+
+            queries_max = queries_max.max(queries.log2());
+            degcor_max = degcor_max.max(degree_correction.log2());
+            fold_max = fold_max.max(fold.log2());
+            out_max = out_max.max(out.log2());
+            shift_max = shift_max.max(shift.log2());
+            per_round.extend([out.log2(), shift.log2()]);
+            sum += out + shift;
+            prev_delta = delta;
+        }
+        let final_queries = (1.0 - prev_delta).powf(self.final_queries);
+        per_round.push(final_queries.log2());
+        sum += final_queries;
+
+        let outer_sum = outer_terms.into_iter().map(f64::exp2).sum::<f64>();
+
+        Some(StirBounds {
+            outer,
+            eps_first_fold: first_fold.log2(),
+            eps_out: out_max,
+            eps_shift: shift_max,
+            eps_shift_queries: queries_max,
+            eps_degree_correction: degcor_max,
+            eps_shift_fold: fold_max,
+            eps_first_queries: first_queries.unwrap_or(f64::MIN),
+            eps_final: final_queries.log2(),
+            eps_rbr: per_round.into_iter().fold(f64::MIN, f64::max),
+            eps_iop: (sum + outer_sum).log2(),
+            num_rounds: self.rounds.len() as f64,
+            log2_eta_rounds: eta_rounds.log2(),
+        })
+    }
+
+    /// Minimize the knowledge error of the IOP over η, η' ∈ {2^(−j/50)}, for j
+    /// a multiple of 5.
+    fn optimal(&self, params: &Params, regime: Regime, theorem_4_1: bool) -> StirBounds {
+        let grid = || (50..1500).step_by(5).map(|j| (-f64::from(j) / 50.0).exp2());
+        grid()
+            .filter_map(|eta| {
+                let outer = match regime {
+                    Regime::Proven => params.proven(eta)?,
+                    Regime::Conjectured => params.conjectured(eta)?,
+                };
+                Some((eta, outer))
+            })
+            .cartesian_product(grid().collect_vec())
+            .filter_map(|((eta, outer), eta_rounds)| {
+                self.bounds(params, regime, outer, eta, eta_rounds, theorem_4_1)
+            })
+            .reduce(|best, b| if b.eps_iop < best.eps_iop { b } else { best })
+            .unwrap()
+    }
+}
+
 fn constant(constants: &HashMap<String, Row>, key: &str) -> f64 {
     let row = constants
         .get(key)
@@ -378,13 +627,25 @@ fn soundness_chapter_agrees_with_code() {
     let tip5_capacity = tip5::STATE_SIZE - tip5::RATE;
     let max_fri = stark.fri(1 << MAX_LOG2_PADDED_HEIGHT).unwrap();
     let last_fri_domain_len = max_fri.initial_domain().len() >> max_fri.num_rounds();
+    let max_stir = stark.stir(1 << MAX_LOG2_PADDED_HEIGHT).unwrap();
+    // The chapter on STIR soundness uses that STIR's first round makes as many
+    // queries as FRI.
+    let stir_first_queries = max_stir.soundness_parameters().1[0].0;
+    assert_eq!(max_fri.num_first_round_queries(), stir_first_queries);
 
     let from_code = [
         ("p", BFieldElement::P as f64),
+        ("security_level", stark.security_level as f64),
         ("extension_degree", x_field_element::EXTENSION_DEGREE as f64),
         ("num_queries", max_fri.num_first_round_queries() as f64),
-        ("fri_expansion_factor", (1_usize << stark.log2_ldt_expansion_factor) as f64),
-        ("num_trace_randomizers", Stark::num_trace_randomizers(&max_fri) as f64),
+        (
+            "fri_expansion_factor",
+            (1_usize << stark.log2_ldt_expansion_factor) as f64,
+        ),
+        (
+            "num_trace_randomizers",
+            Stark::num_trace_randomizers(&max_fri) as f64,
+        ),
         ("num_quotient_segments", NUM_QUOTIENT_SEGMENTS as f64),
         ("air_fan_in", AIR_FAN_IN as f64),
         ("constraint_degree", air::TARGET_DEGREE as f64),
@@ -392,6 +653,10 @@ fn soundness_chapter_agrees_with_code() {
         ("num_cascade_clients", num_cascade_clients as f64),
         ("max_log2_padded_height", f64::from(MAX_LOG2_PADDED_HEIGHT)),
         ("last_fri_domain_len", last_fri_domain_len as f64),
+        (
+            "stir_folding_factor",
+            max_stir.soundness_parameters().0 as f64,
+        ),
         ("tip5_digest_len", Digest::LEN as f64),
         ("tip5_capacity", tip5_capacity as f64),
     ];
@@ -536,9 +801,75 @@ fn soundness_chapter_agrees_with_code() {
         }
     }
 
+    let mut computed_stir: HashMap<&str, Vec<f64>> = HashMap::new();
+    for log2_trace_len in LOG2_TRACE_LENGTHS {
+        let stir = stark.stir(1 << log2_trace_len).unwrap();
+        let (folding_factor, rounds, final_queries, _) = stir.soundness_parameters();
+        let initial_domain_len = stir.initial_domain().len() as f64;
+        let stir_params = StirParams::new(
+            folding_factor as f64,
+            initial_domain_len,
+            rounds
+                .into_iter()
+                .map(|(t, s)| (t as f64, s as f64))
+                .collect(),
+            final_queries as f64,
+            log2_field,
+        );
+        let randomized_trace_len =
+            Stark::randomized_trace_len(1 << log2_trace_len, Stark::num_trace_randomizers(&stir));
+        let params = Params {
+            log2_field,
+            num_queries: 0.0,
+            num_segments: c("num_quotient_segments"),
+            trace_len: (randomized_trace_len / 2) as f64,
+            randomized_trace_len: stir_params.initial_degree,
+            fri_domain_len: initial_domain_len,
+            last_fri_domain_len: 1.0,
+            num_folding_rounds: 0.0,
+            max_link_terms_per_row,
+            form,
+            fri_variant: FriVariant::Described,
+        };
+        for regime in [Regime::Proven, Regime::Conjectured] {
+            let b = stir_params.optimal(&params, regime, false);
+            let b_theorem_4_1 = stir_params.optimal(&params, regime, true);
+            let entries = [
+                ("num_rounds", b.num_rounds),
+                ("log2_eta", b.outer.log2_eta),
+                ("log2_eta_rounds", b.log2_eta_rounds),
+                ("log2_list_size", b.outer.log2_list_size),
+                ("eps_challenges", b.outer.eps_challenges),
+                ("eps_quotient_weights", b.outer.eps_quotient_weights),
+                ("eps_ood_point", b.outer.eps_ood_point),
+                ("eps_deep_weights", b.outer.eps_deep_weights),
+                ("eps_extractor", b.outer.eps_extractor),
+                ("eps_first_fold", b.eps_first_fold),
+                ("eps_out", b.eps_out),
+                ("eps_first_queries", b.eps_first_queries),
+                ("eps_shift", b.eps_shift),
+                ("eps_shift_queries", b.eps_shift_queries),
+                ("eps_degree_correction", b.eps_degree_correction),
+                ("eps_shift_fold", b.eps_shift_fold),
+                ("eps_final", b.eps_final),
+                ("eps_rbr", b.eps_rbr),
+                ("eps_iop", b.eps_iop),
+                ("eps_iop_theorem_4_1", b_theorem_4_1.eps_iop),
+            ];
+            for (key, value) in entries {
+                computed_stir.entry(key).or_default().push(value);
+            }
+        }
+    }
+
     assert_results_agree(&results, &computed);
     let fri_spec = std::fs::read_to_string(Path::new(FRI_SPEC_PATH)).unwrap();
     assert_results_agree(&read_table(&fri_spec, FRI_RESULTS_MARKERS), &computed_fri);
+    let stir_spec = std::fs::read_to_string(Path::new(STIR_SPEC_PATH)).unwrap();
+    assert_results_agree(
+        &read_table(&stir_spec, STIR_RESULTS_MARKERS),
+        &computed_stir,
+    );
 }
 
 fn assert_results_agree(results: &HashMap<String, Row>, computed: &HashMap<&str, Vec<f64>>) {

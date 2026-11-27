@@ -1,10 +1,10 @@
 # FRI Soundness
 
-This page bounds the [knowledge error](soundness.md#round-by-round-soundness) of Triton VM's [interactive oracle proof](soundness.md#the-interactive-oracle-proof) (IOP) for the FRI verifier as implemented. That verifier consists of `FriVerifier` in `triton-vm/src/fri.rs` and the check `CombinationCodewordMismatch` in `Verifier::verify`.
+This page bounds the [knowledge error](soundness.md#round-by-round-soundness) of Triton VM's [interactive oracle proof](soundness.md#the-interactive-oracle-proof) (IOP) for the FRI verifier as implemented. That verifier consists of `FriVerifier` in `triton-vm/src/low_degree_test/fri.rs` and the check `CombinationCodewordMismatch` in `Verifier::verify`.
 
 The chapter on [Soundness](soundness.md) bounds the knowledge error for a verifier that performs the checks described in its section [FRI](soundness.md#fri). The implemented verifier performs fewer checks, which section [Verifier Checks](soundness.md#verifier-checks) of that chapter lists. Every transcript that the described verifier accepts is also accepted by the implemented one, but not conversely. So the bounds of that chapter do not carry over.
 
-This page uses the notation of the chapter on Soundness. In particular, $D$ is the domain of the committed words, $\mathbb{F} \subset \mathbb{E}$ are the base field and its extension of degree 3, $N$ is the trace length, $\rho = 1/4$ is the rate, $t = 80$ is the number of queries, $\eta$ is the parameter that sets the radius in section [The Proximity Parameters](soundness.md#the-proximity-parameters), and $\mathsf{RS}_d$ is the code of evaluations on $D$ of polynomials over $\mathbb{E}$ of degree at most $d$. Polynomials are written in the indeterminate $X$. A word on a domain *agrees on a set $S$* with a polynomial if the two take the same value at every point of $S$.
+This page uses the notation of the chapter on Soundness. In particular, $D$ is the domain of the committed words, $\mathbb{F} \subset \mathbb{E}$ are the base field and its extension of degree 3, $N$ is the trace length, $\rho = 1/4$ is the rate, $t = 173$ is the number of queries, $\eta$ is the parameter that sets the radius in section [The Proximity Parameters](soundness.md#the-proximity-parameters), and $\mathsf{RS}_d$ is the code of evaluations on $D$ of polynomials over $\mathbb{E}$ of degree at most $d$. Polynomials are written in the indeterminate $X$. A word on a domain *agrees on a set $S$* with a polynomial if the two take the same value at every point of $S$.
 
 The result of this page is that the implemented verifier has slightly larger errors, under the same theorems and, in the conjectured regime, the same assumptions as the chapter on Soundness. Let $R$ be the number of folding rounds, $D_r := \{x^{2^r} : x \in D\}$, and $\Delta := 2^R - 2$. Section [Degree Bounds](#degree-bounds) shows where $\Delta$ comes from. The analysis of the chapter on Soundness goes through with two changes:
 
@@ -28,7 +28,7 @@ The verifier samples $t$ query indices. Each index determines a point $x \in D_0
 1. It opens $f_0(x)$ and $f_0(-x)$. It computes $y(x)$, the value at $x$ of the word that FRI tests, defined in [Round 4](soundness.md#round-4-deep-batching), from the opened rows of the three tables. It checks $f_0(x) = y(x)$ (`CombinationCodewordMismatch`).
 2. It computes $v_1 := L_x(f_0(x), f_0(-x); z_1)$, which is $\mathrm{fold}(f_0, z_1)(x^2)$.
 3. For $r = 1, \ldots, R - 1$, it opens $f_r(-x^{2^r})$ and computes $v_{r+1} := L_{x^{2^r}}(v_r, f_r(-x^{2^r}); z_{r+1})$.
-4. It checks $v_R = f_R(x^{2^R})$ (`FriValidationError::LastCodewordMismatch`).
+4. It checks $v_R = f_R(x^{2^R})$ (`LdtVerificationError::LastCodewordMismatch`).
 
 Steps 2 and 3 only compute values: their openings are authenticated, but they compare nothing. The final round is that of section [Final Round](soundness.md#final-round): it checks that the polynomial sent with $f_R$ has degree less than $\rho \vert D_R \vert$ and agrees with the interpolant of $f_R$ at a random point.
 
@@ -153,25 +153,25 @@ The protocol constants are those of section [Concrete Numbers](soundness.md#conc
 <!-- fri-soundness-results start -->
 | Key | Quantity | Proven, $N = 2^{28}$ | Conjectured, $N = 2^{28}$ | Proven, $N = 2^{21}$ | Conjectured, $N = 2^{21}$ |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| `num_folding_rounds` | $R$ | 22 | 22 | 15 | 15 |
-| `log2_eta` | $\log_2 \eta$ | -21.86 | -4.20 | -23.22 | -4.44 |
-| `log2_list_size` | $\log_2 \ell$ | 19.9 | 20.5 | 22.4 | 24.2 |
-| `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -139.1 | -138.4 | -143.5 | -141.7 |
-| `eps_quotient_weights` | $\varepsilon_{\boldsymbol{\kappa}}$ | -172.1 | -171.5 | -169.6 | -167.8 |
-| `eps_ood_point` | $\varepsilon_\alpha$ | -141.0 | -140.3 | -145.4 | -143.6 |
-| `eps_deep_weights` | $\varepsilon_{\boldsymbol{\mu\nu\gamma}}$ | -97.0 | -139.5 | -100.0 | -142.8 |
-| `eps_folding` | $\max_r \varepsilon_{\mathsf{fold},r}$ | -99.0 | -141.5 | -103.9 | -144.8 |
-| `eps_folding_sum` | $\sum_r \varepsilon_{\mathsf{fold},r}$ | -96.3 | -137.1 | -103.6 | -141.0 |
-| `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -141.1 | -140.5 | -145.6 | -143.8 |
-| `eps_queries` | $\varepsilon_\mathsf{query}$ | -79.6 | -136.5 | -79.6 | -139.7 |
-| `eps_last_round` | $\varepsilon_\mathsf{last}$ | -183.0 | -183.0 | -183.0 | -183.0 |
-| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -79.55 | -136.54 | -79.55 | -139.72 |
-| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -79.55 | -135.39 | -79.55 | -138.78 |
+| `num_folding_rounds` | $R$ | 21 | 21 | 14 | 14 |
+| `log2_eta` | $\log_2 \eta$ | -4.30 | -1.84 | -4.80 | -1.92 |
+| `log2_list_size` | $\log_2 \ell$ | 2.5 | 4.0 | 2.9 | 4.2 |
+| `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -156.4 | -154.9 | -163.0 | -161.7 |
+| `eps_quotient_weights` | $\varepsilon_{\boldsymbol{\kappa}}$ | -189.5 | -188.0 | -189.1 | -187.8 |
+| `eps_ood_point` | $\varepsilon_\alpha$ | -157.0 | -156.2 | -163.8 | -163.0 |
+| `eps_deep_weights` | $\varepsilon_{\boldsymbol{\mu\nu\gamma}}$ | -149.2 | -156.0 | -154.9 | -162.8 |
+| `eps_folding` | $\max_r \varepsilon_{\mathsf{fold},r}$ | -151.2 | -158.0 | -156.9 | -164.8 |
+| `eps_folding_sum` | $\sum_r \varepsilon_{\mathsf{fold},r}$ | -146.8 | -153.6 | -153.1 | -161.0 |
+| `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -158.5 | -157.0 | -165.1 | -163.8 |
+| `eps_queries` | $\varepsilon_\mathsf{query}$ | -148.4 | -158.3 | -155.2 | -165.5 |
+| `eps_last_round` | $\varepsilon_\mathsf{last}$ | -182.0 | -182.0 | -182.0 | -182.0 |
+| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -148.42 | -154.93 | -154.87 | -161.70 |
+| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -146.21 | -152.70 | -152.47 | -159.77 |
 <!-- fri-soundness-results stop -->
 
-The last row is the knowledge error of Triton VM's IOP with the implemented verifier. Compared with the results table of the chapter on Soundness, the proven error is larger by less than half a bit at both trace lengths. The conjectured error is larger by less than one bit.
+The last row is the knowledge error of Triton VM's IOP with the implemented verifier. Compared with the results table of the chapter on Soundness, the proven error is larger by less than 2 bits at both trace lengths, and the conjectured error by less than 1 bit.
 
-In the proven regime, the query term again determines the result, and $1 - \delta$ is slightly larger than $\sqrt{(\rho \vert D \vert + \Delta) / \vert D \vert}$. Here $\Delta / \vert D \vert < 2^R / \vert D \vert = 1 / \vert D_R \vert$, where $\vert D_R \vert = 512$ is the length of the last FRI codeword at both trace lengths. So $(\rho \vert D \vert + \Delta) / \vert D \vert = 1/4 + \Delta / \vert D \vert$ is just below $1/4 + 1/512$, and the query term is about $(1/4 + 1/512)^{t/2} \approx 2^{-79.55}$. The chapter on Soundness has about $(1/4)^{t/2} = 2^{-80}$ instead.
+Two changes of this page contribute. The larger code raises the rate from $\rho$ to $(\rho \vert D \vert + \Delta) / \vert D \vert$, which enters every term through $\delta$, $\ell$ and $\varepsilon_\mathsf{fw}$. Here $\Delta / \vert D \vert < 2^R / \vert D \vert = 1 / \vert D_R \vert$, where $\vert D_R \vert = 1024$ is the length of the last FRI codeword at both trace lengths, so the rate grows by less than $1/1024$. The folding rounds on $D_1$ do not halve their errors from round to round, so $\sum_r \varepsilon_{\mathsf{fold},r}$ is larger than in the chapter on Soundness, by up to the factor $R$.
 
 ## Is the Larger Code Necessary?
 
