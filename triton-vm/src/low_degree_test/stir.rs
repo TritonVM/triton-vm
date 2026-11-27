@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use arbitrary::Arbitrary;
 use itertools::Itertools;
 use num_traits::ConstOne;
+use rayon::prelude::*;
 use twenty_first::math::traits::FiniteField;
 use twenty_first::prelude::*;
 
@@ -1378,10 +1379,10 @@ impl StirMerkleTree {
     fn new(codeword: &[XFieldElement], stack_height: usize) -> Self {
         let stacked_leafs = Self::stack(codeword, stack_height);
         let leaf_digests = stacked_leafs
-            .iter()
+            .par_iter()
             .map(|stack| XFieldElement::bfe_slice(stack))
             .map(Tip5::hash_varlen)
-            .collect_vec();
+            .collect::<Vec<_>>();
         let tree = MerkleTree::par_new(&leaf_digests).unwrap();
 
         Self {
@@ -1405,6 +1406,7 @@ impl StirMerkleTree {
     fn stack(codeword: &[XFieldElement], stack_height: usize) -> Vec<Vec<XFieldElement>> {
         let element_distance = codeword.len().div_ceil(stack_height);
         (0..element_distance)
+            .into_par_iter()
             .map(|initial_skip| {
                 codeword
                     .iter()
