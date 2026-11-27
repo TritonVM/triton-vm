@@ -478,8 +478,7 @@ impl StirParameters {
         // folding factor is degenerate and will have been rejected earlier in
         // this method.
         while folded_poly_degree > folding_factor {
-            let in_domain =
-                self.num_in_domain_queries(log2_expansion_factor)?;
+            let in_domain = self.num_in_domain_queries(log2_expansion_factor)?;
 
             // Because the out-of-domain queries are made to the folded
             // polynomial, the number of out-of-domain queries are set with
@@ -540,8 +539,7 @@ impl StirParameters {
             log2_expansion_factor = log2_next_expansion_factor;
         }
 
-        let final_num_in_domain_queries =
-            self.num_in_domain_queries(log2_expansion_factor)?;
+        let final_num_in_domain_queries = self.num_in_domain_queries(log2_expansion_factor)?;
         let final_degree = folded_poly_degree;
         let stir = Stir {
             initial_domain,
@@ -1426,7 +1424,10 @@ mod tests {
             .map(|i| randomness.mod_pow_u32(i as u32))
             .collect();
         let expected = poly.clone() * Polynomial::new(series);
-        prop_assert_eq!(expected, Stir::degree_correct(&poly, randomness, num_points));
+        prop_assert_eq!(
+            expected,
+            Stir::degree_correct(&poly, randomness, num_points)
+        );
     }
 
     #[macro_rules_attr::apply(test)]
