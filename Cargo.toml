@@ -162,3 +162,9 @@ unused_async = "warn"
 used_underscore_binding = "warn"
 verbose_bit_mask = "warn"
 wildcard_imports = "warn"
+
+# Temporary: `par_clean_divide` for extension field polynomials needs the
+# twenty-first branch `autoresearch/par-clean-divide`. Replace with a
+# released version of twenty-first before merging.
+[patch.crates-io]
+twenty-first = { path = "../twenty-first/twenty-first" }
