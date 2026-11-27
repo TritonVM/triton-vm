@@ -956,14 +956,13 @@ impl LowDegreeTest for Stir {
             let quotient = (folded_poly - answer_poly) / zerofier;
 
             let degree_correction_randomness = proof_stream.sample_scalars(1)[0];
-            let degree_correction_coefficients = (0..=points_to_quotient_out.len())
-                .map(|i| u32::try_from(i).expect(QUOTIENT_SET_LEN_TO_U32_ERR))
-                .map(|i| degree_correction_randomness.mod_pow_u32(i))
-                .collect();
-            let degree_correction_poly = Polynomial::new(degree_correction_coefficients);
 
             // carry state to next round
-            poly = quotient * degree_correction_poly;
+            poly = Self::degree_correct(
+                &quotient,
+                degree_correction_randomness,
+                points_to_quotient_out.len(),
+            );
             domain = next_round_domain;
             commitment = folded_poly_commitment;
 
@@ -1144,6 +1143,45 @@ impl Stir {
             .collect();
 
         Polynomial::new(folded_coefficients)
+    }
+
+    /// Multiply `poly` with `1 + r·X + (r·X)² + … + (r·X)^num_points`.
+    ///
+    /// The product's coefficients satisfy the recurrence
+    /// `c_j = r·c_(j-1) + p_j - r^(num_points+1)·p_(j-num_points-1)`, which
+    /// takes time linear in the length of `poly` instead of the product of
+    /// both lengths.
+    fn degree_correct(
+        poly: &Polynomial<XFieldElement>,
+        randomness: XFieldElement,
+        num_points: usize,
+    ) -> Polynomial<'static, XFieldElement> {
+        let coefficients = poly.coefficients();
+        if coefficients.is_empty() {
+            return Polynomial::new(vec![]);
+        }
+
+        let exponent = u32::try_from(num_points + 1).expect(QUOTIENT_SET_LEN_TO_U32_ERR);
+        let r_pow_num_points_plus_1 = randomness.mod_pow_u32(exponent);
+        let product_len = coefficients.len() + num_points;
+        let mut product = Vec::with_capacity(product_len);
+        let mut previous = xfe!(0);
+        for j in 0..product_len {
+            let mut c_j = randomness * previous;
+            if let Some(&p_j) = coefficients.get(j) {
+                c_j += p_j;
+            }
+            if let Some(&p) = j
+                .checked_sub(num_points + 1)
+                .and_then(|i| coefficients.get(i))
+            {
+                c_j -= r_pow_num_points_plus_1 * p;
+            }
+            product.push(c_j);
+            previous = c_j;
+        }
+
+        Polynomial::new(product)
     }
 
     fn next_round_domain(domain: ArithmeticDomain) -> ArithmeticDomain {
@@ -1629,6 +1667,19 @@ mod tests {
             let raised_root = root.mod_pow(folding_factor);
             prop_assert_eq!(new_domain_value, raised_root, "{}", i);
         }
+    }
+
+    #[macro_rules_attr::apply(proptest)]
+    fn degree_correction_equals_multiplication_with_geometric_series(
+        #[strategy(arb())] poly: Polynomial<'static, XFieldElement>,
+        #[strategy(arb())] randomness: XFieldElement,
+        #[strategy(0_usize..50)] num_points: usize,
+    ) {
+        let series = (0..=num_points)
+            .map(|i| randomness.mod_pow_u32(i as u32))
+            .collect();
+        let expected = poly.clone() * Polynomial::new(series);
+        prop_assert_eq!(expected, Stir::degree_correct(&poly, randomness, num_points));
     }
 
     #[macro_rules_attr::apply(test)]
