@@ -260,10 +260,7 @@ pub struct FinalRoundPostscript {
 struct NumQueries {
     /// Corresponds to the paper's “repetition parameter” t_i.
     ///
-    /// Does include an error margin, or “oversampling amount”, to ensure that
-    /// enough unique indices are sampled with overwhelming (in the security
-    /// parameter) probability.
-    /// See also [StirParameters::num_total_in_domain_queries].
+    /// See also [StirParameters::num_in_domain_queries].
     in_domain: usize,
 
     /// Corresponds to the paper's “repetition parameter” `s_i`.
@@ -463,7 +460,6 @@ impl StirParameters {
         let mut folded_poly_degree = self.max_degree() / folding_factor;
         let mut log2_expansion_factor = self.log2_initial_expansion_factor;
         let initial_domain = self.initial_domain()?;
-        let mut log2_folded_domain_size = initial_domain.len().ilog2() - log2_folding_factor;
         let mut round_queries = Vec::new();
 
         // Folding lowers the current degree to ⌊poly_degree / folding_factor⌋.
@@ -483,7 +479,7 @@ impl StirParameters {
         // this method.
         while folded_poly_degree > folding_factor {
             let in_domain =
-                self.num_in_domain_queries(log2_folded_domain_size, log2_expansion_factor)?;
+                self.num_in_domain_queries(log2_expansion_factor)?;
 
             // Because the out-of-domain queries are made to the folded
             // polynomial, the number of out-of-domain queries are set with
@@ -542,11 +538,10 @@ impl StirParameters {
             round_queries.push(num_queries);
             folded_poly_degree = next_folded_poly_deg;
             log2_expansion_factor = log2_next_expansion_factor;
-            log2_folded_domain_size -= Self::LOG2_DOMAIN_SHRINKAGE as u32;
         }
 
         let final_num_in_domain_queries =
-            self.num_in_domain_queries(log2_folded_domain_size, log2_expansion_factor)?;
+            self.num_in_domain_queries(log2_expansion_factor)?;
         let final_degree = folded_poly_degree;
         let stir = Stir {
             initial_domain,
@@ -592,28 +587,14 @@ impl StirParameters {
         Ok(domain)
     }
 
-    /// The total number of in-domain queries to make, including error margin.
+    /// The number of in-domain queries for the Reed-Solomon code implied by
+    /// the parameters; the paper's “repetition parameter” t_i.
     ///
-    /// For further details, see [Self::num_total_in_domain_queries].
-    fn num_in_domain_queries(
-        &self,
-        log2_domain_size: u32,
-        log2_expansion_factor: usize,
-    ) -> Result<usize, LdtParameterError> {
-        let num_uniques = self.num_unique_in_domain_queries(log2_expansion_factor)?;
-
-        // it doesn't make sense to request more unique indices than there are
-        let num_uniques = num_uniques.min(1 << log2_domain_size);
-        let num_total = self.num_total_in_domain_queries(log2_domain_size, num_uniques);
-
-        Ok(num_total)
-    }
-
-    /// The number of required (unique) in-domain queries for the Reed-Solomon
-    /// code implied by the parameters.
-    ///
-    /// Because any two queries might be identical, this number by itself is
-    /// usually not enough. See also [Self::num_total_in_domain_queries].
+    /// The queries are sampled independently and uniformly, with replacement,
+    /// as in the paper's Construction 5.2. Duplicates collapse when the
+    /// queried points become the quotient set G_i, which the paper defines as
+    /// a set; the soundness analysis (Lemma 5.4, Claim 5.5) needs neither
+    /// distinct queries nor any minimal number of distinct queries.
     //
     // The formula used to derive this method is
     //
@@ -631,150 +612,12 @@ impl StirParameters {
     //
     // Since 0 < δ < 1, we know that log₂(1 - δ) < 0:
     //             t ⩾ -security_level / log₂(1-δ)
-    fn num_unique_in_domain_queries(&self, log2_expansion_factor: usize) -> SetupResult<usize> {
+    fn num_in_domain_queries(&self, log2_expansion_factor: usize) -> SetupResult<usize> {
         let rs_code = ReedSolomonCode::new(log2_expansion_factor).with_soundness(self.soundness);
         let proximity_parameter = rs_code.proximity_parameter()?;
         let num_queries = -(self.security_level as f64) / (1.0 - proximity_parameter).log2();
 
         Ok(num_queries.ceil() as usize)
-    }
-
-    /// The total amount of in-domain queries to make, including error margin.
-    ///
-    /// Since STIR cannot tolerate re-use of any in-domain index, duplicates
-    /// have to be rejected. In order to sample unique indices efficiently,
-    /// all indices are sampled in one go and duplicates are removed afterward.
-    /// This requires a certain error margin, which is added here.
-    ///
-    /// Note that the parameter `log2_domain_len` is that of the _folded_
-    /// domain: even though indices are sampled from the round's domain, they
-    /// have to be unique on the folded domain. See also:
-    /// [RoundPostscript::queried_indices].
-    //
-    // The goal of this method is to figure out the smallest total number of
-    // queries that will yield the required number of unique indices with a high
-    // enough probability. The chosen probability is based on the requested
-    // soundness level; in particular, the probability that the number of total
-    // samples does _not_ include enough unique values must be less than or
-    // equal to 2^-λ. This is in line with all other probabilities used for
-    // failure events throughout this codebase.
-    //
-    // The combinatorics involved in this function are somewhat involved. In
-    // order to decrease the space required for the various equations and
-    // formulas below, we use the following notation:
-    // - U = `domain.len()` is the size of the universe,
-    // - k = `num_in_domain_queries` is the number of unique samples we need,
-    // - D is the actual number of unique samples, and
-    // - n is the total number of samples. This method returns n.
-    //
-    // The failure event is D < k, and so we are interested in the probability
-    // Pr[D < k] = Σ_(d=1)^(k-1) Pr[D = d].
-    //
-    // To identify Pr[D = d]:
-    // 1. Choose d values from U, for which there are (U choose d) options.
-    // 2. For a fixed set of d labeled values, count sequences of length n
-    //    that use only those values and use each value at least once. View such
-    //    a sequence as a surjective function f: [n] → [d].
-    //    The number of such functions almost coincides with the Stirling number
-    //    of the second kind, S(n, d), which counts the number of ways to
-    //    partition a set of n labeled objects into d nonempty unlabelled
-    //    subsets. However, we must account for the fact that our subsets are
-    //    labeled. The number of labellings is d!.
-    // 3. Dividing the product of the terms identified above by the total number
-    //    of ordered sequences, U^n, gives the sought-after probability:
-    //
-    //    Pr[D = d] = ((U choose d)·d!·S(n, d)) / U^n
-    //              = …
-    //              = (U choose d) · Σ_(i=0)^d (-1)^(d-i)·(d choose i)·(i/U)^n
-    //
-    // This is complicated enough that I don't know how to solve
-    // Pr[D < k] ⩽ 2^-λ for n. Numerical problems prevented me from directly
-    // using the probability formula in a simple search for the smallest n. In
-    // the end, I think it's best to bite the bullet of upper-bounding the
-    // probability.
-    //
-    // As a first step, note that the sum in Pr[D = d] is the number of
-    // surjective functions from a set of size n onto a fixed set of size d.
-    // If we remove the constraint that those functions have to be surjective
-    // and take all functions instead, the bound becomes simpler:
-    //
-    //    Pr[D = d] ⩽ (U choose d) · (d/U)^n
-    //
-    // Using this to upper-bound the probability Pr[D < k] still has a somewhat
-    // unwieldy summation going on:
-    //
-    //    Pr[D < k] ⩽ Σ_(d=1)^(k-1) (U choose d) · (d/U)^n
-    //
-    // We upper-bound this further by replacing each summand with the largest
-    // of them all. The factor `(d/U)^n` can easily be upper bounded by
-    // `((k-1)/U)^n`. The binomial coefficient requires a little more care. For
-    // a given `U`, the largest binomial coefficient is `(U choose U//2)`. If
-    // `k - 1 > U // 2`, then that largest binomial coefficient should be used.
-    // Otherwise, the largest binomial coefficient in any of the summands is
-    // `(U choose k-1)`. To finish simplifying the sum, define
-    // `l = min(k - 1, U // 2)` and use it in the binomial coefficient:
-    //
-    //    Pr[D < k] ⩽ (k-1) · (U choose l) · ((k-1)/U)^n
-    //
-    // Finally, the expression starts to approach something workable. Now, we
-    // can use the upper bound by the security level to solve for n:
-    //
-    //                         (k-1) · (U choose l) · ((k-1)/U)^n ⩽ 2^-λ
-    //  ↔  log₂(k-1) + log₂(U choose l) + n·(log₂(k-1) - log₂(U)) ⩽ -λ
-    //  ↔  n·(log₂(k-1) - log₂(U)) ⩽ -λ - log₂(k-1) - log₂(U choose l)
-    //  ↔  n·(log₂(U) - log₂(k-1)) ⩾ λ + log₂(k-1) + log₂(U choose l)
-    //
-    //         λ + log₂(k-1) + log₂(U choose l)
-    //  ↔  n ⩾ ────────────────────────────────
-    //               log₂(U) - log₂(k-1)
-    //
-    // That equation is what we use in the method body. A few points of
-    // discussion remain:
-    //
-    // 1. It's quite possible that the bounds used in the above derivation can
-    //    be improved upon. If you find better bounds, feel free to change
-    //    things around.
-    // 2. How bad are the effects of the upper bounds? Good question. Short
-    //    answer: for the parameter ranges we are interested in, the bounds in
-    //    use lead to a 2-10% increase in indices to sample over what would be
-    //    optimal. For example, for λ=160, u=2^23, and k=160, the optimal n is
-    //    173 (error margin 13), while this method indicates n=184 (error
-    //    margin 24). The 11 additional indices are superfluous overhead of
-    //    about ~6.4%.
-    //    This is not to say that the error margin is always that small. In
-    //    particular, as k approaches u, the (optimal!) error margin can exceed
-    //    k by multiple factors. For example, take λ=160, u=2^8, and k=160. Then
-    //    the optimal n is 574, an error margin of 414! This method indicates
-    //    n=610, and the 36 superfluous indices are an overhead of ~6.3%.
-    // 3. Choosing rejection sampling over oversampling has pros and cons:
-    //    + This method with all its complexity becomes superfluous.
-    //    + The number of additional indices is as small as possible since it
-    //      doesn't rely on probabilistic arguments.
-    //    - The logic for sampling indices becomes significantly more complex,
-    //      particularly in a Triton assembly context.
-    //    We decided that the runtime complexity of rejection sampling in Triton
-    //    assembly (O(num_unique_indices²)) dominates the other points.
-    //    Tracking the actually sampled indices and the folded & de-duplicated
-    //    indices is required in either case.
-    fn num_total_in_domain_queries(
-        &self,
-        log2_domain_len: u32,
-        num_in_domain_queries: usize,
-    ) -> usize {
-        let k = u64::try_from(num_in_domain_queries).expect(USIZE_TO_U64_ERR);
-        let k_minus_1 = k.checked_sub(1).expect("internal error: too few queries");
-        let domain_len = 1 << log2_domain_len;
-        let l = k_minus_1.min(domain_len / 2);
-        let log2_u_choose_l = log2_binomial_coefficient(domain_len, l);
-
-        // for edge case `k == 1`, clamp log to 0
-        let log2_k_minus_1 = (k_minus_1 as f64).log2().max(0.0);
-        let security_level = self.security_level as f64;
-        let log2_domain_len = f64::from(log2_domain_len);
-        let num_total_queries = (security_level + log2_k_minus_1 + log2_u_choose_l)
-            / (log2_domain_len - log2_k_minus_1);
-
-        num_total_queries.ceil() as usize
     }
 
     /// The number of out-of-domain queries for the Reed-Solomon code implied
@@ -841,32 +684,6 @@ impl StirParameters {
 
         Ok(num_ood_queries.ceil() as usize)
     }
-}
-
-/// The log₂ of the binomial coefficient (a choose b).
-///
-/// # Panics
-///
-/// Panics if `b` is smaller than `a`.
-//
-// While it is valid to define the binomial coefficient (a choose b) as 0
-// if `b < a`, we don't need this functionality. I'd rather things fail
-// early and hard instead.
-fn log2_binomial_coefficient(a: u64, b: u64) -> f64 {
-    assert!(a >= b, "internal error: binomial coefficient with b < a");
-
-    // Kahan-Babuška summation for better numerical stability
-    let mut log2_binom = 0.0;
-    let mut compensation = 0.0;
-    for i in 0..b.min(a - b) {
-        let summand = ((a - i) as f64).log2() - ((i + 1) as f64).log2();
-        let corrected_summand = summand - compensation;
-        let next_log2_binom = log2_binom + corrected_summand;
-        compensation = (next_log2_binom - log2_binom) - corrected_summand;
-        log2_binom = next_log2_binom;
-    }
-
-    log2_binom
 }
 
 impl super::private::Seal for Stir {}
@@ -1575,76 +1392,6 @@ mod tests {
             .map(|v| v.map(|x| xfe!(x)).to_vec())
             .to_vec();
         assert!(expected_2 == stacks_2);
-    }
-
-    #[macro_rules_attr::apply(test)]
-    fn log2_binomial_coefficient_is_close_to_precomputed_result() {
-        let assert_are_close = |expected: f64, (a, b)| {
-            let log2_bin_coeff = log2_binomial_coefficient(a, b);
-            let are_close = (expected - log2_bin_coeff).abs() < 1.0e-3;
-            assert!(are_close, "{expected} ≠ {log2_bin_coeff}");
-        };
-
-        assert_are_close(0.000, (10, 0));
-        assert_are_close(3.322, (10, 1));
-        assert_are_close(5.492, (10, 2));
-        assert_are_close(6.907, (10, 3));
-        assert_are_close(7.714, (10, 4));
-        assert_are_close(7.977, (10, 5));
-        assert_are_close(7.714, (10, 6));
-        assert_are_close(6.907, (10, 7));
-        assert_are_close(5.492, (10, 8));
-        assert_are_close(3.322, (10, 9));
-        assert_are_close(0.000, (10, 10));
-
-        assert_are_close(0.00000, (500, 0));
-        assert_are_close(230.424, (500, 50));
-        assert_are_close(356.476, (500, 100));
-        assert_are_close(435.962, (500, 150));
-        assert_are_close(480.695, (500, 200));
-        assert_are_close(495.191, (500, 250));
-        assert_are_close(480.695, (500, 300));
-        assert_are_close(435.962, (500, 350));
-        assert_are_close(356.476, (500, 400));
-        assert_are_close(230.424, (500, 450));
-        assert_are_close(0.00000, (500, 500));
-
-        assert_are_close(4446.650, (1 << 13, 0b001 << 10));
-        assert_are_close(6639.372, (1 << 13, 0b010 << 10));
-        assert_are_close(7811.944, (1 << 13, 0b011 << 10));
-        assert_are_close(8185.174, (1 << 13, 0b100 << 10));
-        assert_are_close(7811.944, (1 << 13, 0b101 << 10));
-        assert_are_close(6639.372, (1 << 13, 0b110 << 10));
-        assert_are_close(4446.650, (1 << 13, 0b111 << 10));
-    }
-
-    #[macro_rules_attr::apply(proptest(cases = 6))]
-    fn error_margin_is_stochastically_correct(
-        params: StirParameters,
-        #[strategy(arb().no_shrink())] mut tip5: Tip5,
-        #[strategy(3..32_u32)] log2_domain_len: u32,
-        #[strategy(1..=320.min(1_usize << #log2_domain_len))] num_uniques: usize,
-    ) {
-        const NUM_TRIES: usize = 100_000;
-
-        tip5.permutation(); // garble
-        let num_samples = params.num_total_in_domain_queries(log2_domain_len, num_uniques);
-
-        let mut too_few_uniques_count = 0;
-        for _ in 0..NUM_TRIES {
-            let samples = tip5.sample_indices(1 << log2_domain_len, num_samples);
-            if samples.into_iter().unique().count() < num_uniques {
-                too_few_uniques_count += 1;
-            }
-        }
-
-        let prob_not_enough_uniques = f64::from(too_few_uniques_count) / NUM_TRIES as f64;
-        let max_allowed_prob = 2.0_f64.powf(params.security_level as f64).recip();
-
-        prop_assert!(
-            prob_not_enough_uniques < max_allowed_prob,
-            "required: {max_allowed_prob} actual: {prob_not_enough_uniques}"
-        );
     }
 
     #[macro_rules_attr::apply(proptest)]
