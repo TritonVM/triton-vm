@@ -953,7 +953,7 @@ impl LowDegreeTest for Stir {
             let answer_poly =
                 Polynomial::interpolate(&domain_values_to_quotient_out, &points_to_quotient_out);
             let zerofier = Polynomial::zerofier(&domain_values_to_quotient_out);
-            let quotient = (folded_poly - answer_poly) / zerofier;
+            let quotient = (folded_poly - answer_poly).par_clean_divide(zerofier);
 
             let degree_correction_randomness = proof_stream.sample_scalars(1)[0];
 
