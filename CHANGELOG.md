@@ -3,6 +3,62 @@
 All notable changes are documented in this file.
 Lines marked “(!)” indicate a breaking change.
 
+## [9.1.0](https://github.com/TritonVM/triton-vm/compare/v9.0.1..v9.1.0) - 2026-11-30
+
+### ⚡️ Performance
+
+- _(table)_ Pad tables column by column ([23b10bb8](https://github.com/TritonVM/triton-vm/commit/23b10bb8))
+- _(table)_ Fill the main table's tables concurrently ([cf0370c2](https://github.com/TritonVM/triton-vm/commit/cf0370c2))
+- Reserve the memory for the low-degree-extended tables early ([8c747e02](https://github.com/TritonVM/triton-vm/commit/8c747e02))
+- _(fri)_ Do not copy the codeword, do not invert the domain ([3060795d](https://github.com/TritonVM/triton-vm/commit/3060795d))
+- Interpolate trace columns straight into the coefficient vector ([1fd86c26](https://github.com/TritonVM/triton-vm/commit/1fd86c26))
+- _(constraints)_ Subtract and negate instead of multiplying by -1 ([dd0773bf](https://github.com/TritonVM/triton-vm/commit/dd0773bf))
+- Count the carries of unreduced sums of products ([d4227ec3](https://github.com/TritonVM/triton-vm/commit/d4227ec3))
+- _(table)_ Evaluate a column in parallel if threads outnumber columns ([2ab20876](https://github.com/TritonVM/triton-vm/commit/2ab20876))
+- _(aet)_ Record permutation traces faster ([f5b120a9](https://github.com/TritonVM/triton-vm/commit/f5b120a9))
+- _(quotient)_ Randomize the quotient segments before evaluating them ([fae65fc8](https://github.com/TritonVM/triton-vm/commit/fae65fc8))
+- _(DEEP)_ Compute the combination codeword in a single pass ([6520a2e1](https://github.com/TritonVM/triton-vm/commit/6520a2e1))
+- Reduce the sums of the out-of-domain rows and column sums once ([daf1121f](https://github.com/TritonVM/triton-vm/commit/daf1121f))
+- _(aux table)_ Generate the long trace randomizers once, and early ([2be67cbd](https://github.com/TritonVM/triton-vm/commit/2be67cbd))
+- Add and evaluate the combination polynomials in parallel ([cea63bc0](https://github.com/TritonVM/triton-vm/commit/cea63bc0))
+- _(table)_ Extend the tables without materializing contributions ([0cfcc4f7](https://github.com/TritonVM/triton-vm/commit/0cfcc4f7))
+- _(table)_ Fill the processor table while the RAM table is busy ([3a6c0c34](https://github.com/TritonVM/triton-vm/commit/3a6c0c34))
+- _(hash table)_ Decompose and look up limbs with less arithmetic ([8a65bb0c](https://github.com/TritonVM/triton-vm/commit/8a65bb0c))
+- _(quotient)_ Evaluate the AIR on a domain half as long ([e1eb242d](https://github.com/TritonVM/triton-vm/commit/e1eb242d))
+- Reuse one working table when not caching the extended trace ([6389cf68](https://github.com/TritonVM/triton-vm/commit/6389cf68))
+- Keep the trace interpolated when not caching its extension ([06c96c81](https://github.com/TritonVM/triton-vm/commit/06c96c81))
+- Scale coefficients with several sequences of powers ([0d488bfc](https://github.com/TritonVM/triton-vm/commit/0d488bfc))
+- Evaluate randomized interpolants with the two-pass coset NTT ([fb2622e2](https://github.com/TritonVM/triton-vm/commit/fb2622e2))
+- Reuse the last hashed coset for the quotient ([08d49725](https://github.com/TritonVM/triton-vm/commit/08d49725))
+
+### 📚 Documentation
+
+- Fix links to the low-degree extension of the master tables ([50f66b74](https://github.com/TritonVM/triton-vm/commit/50f66b74))
+- _(ram table)_ Note that the prover bypasses `RamTable::fill` ([e47986a4](https://github.com/TritonVM/triton-vm/commit/e47986a4))
+- Derive how the quotient's excess coefficients are recovered ([d0f2a487](https://github.com/TritonVM/triton-vm/commit/d0f2a487))
+
+### ⚙️ Miscellaneous
+
+- Pin CodSpeed job to ubuntu-24.04 ([0ea14512](https://github.com/TritonVM/triton-vm/commit/0ea14512))
+- Upgrade to latest version of twenty-first ([2977757d](https://github.com/TritonVM/triton-vm/commit/2977757d))
+
+### ♻️ Refactor
+
+- Assert the form of the trace table when padding ([67c313e6](https://github.com/TritonVM/triton-vm/commit/67c313e6))
+- Name and assert the degree bound of the short quotient domain ([017b3bd3](https://github.com/TritonVM/triton-vm/commit/017b3bd3))
+- _(aet)_ Keep the cache of cascade entry indices out of the trace ([6d6fe015](https://github.com/TritonVM/triton-vm/commit/6d6fe015))
+- _(master table)_ Derive table slices from the column layout ([50cae9f2](https://github.com/TritonVM/triton-vm/commit/50cae9f2))
+
+### ✅ Testing
+
+- Compare quotient segments with and without cache for a longer trace ([f81d89d9](https://github.com/TritonVM/triton-vm/commit/f81d89d9))
+- Move the helper for caching a table's extension to a test module ([605ba708](https://github.com/TritonVM/triton-vm/commit/605ba708))
+- _(hash table)_ Compare both ways of filling rows ([ab49cada](https://github.com/TritonVM/triton-vm/commit/ab49cada))
+
+### 🎨 Styling
+
+- _(codegen)_ Keep the check for -1 within 100 columns ([406c9892](https://github.com/TritonVM/triton-vm/commit/406c9892))
+
 ## [9.0.1](https://github.com/TritonVM/triton-vm/compare/v9.0.0..v9.0.1) - 2026-10-28
 
 ### 🐛 Bug Fixes
