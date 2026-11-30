@@ -2654,6 +2654,8 @@ pub(crate) mod tests {
         assert_row_hashes_are_independent_of_caching(artifacts.master_aux_table);
     }
 
+    // wasm cannot spawn threads, so building a dedicated thread pool fails there
+    #[cfg(not(target_arch = "wasm32"))]
     #[macro_rules_attr::apply(test)]
     fn fri_domain_table_row_hashing_is_independent_of_caching_with_more_threads_than_columns() {
         crate::config::overwrite_lde_trace_caching_to(CacheDecision::Cache);
