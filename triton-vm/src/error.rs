@@ -132,6 +132,9 @@ pub enum LdtVerificationError {
     #[error("the number of out-of-domain values does not match the number of out-of-domain queries")]
     IncorrectNumberOfOutOfDomainValues,
 
+    #[error("the number of padding values does not match the number of padding points")]
+    IncorrectNumberOfPaddingValues,
+
     #[error("Merkle tree authentication failed")]
     BadMerkleAuthenticationPath,
 
