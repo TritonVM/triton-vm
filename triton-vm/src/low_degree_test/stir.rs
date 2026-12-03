@@ -224,6 +224,14 @@ pub struct RoundPostscript {
     /// quotienting.
     pub degree_correction_randomness: XFieldElement,
 
+    /// The distinct points of the queries, in-domain points first, that the
+    /// next round's quotient divides out.
+    pub quotient_set: Vec<XFieldElement>,
+
+    /// The answers at the [quotient set](Self::quotient_set), in the same
+    /// order.
+    pub quotient_answers: Vec<XFieldElement>,
+
     /// The authentication structure proving the inclusion of the polynomial's
     /// evaluations at the [queried indices](Self::queried_indices).
     //
@@ -253,6 +261,9 @@ pub struct FinalRoundPostscript {
 
     /// See [RoundPostscript::auth_structure].
     pub auth_structure: AuthenticationStructure,
+
+    /// The final polynomial that the prover sent.
+    pub polynomial: Polynomial<'static, XFieldElement>,
 }
 
 /// The number of oracle queries in a single, full round of [STIR](Stir).
@@ -823,6 +834,9 @@ impl LowDegreeTest for Stir {
                 proof_stream.dequeue()?.try_into_merkle_root()?;
             let ood_queries = proof_stream.sample_scalars(num_queries.out_of_domain);
             let ood_answers = proof_stream.dequeue()?.try_into_stir_ood_values()?;
+            if ood_answers.len() != num_queries.out_of_domain {
+                return Err(LdtVerificationError::IncorrectNumberOfOutOfDomainValues);
+            }
             let inclusion_proof =
                 self.extract_inclusion_proof(proof_stream, domain, num_queries.in_domain)?;
             let queried_indices = inclusion_proof.queried_indices().collect();
@@ -851,6 +865,8 @@ impl LowDegreeTest for Stir {
                 quotient_answers,
                 degree_correction_randomness,
             };
+            let quotient_set = quotienting_data.quotient_set.clone();
+            let quotient_answers = quotienting_data.quotient_answers.clone();
 
             // record all sampled randomness as well as other helpful data
             round_postscripts.push(RoundPostscript {
@@ -860,6 +876,8 @@ impl LowDegreeTest for Stir {
                 queried_indices,
                 queried_points: ood_queries,
                 degree_correction_randomness,
+                quotient_set,
+                quotient_answers,
                 auth_structure,
             });
 
@@ -907,6 +925,7 @@ impl LowDegreeTest for Stir {
             folding_randomness,
             queried_indices,
             auth_structure,
+            polynomial: poly,
         };
         let partial_first_codeword =
             partial_first_codeword.unwrap_or_else(|| self.partial_codeword(domain, &queries));
@@ -943,6 +962,31 @@ impl Stir {
             self.final_num_in_domain_queries,
             self.final_degree,
         )
+    }
+
+    /// The folding factor k.
+    pub fn folding_factor(&self) -> usize {
+        self.folding_factor
+    }
+
+    /// The number of in-domain and out-of-domain queries, `(t_i, s_i)`, of
+    /// each full round, in the order of the rounds.
+    pub fn round_queries(&self) -> Vec<(usize, usize)> {
+        self.round_queries
+            .iter()
+            .map(|q| (q.in_domain, q.out_of_domain))
+            .collect()
+    }
+
+    /// The number of in-domain queries of the final round.
+    pub fn final_num_in_domain_queries(&self) -> usize {
+        self.final_num_in_domain_queries
+    }
+
+    /// The largest degree that the verifier accepts for the polynomial of the
+    /// final round.
+    pub fn final_degree(&self) -> usize {
+        self.final_degree
     }
 
     /// (Try to) construct a new STIR instance for the given initial parameters.
@@ -1044,6 +1088,12 @@ impl Stir {
             .unique();
         if queried_leafs.len() != folded_indices.clone().count() {
             return Err(LdtVerificationError::IncorrectNumberOfRevealedLeaves);
+        }
+        if queried_leafs
+            .iter()
+            .any(|leaf| leaf.len() != self.folding_factor)
+        {
+            return Err(LdtVerificationError::IncorrectRevealedLeafLength);
         }
 
         // Because of above length check, we know that the hash map contains

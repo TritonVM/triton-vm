@@ -179,7 +179,9 @@ This section lists the checks of the STIR verifier, `Stir::verify`, and the func
 | Check | Error | Function | Relied on by |
 | :--- | :--- | :--- | :--- |
 | The proof decodes, and each item is of the kind the protocol expects next. | `ProofStreamError`, wrapped in `LdtVerificationError` | `ProofStream::dequeue`, `ProofItem::try_into_*` | every round |
+| Each full round sends $\mathsf{s}_i$ out-of-domain values. | `IncorrectNumberOfOutOfDomainValues` | `Stir::verify` | [Out-of-Domain Rounds](#out-of-domain-rounds) |
 | Each round reveals the expected number of stacks of values. | `IncorrectNumberOfRevealedLeaves` | `Stir::extract_inclusion_proof` | [Shift Rounds](#shift-rounds), [Final Round](#final-round): $t_{i-1}$ and $t_M$ queries |
+| Each stack has $\mathsf{k}$ values. | `IncorrectRevealedLeafLength` | `Stir::extract_inclusion_proof` | every value of $v_i$ the analysis uses |
 | The revealed values are in the tree of the committed word. | `BadMerkleAuthenticationPath` | `FoldingPolynomialQueriesInclusionProof::authenticated_queries` | every value of $v_i$ the analysis uses; [From IOP to Non-Interactive Proof](soundness.md#from-iop-to-non-interactive-proof) |
 | The final polynomial has degree less than $d_M / \mathsf{k}$. | `LastRoundPolynomialHasTooHighDegree` | `Stir::verify` | [Final Round](#final-round) |
 | The final polynomial agrees with the folded values at the final queries. | `LastRoundPolynomialEvaluationMismatch` | `Stir::verify` | [Final Round](#final-round) |
@@ -187,4 +189,4 @@ This section lists the checks of the STIR verifier, `Stir::verify`, and the func
 
 The verifier does not check whether an out-of-domain point is bad. If one lies in $L_i$, and the next round reads $f_i$ at that point of $L_i$, the division in the quotient fails and the verifier panics; a panic does not accept. The probability of a bad point is part of $\varepsilon_{\mathsf{out},i}$, so the soundness error needs no check for it.
 
-The verifier computes the degree correction at a point $x$ with the closed form of the geometric sum, $(1 - (\psi_i x)^{e+1}) / (1 - \psi_i x)$ for $e = \vert G_i \vert$. The STIR paper, Definition 4.12, has a separate case for $\psi_i x = 1$; the verifier does not, and panics in that case. A panic does not accept, so this affects only completeness, not soundness. For each point $x$, it happens for one value of $\psi_i$, so with probability $1/\vert \mathbb{E} \vert$.
+The verifier computes the degree correction at a point $x$ with the closed form of the geometric sum, $(1 - (\psi_i x)^{e+1}) / (1 - \psi_i x)$ for $e = \vert G_i \vert$, and with $e + 1$ if $\psi_i x = 1$, the separate case of the STIR paper, Definition 4.12.
