@@ -395,12 +395,11 @@ impl StirParams {
     fn new(
         folding_factor: f64,
         initial_domain_len: f64,
+        initial_degree: f64,
         rounds: Vec<(f64, f64, f64)>,
         final_queries: f64,
         log2_field: f64,
     ) -> Self {
-        let initial_degree = initial_domain_len / folding_factor;
-
         // the rates of the codes of v_i and f_i, for every round i
         let mut rates = vec![initial_degree / initial_domain_len];
         let (mut len, mut degree) = (initial_domain_len, initial_degree);
@@ -814,9 +813,11 @@ fn soundness_chapter_agrees_with_code() {
         let stir = stark.stir(1 << log2_trace_len).unwrap();
         let (folding_factor, rounds, final_queries, _) = stir.soundness_parameters();
         let initial_domain_len = stir.initial_domain().len() as f64;
+        let expansion_factor = f64::from(1_u32 << stark.log2_ldt_expansion_factor);
         let stir_params = StirParams::new(
             folding_factor as f64,
             initial_domain_len,
+            initial_domain_len / expansion_factor,
             rounds
                 .into_iter()
                 .map(|(t, s, n)| (t as f64, s as f64, n as f64))

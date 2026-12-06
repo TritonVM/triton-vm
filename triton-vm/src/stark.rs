@@ -152,6 +152,10 @@ pub struct Stark {
     /// It is recommended to use the [default](ProximityRegime::default), but
     /// you [can change it](Self::with_soundness) if you know what you're doing.
     pub soundness: ProximityRegime,
+
+    /// The (log₂ of the) folding factor of [STIR](Stir), if it is the
+    /// [low-degree test](Self::ldt).
+    pub log2_stir_folding_factor: usize,
 }
 
 /// The choice of a supported [low-degree tests](LowDegreeTest).
@@ -2210,6 +2214,10 @@ impl Verifier {
 }
 
 impl Stark {
+    /// The [default](Self::default) of
+    /// [`log2_stir_folding_factor`](Self::log2_stir_folding_factor).
+    pub const DEFAULT_LOG2_STIR_FOLDING_FACTOR: usize = 4;
+
     /// Helps achieve Zero-Knowledge for the quotient table.
     ///
     /// This constant is publicly accessible but hidden from the documentation
@@ -2242,12 +2250,19 @@ impl Stark {
             log2_ldt_expansion_factor,
             ldt_choice: None,
             soundness: ProximityRegime::default(),
+            log2_stir_folding_factor: Self::DEFAULT_LOG2_STIR_FOLDING_FACTOR,
         }
     }
 
     #[must_use]
     pub fn with_ldt_choice(mut self, ldt_choice: LdtChoice) -> Self {
         self.ldt_choice = Some(ldt_choice);
+        self
+    }
+
+    #[must_use]
+    pub fn with_log2_stir_folding_factor(mut self, log2_stir_folding_factor: usize) -> Self {
+        self.log2_stir_folding_factor = log2_stir_folding_factor;
         self
     }
 
@@ -2475,7 +2490,7 @@ impl Stark {
         let mut stir_parameters = StirParameters {
             security_level: self.security_level,
             soundness: self.soundness,
-            log2_folding_factor: 2,
+            log2_folding_factor: self.log2_stir_folding_factor,
             log2_initial_expansion_factor: self.log2_ldt_expansion_factor,
             log2_high_degree_bound,
         };
@@ -2609,6 +2624,7 @@ impl<'a> Arbitrary<'a> for Stark {
             log2_ldt_expansion_factor: u.int_in_range(1..=8)?,
             ldt_choice: Some(LdtChoice::arbitrary(u)?),
             soundness: ProximityRegime::arbitrary(u)?,
+            log2_stir_folding_factor: Self::DEFAULT_LOG2_STIR_FOLDING_FACTOR,
         };
 
         Ok(stark)

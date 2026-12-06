@@ -1189,7 +1189,7 @@ by the test `soundness_chapter_agrees_with_code`:
 | `num_cascade_clients` | | Cascade lookups per hash-table row | 16 |
 | `max_log2_padded_height` | | Largest $\log_2 N$ the verifier accepts | 28 |
 | `last_fri_domain_len` | $\vert D_R \vert$ | Length of the last FRI codeword | 1024 |
-| `stir_folding_factor` | $\mathsf{k}$ | Folding factor of STIR, see [STIR Soundness](stir-soundness.md) | 4 |
+| `stir_folding_factor` | $\mathsf{k}$ | Folding factor of STIR, see [STIR Soundness](stir-soundness.md) | 16 |
 | `tip5_digest_len` | | Field elements per Tip5 digest | 5 |
 | `tip5_capacity` | | Capacity of the Tip5 sponge, in field elements | 6 |
 | `attack_unsafe_index` | | Radius numerator of the attack in [Status of the Conjecture](#status-of-the-conjecture) | 122369 |
