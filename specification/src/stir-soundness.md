@@ -12,7 +12,7 @@ This page uses the notation of the chapter on Soundness. In particular, $D$ is t
 
 For a domain $L \subseteq \mathbb{F}$ and an integer $d \geqslant 1$, let $\mathsf{RS}[L, d]$ be the code of evaluations on $L$ of polynomials over $\mathbb{E}$ of degree less than $d$. Its rate is $d / \vert L \vert$. A word *agrees on a set $S$* with a polynomial if the two take the same value at every point of $S$. For a domain $L$ and an integer $m$, let $L^m := \{x^m : x \in L\}$.
 
-STIR has $M$ *full rounds*, numbered $1$ to $M$, and a final round. The *folding factor* is $\mathsf{k} = 16$, the same in every round. In full round $i$, the verifier makes $t_{i-1}$ *in-domain queries* and samples $\mathsf{s}_i$ *out-of-domain points*, and the *quotient set* of the round has $n_i$ points. In the final round, the verifier makes $t_M$ queries. Define $d_0 := \rho \vert D \vert$, $\vert L_i \vert := \vert D \vert / 2^i$ for $0 \leqslant i \leqslant M$, and, for $1 \leqslant i \leqslant M$,
+STIR has $M$ *full rounds*, numbered $1$ to $M$, and a final round. The *folding factor* is $\mathsf{k} = 8$, the same in every round. In full round $i$, the verifier makes $t_{i-1}$ *in-domain queries* and samples $\mathsf{s}_i$ *out-of-domain points*, and the *quotient set* of the round has $n_i$ points. In the final round, the verifier makes $t_M$ queries. Define $d_0 := \rho \vert D \vert$, $\vert L_i \vert := \vert D \vert / 2^i$ for $0 \leqslant i \leqslant M$, and, for $1 \leqslant i \leqslant M$,
 
 $$
 e_i := \frac{d_{i-1}}{\mathsf{k}} , \qquad d_i := e_i - n_i , \qquad \rho_i := \frac{e_i}{\vert L_i \vert} ,
@@ -154,32 +154,32 @@ The protocol constants are those of section [Concrete Numbers](soundness.md#conc
 <!-- stir-soundness-results start -->
 | Key | Quantity | Proven, $N = 2^{28}$ | Conjectured, $N = 2^{28}$ | Proven, $N = 2^{21}$ | Conjectured, $N = 2^{21}$ |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| `num_rounds` | $M$ | 5 | 5 | 3 | 3 |
+| `num_rounds` | $M$ | 7 | 7 | 4 | 4 |
 | `log2_eta` | $\log_2 \eta$ | -4.50 | -1.90 | -4.80 | -1.90 |
-| `log2_eta_rounds` | $\log_2 \eta'$ | -8.50 | -6.80 | -7.20 | -5.40 |
+| `log2_eta_rounds` | $\log_2 \eta'$ | -7.70 | -6.20 | -6.80 | -4.60 |
 | `log2_list_size` | $\log_2 \ell$ of round 0 | 2.7 | 4.1 | 2.9 | 4.1 |
 | `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -156.2 | -154.8 | -163.0 | -161.8 |
 | `eps_quotient_weights` | $\varepsilon_{\boldsymbol{\kappa}}$ | -189.3 | -187.9 | -189.1 | -187.9 |
 | `eps_ood_point` | $\varepsilon_\alpha$ | -156.9 | -156.1 | -163.8 | -163.1 |
 | `eps_deep_weights` | $\varepsilon_{\boldsymbol{\mu\nu\gamma}}$ | -148.5 | -155.9 | -154.9 | -162.9 |
 | `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -158.3 | -156.9 | -165.1 | -163.9 |
-| `eps_first_fold` | $\varepsilon_\mathsf{fold}$ | -149.6 | -156.9 | -156.0 | -163.9 |
-| `eps_out` | $\max_i \varepsilon_{\mathsf{out},i}$ | -160.8 | -160.8 | -167.8 | -167.8 |
+| `eps_first_fold` | $\varepsilon_\mathsf{fold}$ | -149.7 | -157.0 | -156.1 | -164.0 |
+| `eps_out` | $\max_i \varepsilon_{\mathsf{out},i}$ | -160.7 | -160.7 | -158.4 | -151.6 |
 | `eps_first_queries` | $(1 - \delta_0)^{t_0}$ | -151.9 | -164.2 | -155.7 | -164.2 |
-| `eps_shift_queries` | $\max_i (1 - \delta_{i-1})^{t_{i-1}}$ | -151.9 | -163.0 | -155.7 | -164.2 |
-| `eps_shift_fold` | $\max_i \mathrm{err}^\star(d_i / \mathsf{k}, d_i / \vert L_i \vert, \delta_i, \mathsf{k})$ | -140.6 | -131.5 | -151.4 | -157.5 |
-| `eps_shift` | $\max_i \varepsilon_{\mathsf{shift},i}$ | -140.6 | -131.5 | -151.3 | -157.5 |
-| `eps_final` | $\varepsilon_\mathsf{fin}$ | -142.5 | -129.2 | -153.5 | -161.1 |
-| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -140.61 | -129.18 | -151.34 | -157.49 |
-| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -139.63 | -128.91 | -150.41 | -157.22 |
-| `eps_iop_theorem_4_1` | $\varepsilon_\mathsf{IOP}$ with $\mathrm{err}^\star_{4.1}$ in the proven regime | -94.94 | -128.91 | -113.98 | -157.22 |
+| `eps_shift_queries` | $\max_i (1 - \delta_{i-1})^{t_{i-1}}$ | -151.4 | -148.6 | -155.7 | -164.2 |
+| `eps_shift_fold` | $\max_i \mathrm{err}^\star(d_i / \mathsf{k}, d_i / \vert L_i \vert, \delta_i, \mathsf{k})$ | -142.6 | -128.2 | -152.2 | -158.0 |
+| `eps_shift` | $\max_i \varepsilon_{\mathsf{shift},i}$ | -142.6 | -128.2 | -152.1 | -158.0 |
+| `eps_final` | $\varepsilon_\mathsf{fin}$ | -143.8 | -130.2 | -153.1 | -150.7 |
+| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -142.59 | -128.22 | -152.08 | -150.70 |
+| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -141.50 | -127.89 | -150.91 | -150.07 |
+| `eps_iop_theorem_4_1` | $\varepsilon_\mathsf{IOP}$ with $\mathrm{err}^\star_{4.1}$ in the proven regime | -98.79 | -127.89 | -115.96 | -150.07 |
 <!-- stir-soundness-results stop -->
 
 The row `eps_iop` is the knowledge error of Triton VM's IOP with STIR as the low-degree test, under the two assumptions on curves in both regimes and, in the conjectured regime, the assumptions of the chapter on Soundness. The last row replaces $\mathrm{err}^\star$ by the proven $\mathrm{err}^\star_{4.1}$ of the STIR paper, Theorem 4.1, in the proven regime, with $\eta$ and $\eta'$ chosen anew; it needs only the mutual assumption for the first fold. In the conjectured regime, it equals `eps_iop`.
 
 In the proven regime, the folding terms of the shift rounds and the final round determine `eps_iop`. A smaller $\eta'$ improves the query terms but increases the bound for a line, roughly as $\eta'^{-3}$. The bound $\mathrm{err}^\star_{4.1}$ grows with the square of the degree and the inverse seventh power of the slack $\min\{1 - \sqrt{\rho'} - \delta, \sqrt{\rho'}/20\}$, which explains the last row.
 
-In the conjectured regime, the folding terms of the shift rounds and the final round determine the result at $N = 2^{28}$, and the folding term of the shift rounds at $N = 2^{21}$. One parameter $\eta'$ sets the radii of all rounds $i \geqslant 1$, and it must keep every list size $\ell_i$, which enters $\varepsilon_{\mathsf{out},i}$, small. This limits $\delta_M$, so the final round, whose code has the smallest rate, contributes fewer bits per query than its rate would allow. A separate parameter for each round would avoid this; this page does not optimize them separately.
+In the conjectured regime, the folding terms of the shift rounds and the final round determine the result at $N = 2^{28}$, and the final round at $N = 2^{21}$. One parameter $\eta'$ sets the radii of all rounds $i \geqslant 1$, and it must keep every list size $\ell_i$, which enters $\varepsilon_{\mathsf{out},i}$, small. This limits $\delta_M$, so the final round, whose code has the smallest rate, contributes fewer bits per query than its rate would allow. A separate parameter for each round would avoid this; this page does not optimize them separately.
 
 ## Verifier Checks
 

@@ -2216,7 +2216,7 @@ impl Verifier {
 impl Stark {
     /// The [default](Self::default) of
     /// [`log2_stir_folding_factor`](Self::log2_stir_folding_factor).
-    pub const DEFAULT_LOG2_STIR_FOLDING_FACTOR: usize = 4;
+    pub const DEFAULT_LOG2_STIR_FOLDING_FACTOR: usize = 3;
 
     /// Helps achieve Zero-Knowledge for the quotient table.
     ///
