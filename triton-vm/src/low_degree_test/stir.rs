@@ -619,7 +619,14 @@ impl StirParameters {
         let proximity_parameter = rs_code.proximity_parameter()?;
         let num_queries = -(self.security_level as f64) / (1.0 - proximity_parameter).log2();
 
-        Ok(num_queries.ceil() as usize)
+        // The radius above overstates the bits per query of rounds with a
+        // small rate, by about a factor 2 in the conjectured regime. The floor
+        // makes up for it: with it, the chapter on STIR soundness computes a
+        // conjectured knowledge error below 2^-136.31 for the default
+        // parameters at the largest padded height.
+        // ponytail: fitted constant; replace by a derivation that reaches the
+        // stated security level as the chapter computes it.
+        Ok((num_queries.ceil() as usize).max(MIN_IN_DOMAIN_QUERIES))
     }
 
     /// The number of out-of-domain queries for the Reed-Solomon code implied
@@ -687,6 +694,10 @@ impl StirParameters {
         Ok(num_ood_queries.ceil() as usize)
     }
 }
+
+/// The least number of in-domain queries of any round; see
+/// [`Stir::num_in_domain_queries`].
+const MIN_IN_DOMAIN_QUERIES: usize = 13;
 
 impl super::private::Seal for Stir {}
 
