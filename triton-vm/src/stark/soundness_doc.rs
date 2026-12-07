@@ -445,14 +445,15 @@ impl StirParams {
     }
 
     /// The terms of the chapter for slack η, given the outer bounds at η and
-    /// the radius δ_0 of the initial word.
+    /// the radius δ_0 of the initial word, and slack η'_i of every full round
+    /// i = 1, …, M, as `eta_rounds[i - 1]`.
     fn bounds(
         &self,
         params: &Params,
         regime: Regime,
         outer: Bounds,
         eta: f64,
-        eta_rounds: f64,
+        eta_rounds: &[f64],
         theorem_4_1: bool,
     ) -> Option<StirBounds> {
         let log2_e = params.log2_ext_field();
@@ -520,7 +521,8 @@ impl StirParams {
         let mut prev_delta = delta0;
         let mut first_queries = None;
         let (mut n, mut d) = (n0, d0);
-        for &(t_prev, s, quotient_set_size) in &self.rounds {
+        for (&(t_prev, s, quotient_set_size), &eta_rounds) in self.rounds.iter().zip_eq(eta_rounds)
+        {
             let prev_n = n;
             n /= 2.0;
             // the number of coefficients of v_i
@@ -580,25 +582,58 @@ impl StirParams {
             eps_rbr: per_round.into_iter().fold(f64::MIN, f64::max),
             eps_iop: (sum + outer_sum).log2(),
             num_rounds: self.rounds.len() as f64,
-            log2_eta_rounds: eta_rounds.log2(),
+            log2_eta_rounds: eta_rounds.first().map_or(f64::NAN, |eta| eta.log2()),
         })
     }
 
-    /// Minimize the knowledge error of the IOP over η, η' ∈ {2^(−j/50)}, for j
-    /// a multiple of 5.
+    /// Minimize the knowledge error of the IOP over η, η'_1, …, η'_M ∈
+    /// {2^(−j/50)}, for j a multiple of 5.
+    ///
+    /// For fixed η, the knowledge error is a sum with one part per full round
+    /// i that depends on η'_i alone: the out-of-domain and folding terms of
+    /// round i, and the query term at radius δ_i of the next round. So η'_i is
+    /// optimized for each round in turn, from the best common value of all
+    /// rounds, which keeps every round's constraints satisfied.
     fn optimal(&self, params: &Params, regime: Regime, theorem_4_1: bool) -> StirBounds {
         let grid = || (50..1500).step_by(5).map(|j| (-f64::from(j) / 50.0).exp2());
+        let best = |candidates: Vec<(f64, StirBounds)>| {
+            candidates.into_iter().reduce(|best, c| {
+                if c.1.eps_iop < best.1.eps_iop {
+                    c
+                } else {
+                    best
+                }
+            })
+        };
+        let num_rounds = self.rounds.len();
         grid()
             .filter_map(|eta| {
                 let outer = match regime {
                     Regime::Proven => params.proven(eta)?,
                     Regime::Conjectured => params.conjectured(eta)?,
                 };
-                Some((eta, outer))
-            })
-            .cartesian_product(grid().collect_vec())
-            .filter_map(|((eta, outer), eta_rounds)| {
-                self.bounds(params, regime, outer, eta, eta_rounds, theorem_4_1)
+                let bounds = |eta_rounds: &[f64]| {
+                    self.bounds(params, regime, outer, eta, eta_rounds, theorem_4_1)
+                };
+                let common = grid()
+                    .filter_map(|e| Some((e, bounds(&vec![e; num_rounds])?)))
+                    .collect_vec();
+                let (common, mut result) = best(common)?;
+                let mut eta_rounds = vec![common; num_rounds];
+                for i in 0..num_rounds {
+                    let candidates = grid()
+                        .filter_map(|e| {
+                            let mut trial = eta_rounds.clone();
+                            trial[i] = e;
+                            Some((e, bounds(&trial)?))
+                        })
+                        .collect_vec();
+                    if let Some((e, b)) = best(candidates) {
+                        eta_rounds[i] = e;
+                        result = b;
+                    }
+                }
+                Some(result)
             })
             .reduce(|best, b| if b.eps_iop < best.eps_iop { b } else { best })
             .unwrap()

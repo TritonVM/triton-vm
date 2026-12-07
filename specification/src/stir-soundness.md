@@ -50,10 +50,10 @@ Every value the verifier reads from $v_i$ is authenticated against the Merkle ro
 
 ## The Proximity Parameters
 
-The radius of round 0 is the radius $\delta_0 := \delta$ of the chapter on Soundness, set by $\eta$. A second parameter $\eta' > 0$ sets the radii of the later rounds. Both are chosen in section [Concrete Numbers](#concrete-numbers). For $1 \leqslant i \leqslant M$, and in each regime:
+The radius of round 0 is the radius $\delta_0 := \delta$ of the chapter on Soundness, set by $\eta$. For each full round $i$, a parameter $\eta'_i > 0$ sets the radius of round $i$. All are chosen in section [Concrete Numbers](#concrete-numbers). For $1 \leqslant i \leqslant M$, and in each regime:
 
-- **Proven regime.** $\delta_i := 1 - \sqrt{\rho_i} - \eta'$, and $\ell_i := 1 / (2 \eta' \sqrt{\rho_i})$. By the Johnson bound, the STIR paper, Theorem 3.4, every word on $L_i$ has at most $\ell_i$ codewords of $\mathsf{RS}[L_i, e_i]$ within distance $\delta_i$.
-- **Conjectured regime.** $\delta_i := 1 - \rho_i - \eta'$, and $\ell_i := 2^{c_2 \mathcal{H}_2(\rho_i) / \eta'}$, with the constant $c_2$ and the binary entropy function $\mathcal{H}_2$ of section [Conjectured Regime](soundness.md#conjectured-regime). Only values of $\eta'$ with $\delta_i \leqslant r_\mathsf{E}(\rho_i)$ for every $i$ are allowed, where $r_\mathsf{E}(\rho_i)$ is the Elias radius of rate $\rho_i$ over $\mathbb{F}$. The conjecture of that section then bounds the list size by $\ell_i$.
+- **Proven regime.** $\delta_i := 1 - \sqrt{\rho_i} - \eta'_i$, and $\ell_i := 1 / (2 \eta'_i \sqrt{\rho_i})$. By the Johnson bound, the STIR paper, Theorem 3.4, every word on $L_i$ has at most $\ell_i$ codewords of $\mathsf{RS}[L_i, e_i]$ within distance $\delta_i$.
+- **Conjectured regime.** $\delta_i := 1 - \rho_i - \eta'_i$, and $\ell_i := 2^{c_2 \mathcal{H}_2(\rho_i) / \eta'_i}$, with the constant $c_2$ and the binary entropy function $\mathcal{H}_2$ of section [Conjectured Regime](soundness.md#conjectured-regime). Only values of $\eta'_i$ with $\delta_i \leqslant r_\mathsf{E}(\rho_i)$ are allowed, where $r_\mathsf{E}(\rho_i)$ is the Elias radius of rate $\rho_i$ over $\mathbb{F}$. The conjecture of that section then bounds the list size by $\ell_i$.
 
 Lemma 5.4 of the STIR paper requires $\delta_i < \min\{1 - \rho_i - 1/\vert L_i \vert, 1 - B^\star(\rho_i)\}$. Its proof uses the proximity bound $B^\star$ and the error $\mathrm{err}^\star$ defined below only as stated, so the lemma holds for any pair $(B^\star, \mathrm{err}^\star)$ for which the statement of the STIR paper, Theorem 4.1, holds. In the proven regime, $B^\star(\rho) = \sqrt{\rho}$, by Theorem 4.1 itself. In the conjectured regime, $B^\star(\rho) = \rho$ with the conjectured $\mathrm{err}^\star$ below; the STIR paper, Section 5.3, applies Lemma 5.4 in the same way, with its Conjecture 5.6 in place of the conjecture of this page. The test `soundness_chapter_agrees_with_code` checks the requirement for every chosen value. Since $\rho_i$ is the rate of the code of $v_i$, and the code of $f_i$ has the smaller rate $d_i / \vert L_i \vert$, the requirement also holds for the code of $f_i$. The lemma uses two quantities:
 
@@ -149,14 +149,14 @@ The analyses of the STIR rounds do not use the falsity of the claim, so the extr
 
 ## Concrete Numbers
 
-The protocol constants are those of section [Concrete Numbers](soundness.md#concrete-numbers) of the chapter on Soundness, and the STIR parameters are those of `Stark::stir` for the default parameters. The parameters $\eta$ and $\eta'$ are chosen from the set $\{2^{-j/50} : 50 \leqslant j < 1500, \text{ $j$ a multiple of 5}\}$, among the values that each regime allows, to minimize $\varepsilon_\mathsf{IOP}$. The parameter $\eta$ is chosen anew, so the errors of rounds 1 to 4 differ from those in the results table of the chapter on Soundness, although they follow the same formulas. The row `log2_list_size` gives the list size $\ell$ of the chapter on Soundness, for the code of round 0; the list sizes $\ell_i$ of the later rounds enter only through $\varepsilon_{\mathsf{out},i}$. The rows marked with a maximum give the largest term over the full rounds $i = 1, \ldots, M$; for the shift rounds, the table also gives the largest of each of the two terms of $\varepsilon_{\mathsf{shift},i}$, which may occur in different rounds. The row `eps_first_queries` is the first term of $\varepsilon_{\mathsf{shift},1}$. All errors are given as $\log_2$:
+The protocol constants are those of section [Concrete Numbers](soundness.md#concrete-numbers) of the chapter on Soundness, and the STIR parameters are those of `Stark::stir` for the default parameters. The parameters $\eta$ and $\eta'_1, \ldots, \eta'_M$ are chosen from the set $\{2^{-j/50} : 50 \leqslant j < 1500, \text{ $j$ a multiple of 5}\}$, among the values that each regime allows, to minimize $\varepsilon_\mathsf{IOP}$. For fixed $\eta$, $\varepsilon_\mathsf{IOP}$ is a sum with one part per full round $i$ that depends on $\eta'_i$ alone: $\varepsilon_{\mathsf{out},i}$, the second term of $\varepsilon_{\mathsf{shift},i}$, and the first term of $\varepsilon_{\mathsf{shift},i+1}$, or $\varepsilon_\mathsf{fin}$ for $i = M$. Each $\eta'_i$ is therefore chosen on its own, for the $\eta$ at hand. The parameter $\eta$ is chosen anew, so the errors of rounds 1 to 4 differ from those in the results table of the chapter on Soundness, although they follow the same formulas. The row `log2_list_size` gives the list size $\ell$ of the chapter on Soundness, for the code of round 0; the list sizes $\ell_i$ of the later rounds enter only through $\varepsilon_{\mathsf{out},i}$. The rows marked with a maximum give the largest term over the full rounds $i = 1, \ldots, M$; for the shift rounds, the table also gives the largest of each of the two terms of $\varepsilon_{\mathsf{shift},i}$, which may occur in different rounds. The row `eps_first_queries` is the first term of $\varepsilon_{\mathsf{shift},1}$. All errors are given as $\log_2$:
 
 <!-- stir-soundness-results start -->
 | Key | Quantity | Proven, $N = 2^{28}$ | Conjectured, $N = 2^{28}$ | Proven, $N = 2^{21}$ | Conjectured, $N = 2^{21}$ |
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | `num_rounds` | $M$ | 7 | 7 | 4 | 4 |
 | `log2_eta` | $\log_2 \eta$ | -4.50 | -1.90 | -4.80 | -1.90 |
-| `log2_eta_rounds` | $\log_2 \eta'$ | -7.70 | -6.20 | -6.80 | -4.60 |
+| `log2_eta_rounds` | $\log_2 \eta'_1$ | -5.00 | -2.40 | -5.80 | -2.50 |
 | `log2_list_size` | $\log_2 \ell$ of round 0 | 2.7 | 4.1 | 2.9 | 4.1 |
 | `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -156.2 | -154.8 | -163.0 | -161.8 |
 | `eps_quotient_weights` | $\varepsilon_{\boldsymbol{\kappa}}$ | -189.3 | -187.9 | -189.1 | -187.9 |
@@ -164,22 +164,22 @@ The protocol constants are those of section [Concrete Numbers](soundness.md#conc
 | `eps_deep_weights` | $\varepsilon_{\boldsymbol{\mu\nu\gamma}}$ | -148.5 | -155.9 | -154.9 | -162.9 |
 | `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -158.3 | -156.9 | -165.1 | -163.9 |
 | `eps_first_fold` | $\varepsilon_\mathsf{fold}$ | -149.7 | -157.0 | -156.1 | -164.0 |
-| `eps_out` | $\max_i \varepsilon_{\mathsf{out},i}$ | -160.7 | -160.7 | -158.4 | -151.6 |
+| `eps_out` | $\max_i \varepsilon_{\mathsf{out},i}$ | -160.7 | -160.7 | -160.4 | -167.8 |
 | `eps_first_queries` | $(1 - \delta_0)^{t_0}$ | -151.9 | -164.2 | -155.7 | -164.2 |
-| `eps_shift_queries` | $\max_i (1 - \delta_{i-1})^{t_{i-1}}$ | -151.4 | -148.6 | -155.7 | -164.2 |
-| `eps_shift_fold` | $\max_i \mathrm{err}^\star(d_i / \mathsf{k}, d_i / \vert L_i \vert, \delta_i, \mathsf{k})$ | -142.6 | -128.2 | -152.2 | -158.0 |
-| `eps_shift` | $\max_i \varepsilon_{\mathsf{shift},i}$ | -142.6 | -128.2 | -152.1 | -158.0 |
-| `eps_final` | $\varepsilon_\mathsf{fin}$ | -143.8 | -130.2 | -153.1 | -150.7 |
-| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -142.59 | -128.22 | -152.08 | -150.70 |
-| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -141.50 | -127.89 | -150.91 | -150.07 |
-| `eps_iop_theorem_4_1` | $\varepsilon_\mathsf{IOP}$ with $\mathrm{err}^\star_{4.1}$ in the proven regime | -98.79 | -127.89 | -115.96 | -150.07 |
+| `eps_shift_queries` | $\max_i (1 - \delta_{i-1})^{t_{i-1}}$ | -151.9 | -164.2 | -155.7 | -164.2 |
+| `eps_shift_fold` | $\max_i \mathrm{err}^\star(d_i / \mathsf{k}, d_i / \vert L_i \vert, \delta_i, \mathsf{k})$ | -145.1 | -159.8 | -155.1 | -166.6 |
+| `eps_shift` | $\max_i \varepsilon_{\mathsf{shift},i}$ | -145.1 | -159.7 | -154.3 | -163.9 |
+| `eps_final` | $\varepsilon_\mathsf{fin}$ | -165.9 | -176.2 | -158.8 | -179.5 |
+| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -145.11 | -154.76 | -154.34 | -161.76 |
+| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -144.09 | -153.51 | -152.35 | -160.40 |
+| `eps_iop_theorem_4_1` | $\varepsilon_\mathsf{IOP}$ with $\mathrm{err}^\star_{4.1}$ in the proven regime | -98.79 | -153.51 | -115.96 | -160.40 |
 <!-- stir-soundness-results stop -->
 
-The row `eps_iop` is the knowledge error of Triton VM's IOP with STIR as the low-degree test, under the two assumptions on curves in both regimes and, in the conjectured regime, the assumptions of the chapter on Soundness. The last row replaces $\mathrm{err}^\star$ by the proven $\mathrm{err}^\star_{4.1}$ of the STIR paper, Theorem 4.1, in the proven regime, with $\eta$ and $\eta'$ chosen anew; it needs only the mutual assumption for the first fold. In the conjectured regime, it equals `eps_iop`.
+The row `eps_iop` is the knowledge error of Triton VM's IOP with STIR as the low-degree test, under the two assumptions on curves in both regimes and, in the conjectured regime, the assumptions of the chapter on Soundness. The last row replaces $\mathrm{err}^\star$ by the proven $\mathrm{err}^\star_{4.1}$ of the STIR paper, Theorem 4.1, in the proven regime, with $\eta$ and the $\eta'_i$ chosen anew; it needs only the mutual assumption for the first fold. In the conjectured regime, it equals `eps_iop`.
 
-In the proven regime, the folding terms of the shift rounds and the final round determine `eps_iop`. A smaller $\eta'$ improves the query terms but increases the bound for a line, roughly as $\eta'^{-3}$. The bound $\mathrm{err}^\star_{4.1}$ grows with the square of the degree and the inverse seventh power of the slack $\min\{1 - \sqrt{\rho'} - \delta, \sqrt{\rho'}/20\}$, which explains the last row.
+In the proven regime, the shift rounds determine `eps_iop`. A smaller $\eta'_i$ improves the query term at radius $\delta_i$ but increases the bound for a line of round $i$, roughly as $\eta_i'^{-3}$. The bound $\mathrm{err}^\star_{4.1}$ grows with the square of the degree and the inverse seventh power of the slack $\min\{1 - \sqrt{\rho'} - \delta, \sqrt{\rho'}/20\}$, which explains the last row.
 
-In the conjectured regime, the folding terms of the shift rounds and the final round determine the result at $N = 2^{28}$, and the final round at $N = 2^{21}$. One parameter $\eta'$ sets the radii of all rounds $i \geqslant 1$, and it must keep every list size $\ell_i$, which enters $\varepsilon_{\mathsf{out},i}$, small. This limits $\delta_M$, so the final round, whose code has the smallest rate, contributes fewer bits per query than its rate would allow. A separate parameter for each round would avoid this; this page does not optimize them separately.
+In the conjectured regime, the term $\varepsilon_{\boldsymbol{\chi}}$ of the chapter on Soundness determines `eps_rbr` at both lengths, and the terms of STIR are smaller. The parameters $\eta'_i$ differ between rounds because the rates do: the bound $\ell_i$ grows with $\mathcal{H}_2(\rho_i) / \eta'_i$, so a round with a smaller rate allows a smaller $\eta'_i$, and its queries then contribute more bits each. With one parameter for all rounds, the round with the largest rate would set the radius of every round.
 
 ## Verifier Checks
 
