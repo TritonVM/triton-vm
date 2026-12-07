@@ -160,7 +160,7 @@ a verifier challenge.
 5. The prover and the verifier run FRI on the batched DEEP word $y$ defined in
    the section [Round 4](#round-4-deep-batching). FRI has a folding round for
    each of $R$ folding challenges, a query round in which the verifier samples
-   $t = 173$ indices, and a final round in which the verifier checks the last
+   $t = 84$ indices, and a final round in which the verifier checks the last
    codeword. The section [FRI](#fri) describes these rounds.
 
 The verifier also checks, at each queried index of the first FRI round, that $y$
@@ -943,7 +943,7 @@ $$
 If $f_{r-1}$ is the evaluation of a polynomial of degree less than $2d$, the fold
 is the evaluation of a polynomial of degree less than $d$. The number of folding
 rounds $R$ is chosen so that the last word $f_R$ lives on $D_R$ of length
-$\vert D_R \vert = \vert D \vert / 2^R = 1024$. The prover sends $f_R$ in full,
+$\vert D_R \vert = \vert D \vert / 2^R = 512$. The prover sends $f_R$ in full,
 together with a polynomial of degree less than $\rho \vert D_R \vert = \vert D_R \vert / 4$,
 before the query round.
 
@@ -1163,8 +1163,8 @@ give the same bound for knowledge soundness, with a straight-line extractor.
 
 The first term dominates. Each factor of 2 in $Q$ costs one bit: for example, a
 prover that makes $Q = 2^{64}$ hash evaluations faces a soundness error of
-about $2^{64} \cdot 2^{-149.18} = 2^{-85.18}$ in the proven regime, and about
-$2^{64} \cdot 2^{-154.93} = 2^{-90.93}$ in the conjectured regime at
+about $2^{64} \cdot 2^{-84.00} = 2^{-20.00}$ in the proven regime, and about
+$2^{64} \cdot 2^{-140.62} = 2^{-76.62}$ in the conjectured regime at
 $N = 2^{28}$, with the values of $\varepsilon_\mathsf{rbr}$ of section
 [Concrete Numbers](#concrete-numbers).
 
@@ -1179,16 +1179,16 @@ by the test `soundness_chapter_agrees_with_code`:
 | `p` | $p$ | Size of $\mathbb{F}$ | 18446744069414584321 |
 | `extension_degree` | | Degree of $\mathbb{E}$ over $\mathbb{F}$ | 3 |
 | `security_level` | | Field `Stark::security_level` of the default parameters | 160 |
-| `num_queries` | $t$ | Number of FRI queries | 173 |
+| `num_queries` | $t$ | Number of FRI queries | 84 |
 | `fri_expansion_factor` | $\rho^{-1}$ | Inverse rate | 4 |
-| `num_trace_randomizers` | $h$ | Trace randomizers per column | 198 |
+| `num_trace_randomizers` | $h$ | Trace randomizers per column | 109 |
 | `num_quotient_segments` | $k$ | Quotient segments | 4 |
 | `air_fan_in` | | Rows per AIR constraint, hence the points $\alpha$ and $g\alpha$ | 2 |
 | `constraint_degree` | $\mathsf{d}$ | Maximal constraint degree | 4 |
 | `num_constraints` | $\mathsf{c}$ | AIR constraints | 611 |
 | `num_cascade_clients` | | Cascade lookups per hash-table row | 16 |
 | `max_log2_padded_height` | | Largest $\log_2 N$ the verifier accepts | 28 |
-| `last_fri_domain_len` | $\vert D_R \vert$ | Length of the last FRI codeword | 1024 |
+| `last_fri_domain_len` | $\vert D_R \vert$ | Length of the last FRI codeword | 512 |
 | `stir_folding_factor` | $\mathsf{k}$ | Folding factor of STIR, see [STIR Soundness](stir-soundness.md) | 8 |
 | `tip5_digest_len` | | Field elements per Tip5 digest | 5 |
 | `tip5_capacity` | | Capacity of the Tip5 sponge, in field elements | 6 |
@@ -1206,40 +1206,43 @@ minimize $\varepsilon_\mathsf{IOP}$. All errors are given as $\log_2$:
 <!-- soundness-results start -->
 | Key | Quantity | Proven, $N = 2^{28}$ | Conjectured, $N = 2^{28}$ | Proven, $N = 2^{21}$ | Conjectured, $N = 2^{21}$ |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| `num_folding_rounds` | $R$ | 21 | 21 | 14 | 14 |
-| `log2_eta` | $\log_2 \eta$ | -4.32 | -1.84 | -4.80 | -1.92 |
-| `log2_list_size` | $\log_2 \ell$ | 2.5 | 4.0 | 2.9 | 4.2 |
-| `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -156.4 | -154.9 | -163.0 | -161.7 |
-| `eps_quotient_weights` | $\varepsilon_{\boldsymbol{\kappa}}$ | -189.5 | -188.0 | -189.1 | -187.8 |
-| `eps_ood_point` | $\varepsilon_\alpha$ | -157.0 | -156.2 | -163.8 | -163.1 |
-| `eps_deep_weights` | $\varepsilon_{\boldsymbol{\mu\nu\gamma}}$ | -149.2 | -156.0 | -154.9 | -162.8 |
-| `eps_folding` | $\varepsilon_\mathsf{fold}$ | -151.2 | -158.0 | -156.9 | -164.8 |
-| `eps_folding_sum` | $\sum_r \varepsilon_{\mathsf{fold},r}$ | -150.2 | -157.0 | -155.9 | -163.8 |
-| `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -158.5 | -157.0 | -165.1 | -163.8 |
-| `eps_queries` | $\varepsilon_\mathsf{query}$ | -149.2 | -158.8 | -155.7 | -166.0 |
-| `eps_last_round` | $\varepsilon_\mathsf{last}$ | -182.0 | -182.0 | -182.0 | -182.0 |
-| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -149.18 | -154.93 | -154.86 | -161.71 |
-| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -147.87 | -153.65 | -153.82 | -160.45 |
+| `num_folding_rounds` | $R$ | 22 | 22 | 15 | 15 |
+| `log2_eta` | $\log_2 \eta$ | -20.96 | -3.98 | -22.42 | -4.20 |
+| `log2_list_size` | $\log_2 \ell$ | 19.0 | 17.5 | 21.0 | 20.4 |
+| `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -140.0 | -141.4 | -144.9 | -145.5 |
+| `eps_quotient_weights` | $\varepsilon_{\boldsymbol{\kappa}}$ | -173.0 | -174.5 | -171.0 | -171.6 |
+| `eps_ood_point` | $\varepsilon_\alpha$ | -141.9 | -143.3 | -146.8 | -147.4 |
+| `eps_deep_weights` | $\varepsilon_{\boldsymbol{\mu\nu\gamma}}$ | -99.7 | -142.5 | -102.3 | -146.6 |
+| `eps_folding` | $\varepsilon_\mathsf{fold}$ | -101.7 | -144.5 | -104.3 | -148.6 |
+| `eps_folding_sum` | $\sum_r \varepsilon_{\mathsf{fold},r}$ | -100.7 | -143.5 | -103.3 | -147.6 |
+| `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -142.0 | -143.5 | -147.0 | -147.6 |
+| `eps_queries` | $\varepsilon_\mathsf{query}$ | -84.0 | -140.6 | -84.0 | -144.1 |
+| `eps_last_round` | $\varepsilon_\mathsf{last}$ | -183.0 | -183.0 | -183.0 | -183.0 |
+| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -84.00 | -140.62 | -84.00 | -144.14 |
+| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -84.00 | -139.41 | -84.00 | -143.24 |
 <!-- soundness-results stop -->
 
 The last row is the result of this page: the knowledge error of Triton VM's
 IOP. In the conjectured regime, the knowledge claim also assumes an efficient
 decoder; see [Knowledge Soundness](#knowledge-soundness).
 
-In the proven regime, the query term $(1 - \delta)^t$ and the term
-$\varepsilon_{\boldsymbol{\mu\nu\gamma}} = 2 \varepsilon_\mathsf{fw}$ balance. A larger
-$\eta$ lowers $1 - \delta$ and so improves the query term, but
-$\varepsilon_\mathsf{fw}$ grows as $\theta^3$, roughly as $\eta^{-3}$. In the
-conjectured regime, the terms multiplied by $\ell$ determine the result; a
-smaller $\eta$ improves the query term but increases $\ell$ exponentially in
-$1/\eta$. In both regimes, several terms are of similar size, so their sum
-$\varepsilon_\mathsf{IOP}$ is one to two bits larger than the largest of them,
+In both regimes, the query term $(1 - \delta)^t$ determines the result. In the
+proven regime, $\delta$ is below the Johnson radius $1 - \sqrt{\rho} = 1/2$, so
+each of the $t = 84$ queries contributes at most one bit. In the conjectured
+regime, a smaller $\eta$ improves the query term but increases $\ell$
+exponentially in $1/\eta$, and several terms are of similar size, so their sum
+$\varepsilon_\mathsf{IOP}$ is about one bit larger than the largest of them,
 $\varepsilon_\mathsf{rbr}$.
 
 > **Note:** The default parameters derive $t$ from the field
 > `Stark::security_level`, which is 160, and from the radius
-> $1 - \sqrt{\rho} - \sqrt{\rho}/20$, so that the query term alone is at most
-> $2^{-160}$ at that radius: $t = \lceil 160 / {-\log_2}(\sqrt{\rho} + \sqrt{\rho}/20) \rceil = 173$.
+> $1 - \tfrac{21}{20} H_q(\rho)$ of the conjectured regime, the default, so that
+> the query term alone is at most $2^{-160}$ at that radius. Here
+> $H_q(\rho) = \rho \log_q(q - 1) - \rho \log_q \rho - (1 - \rho) \log_q(1 - \rho)$
+> is the $q$-ary entropy function for $q = \vert \mathbb{E} \vert$, so
+> $t = \lceil 160 / {-\log_2}(\tfrac{21}{20} H_q(\rho)) \rceil = 84$. In the
+> proven regime, the radius is $1 - \sqrt{\rho} - \sqrt{\rho}/20$, and
+> $t = \lceil 160 / {-\log_2}(\sqrt{\rho} + \sqrt{\rho}/20) \rceil = 173$.
 > The result above falls short of 160 bits, because it accounts for all rounds
 > and chooses its own radius. The analysis on this page is meant to guide the
 > selection of parameters. The current parameters were selected before it was
@@ -1316,15 +1319,15 @@ $\log_2 \varepsilon_\mathsf{IOP}$, with $\eta$ chosen anew for each row.
 <!-- soundness-sensitivity start -->
 | Key | Form | $c_1$ or $e_\eta$ | $c_2$ or $e_n$ | $N = 2^{28}$ | $N = 2^{21}$ |
 | :--- | :--- | ---: | ---: | ---: | ---: |
-| `exponential` | S-two, $n \cdot c_1 2^{c_2 \mathcal{H}_2(\rho)/\eta}$ (this page) | 1 | 1.37 | -153.7 | -160.5 |
-| `polynomial_linear` | BCIKS20, $n^{e_n} / (\eta\rho)^{e_\eta}$, linear in $n$ | 6.94 | 1 | -132.6 | -139.2 |
-| `polynomial_en_1.5` | BCIKS20 | 5.42 | 1.5 | -123.2 | -133.2 |
-| `polynomial_quadratic` | BCIKS20, quadratic in $n$ | 3.89 | 2 | -113.5 | -127.0 |
-| `polynomial_equal` | BCIKS20, $e_\eta = e_n$ | 2.47 | 2.47 | -104.0 | -120.9 |
+| `exponential` | S-two, $n \cdot c_1 2^{c_2 \mathcal{H}_2(\rho)/\eta}$ (this page) | 1 | 1.37 | -139.4 | -143.2 |
+| `polynomial_linear` | BCIKS20, $n^{e_n} / (\eta\rho)^{e_\eta}$, linear in $n$ | 6.94 | 1 | -121.5 | -126.9 |
+| `polynomial_en_1.5` | BCIKS20 | 5.42 | 1.5 | -115.2 | -123.9 |
+| `polynomial_quadratic` | BCIKS20, quadratic in $n$ | 3.89 | 2 | -108.2 | -120.6 |
+| `polynomial_equal` | BCIKS20, $e_\eta = e_n$ | 2.47 | 2.47 | -101.0 | -117.0 |
 <!-- soundness-sensitivity stop -->
 
-Every form agrees with the attack, yet the results differ by up to 50 bits at
-$N = 2^{28}$ and 40 bits at $N = 2^{21}$.
+Every form agrees with the attack, yet the results differ by up to 39 bits at
+$N = 2^{28}$ and 27 bits at $N = 2^{21}$.
 Until attacks at other code lengths are known, the conjectured number reflects
 the choice of form as much as the evidence.
 

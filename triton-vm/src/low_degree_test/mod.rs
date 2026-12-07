@@ -118,7 +118,8 @@ pub trait LowDegreeTest: private::Seal + Debug {
 /// the higher the risk that the resulting system is unsound due to as-of-yet
 /// undiscovered attacks.
 ///
-/// The [`Proven`](Self::Proven) variant is generally recommended.
+/// The default is [`Conjectured`](Self::Conjectured). The
+/// [`Proven`](Self::Proven) variant makes more queries.
 #[derive(
     Debug,
     Display,
@@ -139,7 +140,6 @@ pub enum ProximityRegime {
     ///
     /// In particular, assume that the distance of each oracle is within the
     /// Johnson bound, (1 - √ρ).
-    #[default]
     Proven,
 
     /// Use the conjecture that Reed-Solomon codes are list-decodable up to
@@ -161,6 +161,7 @@ pub enum ProximityRegime {
     ///
     /// [crites_stewart]: https://eprint.iacr.org/2025/2046.pdf
     /// [blog]: https://blog.zksecurity.xyz/posts/proximity-conjecture/
+    #[default]
     Conjectured,
 }
 

@@ -155,31 +155,31 @@ The protocol constants are those of section [Concrete Numbers](soundness.md#conc
 | Key | Quantity | Proven, $N = 2^{28}$ | Conjectured, $N = 2^{28}$ | Proven, $N = 2^{21}$ | Conjectured, $N = 2^{21}$ |
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | `num_rounds` | $M$ | 7 | 7 | 4 | 4 |
-| `log2_eta` | $\log_2 \eta$ | -4.50 | -1.90 | -4.80 | -1.90 |
-| `log2_eta_rounds` | $\log_2 \eta'_1$ | -5.00 | -2.40 | -5.80 | -2.50 |
-| `log2_list_size` | $\log_2 \ell$ of round 0 | 2.7 | 4.1 | 2.9 | 4.1 |
-| `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -156.2 | -154.8 | -163.0 | -161.8 |
-| `eps_quotient_weights` | $\varepsilon_{\boldsymbol{\kappa}}$ | -189.3 | -187.9 | -189.1 | -187.9 |
-| `eps_ood_point` | $\varepsilon_\alpha$ | -156.9 | -156.1 | -163.8 | -163.1 |
-| `eps_deep_weights` | $\varepsilon_{\boldsymbol{\mu\nu\gamma}}$ | -148.5 | -155.9 | -154.9 | -162.9 |
-| `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -158.3 | -156.9 | -165.1 | -163.9 |
-| `eps_first_fold` | $\varepsilon_\mathsf{fold}$ | -149.7 | -157.0 | -156.1 | -164.0 |
-| `eps_out` | $\max_i \varepsilon_{\mathsf{out},i}$ | -160.7 | -160.7 | -160.4 | -167.8 |
-| `eps_first_queries` | $(1 - \delta_0)^{t_0}$ | -151.9 | -164.2 | -155.7 | -164.2 |
-| `eps_shift_queries` | $\max_i (1 - \delta_{i-1})^{t_{i-1}}$ | -151.9 | -164.2 | -155.7 | -164.2 |
-| `eps_shift_fold` | $\max_i \mathrm{err}^\star(d_i / \mathsf{k}, d_i / \vert L_i \vert, \delta_i, \mathsf{k})$ | -145.1 | -159.8 | -155.1 | -166.6 |
-| `eps_shift` | $\max_i \varepsilon_{\mathsf{shift},i}$ | -145.1 | -159.7 | -154.3 | -163.9 |
-| `eps_final` | $\varepsilon_\mathsf{fin}$ | -165.9 | -176.2 | -158.8 | -179.5 |
-| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -145.11 | -154.76 | -154.34 | -161.76 |
-| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -144.09 | -153.51 | -152.35 | -160.40 |
-| `eps_iop_theorem_4_1` | $\varepsilon_\mathsf{IOP}$ with $\mathrm{err}^\star_{4.1}$ in the proven regime | -98.79 | -153.51 | -115.96 | -160.40 |
+| `log2_eta` | $\log_2 \eta$ | -21.00 | -3.70 | -23.00 | -4.20 |
+| `log2_eta_rounds` | $\log_2 \eta'_1$ | -23.60 | -4.20 | -29.90 | -5.40 |
+| `log2_list_size` | $\log_2 \ell$ of round 0 | 19.0 | 14.4 | 22.0 | 20.4 |
+| `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -139.9 | -144.5 | -143.9 | -145.5 |
+| `eps_quotient_weights` | $\varepsilon_{\boldsymbol{\kappa}}$ | -173.0 | -177.6 | -170.0 | -171.6 |
+| `eps_ood_point` | $\varepsilon_\alpha$ | -141.8 | -146.4 | -145.8 | -147.4 |
+| `eps_deep_weights` | $\varepsilon_{\boldsymbol{\mu\nu\gamma}}$ | -99.6 | -145.6 | -100.6 | -146.6 |
+| `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -142.0 | -146.6 | -146.0 | -147.6 |
+| `eps_first_fold` | $\varepsilon_\mathsf{fold}$ | -100.8 | -146.7 | -108.3 | -147.8 |
+| `eps_out` | $\max_i \varepsilon_{\mathsf{out},i}$ | -160.7 | -160.7 | -167.7 | -167.7 |
+| `eps_first_queries` | $(1 - \delta_0)^{t_0}$ | -84.0 | -135.5 | -84.0 | -144.1 |
+| `eps_shift_queries` | $\max_i (1 - \delta_{i-1})^{t_{i-1}}$ | -84.0 | -128.9 | -84.0 | -144.1 |
+| `eps_shift_fold` | $\max_i \mathrm{err}^\star(d_i / \mathsf{k}, d_i / \vert L_i \vert, \delta_i, \mathsf{k})$ | -100.1 | -153.7 | -126.5 | -149.7 |
+| `eps_shift` | $\max_i \varepsilon_{\mathsf{shift},i}$ | -84.0 | -128.9 | -84.0 | -144.1 |
+| `eps_final` | $\varepsilon_\mathsf{fin}$ | -88.1 | -157.9 | -85.1 | -154.7 |
+| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -84.00 | -128.89 | -84.00 | -144.11 |
+| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -81.29 | -127.61 | -81.84 | -143.17 |
+| `eps_iop_theorem_4_1` | $\varepsilon_\mathsf{IOP}$ with $\mathrm{err}^\star_{4.1}$ in the proven regime | -80.96 | -127.61 | -81.76 | -143.17 |
 <!-- stir-soundness-results stop -->
 
 The row `eps_iop` is the knowledge error of Triton VM's IOP with STIR as the low-degree test, under the two assumptions on curves in both regimes and, in the conjectured regime, the assumptions of the chapter on Soundness. The last row replaces $\mathrm{err}^\star$ by the proven $\mathrm{err}^\star_{4.1}$ of the STIR paper, Theorem 4.1, in the proven regime, with $\eta$ and the $\eta'_i$ chosen anew; it needs only the mutual assumption for the first fold. In the conjectured regime, it equals `eps_iop`.
 
-In the proven regime, the shift rounds determine `eps_iop`. A smaller $\eta'_i$ improves the query term at radius $\delta_i$ but increases the bound for a line of round $i$, roughly as $\eta_i'^{-3}$. The bound $\mathrm{err}^\star_{4.1}$ grows with the square of the degree and the inverse seventh power of the slack $\min\{1 - \sqrt{\rho'} - \delta, \sqrt{\rho'}/20\}$, which explains the last row.
+In the proven regime, the query terms determine `eps_iop`. The default parameters count the queries of every round for the conjectured regime, and at the radii of the proven regime, below the Johnson radius, each query contributes fewer bits. A smaller $\eta'_i$ improves the query term at radius $\delta_i$ but increases the bound for a line of round $i$, roughly as $\eta_i'^{-3}$. The bound $\mathrm{err}^\star_{4.1}$ grows with the square of the degree and the inverse seventh power of the slack $\min\{1 - \sqrt{\rho'} - \delta, \sqrt{\rho'}/20\}$, which explains the last row.
 
-In the conjectured regime, the term $\varepsilon_{\boldsymbol{\chi}}$ of the chapter on Soundness determines `eps_rbr` at both lengths, and the terms of STIR are smaller. The parameters $\eta'_i$ differ between rounds because the rates do: the bound $\ell_i$ grows with $\mathcal{H}_2(\rho_i) / \eta'_i$, so a round with a smaller rate allows a smaller $\eta'_i$, and its queries then contribute more bits each. With one parameter for all rounds, the round with the largest rate would set the radius of every round.
+In the conjectured regime, the query terms determine `eps_rbr` at both lengths, those of the shift rounds at $N = 2^{28}$. The code derives the number of queries of a round from the radius $1 - \tfrac{21}{20} H_q(\rho_i)$, with the $q$-ary entropy $H_q$ of the note in section [Concrete Numbers](soundness.md#concrete-numbers) of the chapter on Soundness. The bound $\ell_i$ of this page requires a larger slack $\eta'_i$, so each query contributes fewer bits than the derivation assumes. The parameters $\eta'_i$ differ between rounds because the rates do: the bound $\ell_i$ grows with $\mathcal{H}_2(\rho_i) / \eta'_i$, so a round with a smaller rate allows a smaller $\eta'_i$, and its queries then contribute more bits each. With one parameter for all rounds, the round with the largest rate would set the radius of every round.
 
 ## Verifier Checks
 
