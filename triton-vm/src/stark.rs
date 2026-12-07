@@ -141,8 +141,8 @@ pub struct Stark {
 
     /// Which [low-degree test](Self::ldt) to perform.
     ///
-    /// If no preference [is given](Self::with_ldt_choice), a sane default is
-    /// used.
+    /// If no preference [is given](Self::with_ldt_choice), it is
+    /// [STIR](LdtChoice::Stir).
     pub ldt_choice: Option<LdtChoice>,
 
     /// Whether to rely on conjectured or proven proximity gap results in the
@@ -162,19 +162,9 @@ pub struct Stark {
 ///
 /// Supported are [STIR](Stir) and [FRI](Fri).
 ///
-/// In order to help choose between the two options: Use [FRI](Self::Fri) if all
-/// the following apply:
-///
-/// - the generated [trace](crate::vm::VM::trace_execution) is
-///   of small [height](AlgebraicExecutionTrace::height) (less than 2¹⁶ for a
-///   [security level](Stark::security_level) of 160 bits)
-/// - the generated proof artifact requires no follow-up treatment like
-///   batching (because only STIR proofs can be used there)
-/// - prover speed is of the utmost importance, and
-/// - the resulting proof will not be verified recursively (because STIR proofs
-///   are faster in that context).
-///
-/// Otherwise, use [STIR](Self::Stir).
+/// The default is [STIR](Self::Stir). With the default parameters, its proofs
+/// are smaller than those of FRI at every padded height, and tasm-lib's
+/// recursive verifier verifies only STIR.
 #[derive(Debug, Display, Copy, Clone, Eq, PartialEq, Hash, Serialize, Deserialize, Arbitrary)]
 pub enum LdtChoice {
     /// Use [STIR](Stir) as the [low-degree test](LowDegreeTest).
@@ -2410,15 +2400,7 @@ impl Stark {
     ///
     /// Panics if the `padded_height` exceeds `1 << (`[`usize::BITS`]` - 1)`.
     pub fn ldt(&self, padded_height: usize) -> Result<Box<dyn LowDegreeTest>, LdtParameterError> {
-        // see benchmark `proof_size`
-        let heuristic_choice = match (self.soundness, padded_height.ilog2()) {
-            (ProximityRegime::Proven, ph) if ph < 16 => LdtChoice::Fri,
-            (ProximityRegime::Proven, _) => LdtChoice::Stir,
-            (ProximityRegime::Conjectured, ph) if ph < 17 => LdtChoice::Fri,
-            (ProximityRegime::Conjectured, _) => LdtChoice::Stir,
-        };
-
-        let ldt_choice = self.ldt_choice.unwrap_or(heuristic_choice);
+        let ldt_choice = self.ldt_choice.unwrap_or(LdtChoice::Stir);
         let ldt = match ldt_choice {
             LdtChoice::Fri => Box::new(self.fri(padded_height)?) as Box<dyn LowDegreeTest>,
             LdtChoice::Stir => Box::new(self.stir(padded_height)?) as Box<dyn LowDegreeTest>,
@@ -3034,11 +3016,11 @@ pub(crate) mod tests {
 
         insta::assert_snapshot!(
             Tip5::hash(&proof),
-            @"07499962194496619240,\
-            14220720703234109416,\
-            05713235099152206403,\
-            09603347758464357808,\
-            01650718615485670524",
+            @"11326465772424430148,\
+            03907438410579876743,\
+            16812109582524137211,\
+            09938086020170262102,\
+            05459790559960407500",
         );
     }
 
@@ -4669,28 +4651,6 @@ pub(crate) mod tests {
 
         assert!(!crate::verify(stark_conjectured, &claim, &proof_proven));
         assert!(!crate::verify(stark_proven, &claim, &proof_conjectured));
-    }
-
-    #[macro_rules_attr::apply(test)]
-    fn different_ldts_are_used_for_different_padded_heights() {
-        let mut stark = Stark::low_security();
-        stark.ldt_choice = None;
-        let stark = stark;
-
-        let mut used_fri = false;
-        let mut used_stir = false;
-        for log2_padded_height in 0..=20 {
-            let ldt = stark.ldt(1 << log2_padded_height).unwrap();
-            if ldt.as_any().is::<Fri>() {
-                used_fri = true;
-            } else if ldt.as_any().is::<Stir>() {
-                used_stir = true;
-            } else {
-                unreachable!();
-            }
-        }
-        assert!(used_fri);
-        assert!(used_stir);
     }
 
     // Not `#[macro_rules_attr::apply(test)]` because this test is only intended
