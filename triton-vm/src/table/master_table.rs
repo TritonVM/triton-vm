@@ -1475,6 +1475,33 @@ impl MasterMainTable {
     // Repeated to make the constant public despite the trait being private.
     pub const NUM_COLUMNS: usize = <Self as MasterTable>::NUM_COLUMNS;
 
+    /// A main table without a trace table: for provers that build the trace
+    /// table elsewhere and only need what else the main table knows, like its
+    /// domains and its randomizers.
+    pub fn new_without_trace_table(
+        aet: &AlgebraicExecutionTrace,
+        domains: ProverDomains,
+        num_trace_randomizers: usize,
+        trace_randomizer_seed: <StdRng as SeedableRng>::Seed,
+    ) -> Self {
+        Self {
+            num_trace_randomizers,
+            program_table_len: aet.height_of_table(TableId::Program),
+            main_execution_len: aet.height_of_table(TableId::Processor),
+            op_stack_table_len: aet.height_of_table(TableId::OpStack),
+            ram_table_len: aet.height_of_table(TableId::Ram),
+            hash_coprocessor_execution_len: aet.height_of_table(TableId::Hash),
+            cascade_table_len: aet.height_of_table(TableId::Cascade),
+            u32_coprocessor_execution_len: aet.height_of_table(TableId::U32),
+            domains,
+            trace_table: Array2::zeros((domains.trace.len(), 0).f()),
+            trace_randomizer_seed,
+            low_degree_extended_table: None,
+            working_table: None,
+            trace_is_interpolated: false,
+        }
+    }
+
     pub fn new(
         aet: &AlgebraicExecutionTrace,
         domains: ProverDomains,
