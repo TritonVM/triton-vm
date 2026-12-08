@@ -1570,6 +1570,38 @@ impl Prover {
         Array2<XFieldElement>,
         [Polynomial<'static, XFieldElement>; NUM_RANDOMIZED_QUOTIENT_SEGMENTS],
     ) {
+        let randomized_segment_polynomials = self
+            .randomized_quotient_segment_polynomials(num_trace_randomizers, segment_polynomials);
+
+        // Every polynomial is evaluated directly into its column of the
+        // column-major table, without any intermediate copy.
+        let mut randomized_segment_codewords = ndarray_helper::uninitialized_column_major_table(
+            ldt_domain.len(),
+            NUM_RANDOMIZED_QUOTIENT_SEGMENTS,
+        );
+        randomized_segment_codewords
+            .axis_iter_mut(COL_AXIS)
+            .into_par_iter()
+            .zip(&randomized_segment_polynomials)
+            .for_each(|(mut column, polynomial)| {
+                let column = column.as_slice_mut().expect("columns are contiguous");
+                ldt_domain.par_evaluate_into(polynomial, column);
+            });
+        // SAFETY: Every column was written to by `par_evaluate_into`, which
+        // initializes every element of the column. The columns partition the
+        // table.
+        let randomized_segment_codewords = unsafe { randomized_segment_codewords.assume_init() };
+
+        (randomized_segment_codewords, randomized_segment_polynomials)
+    }
+
+    /// The randomized quotient segments in coefficient form. See
+    /// `Self::randomize_quotient_segments`.
+    pub fn randomized_quotient_segment_polynomials(
+        &self,
+        num_trace_randomizers: usize,
+        segment_polynomials: [Polynomial<'static, XFieldElement>; NUM_QUOTIENT_SEGMENTS],
+    ) -> [Polynomial<'static, XFieldElement>; NUM_RANDOMIZED_QUOTIENT_SEGMENTS] {
         /// The number of coefficients one task works on.
         const CHUNK_LEN: usize = 1 << 12;
 
@@ -1614,29 +1646,7 @@ impl Prover {
                 });
             segments[i] = Polynomial::new(s_i);
         }
-        let randomized_segment_polynomials: [_; NUM_RANDOMIZED_QUOTIENT_SEGMENTS] =
-            randomized_segment_polynomials.try_into().unwrap();
-
-        // Every polynomial is evaluated directly into its column of the
-        // column-major table, without any intermediate copy.
-        let mut randomized_segment_codewords = ndarray_helper::uninitialized_column_major_table(
-            ldt_domain.len(),
-            NUM_RANDOMIZED_QUOTIENT_SEGMENTS,
-        );
-        randomized_segment_codewords
-            .axis_iter_mut(COL_AXIS)
-            .into_par_iter()
-            .zip(&randomized_segment_polynomials)
-            .for_each(|(mut column, polynomial)| {
-                let column = column.as_slice_mut().expect("columns are contiguous");
-                ldt_domain.par_evaluate_into(polynomial, column);
-            });
-        // SAFETY: Every column was written to by `par_evaluate_into`, which
-        // initializes every element of the column. The columns partition the
-        // table.
-        let randomized_segment_codewords = unsafe { randomized_segment_codewords.assume_init() };
-
-        (randomized_segment_codewords, randomized_segment_polynomials)
+        randomized_segment_polynomials.try_into().unwrap()
     }
 
     /// Whether the out-of-domain rows of the randomized quotient table conflict

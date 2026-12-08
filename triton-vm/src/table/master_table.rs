@@ -1295,11 +1295,15 @@ impl MasterTable for MasterAuxTable {
     }
 
     fn trace_table(&self) -> ArrayView2<'_, XFieldElement> {
-        self.trace_table.slice(s![.., ..Self::NUM_COLUMNS])
+        // A table that only has the batch randomizers is narrower; see
+        // `MasterMainTable::prepare_batch_randomizers`.
+        let num_columns = Self::NUM_COLUMNS.min(self.trace_table.ncols());
+        self.trace_table.slice(s![.., ..num_columns])
     }
 
     fn trace_table_mut(&mut self) -> ArrayViewMut2<'_, XFieldElement> {
-        self.trace_table.slice_mut(s![.., ..Self::NUM_COLUMNS])
+        let num_columns = Self::NUM_COLUMNS.min(self.trace_table.ncols());
+        self.trace_table.slice_mut(s![.., ..num_columns])
     }
 
     fn trace_is_interpolated(&self) -> bool {
@@ -1623,15 +1627,46 @@ impl MasterMainTable {
             "trace must not be interpolated"
         );
 
+        let mut master_aux_table =
+            self.aux_table_with_num_columns(MasterAuxTable::NUM_COLUMNS, Some(challenges));
+
+        profiler!(start "fill degree lowering table");
+        DegreeLoweringTable::fill_derived_aux_columns(
+            self.trace_table(),
+            master_aux_table.trace_table_mut(),
+            challenges,
+        );
+        profiler!(stop "fill degree lowering table");
+
+        master_aux_table
+    }
+
+    /// A [`MasterAuxTable`] whose trace table only has the columns of the
+    /// batch randomizers: for when all other columns are computed elsewhere.
+    /// Such a table gives access to the batch randomizers and to all columns'
+    /// trace randomizers, but not much else.
+    pub fn prepare_batch_randomizers(&self) -> MasterAuxTable {
+        self.aux_table_with_num_columns(NUM_BATCH_RANDOMIZERS, None)
+    }
+
+    /// The batch randomizers are the trace table's last columns. The columns
+    /// before them, which must be all others or none, are filled if and only
+    /// if challenges are given.
+    fn aux_table_with_num_columns(
+        &self,
+        num_columns: usize,
+        challenges: Option<&Challenges>,
+    ) -> MasterAuxTable {
         // a seed that hasn't been used for any main table trace randomizer
         let aux_table_trace_randomizer_seed =
             offset_rng_seed(self.trace_randomizer_seed(), Self::NUM_COLUMNS);
 
         profiler!(start "initialize master table");
         // column majority (“`F`”) for contiguous column slices
-        let aux_trace_table_shape = (self.trace_table().nrows(), MasterAuxTable::NUM_COLUMNS).f();
+        let aux_trace_table_shape = (self.trace_table().nrows(), num_columns).f();
         let aux_trace_table = ndarray_helper::par_zeros(aux_trace_table_shape);
-        let randomizers_start = MasterAuxTable::NUM_COLUMNS - NUM_BATCH_RANDOMIZERS;
+        let randomizers_start = num_columns - NUM_BATCH_RANDOMIZERS;
+        let first_randomizer_column = MasterAuxTable::NUM_COLUMNS - NUM_BATCH_RANDOMIZERS;
         profiler!(stop "initialize master table");
 
         let mut master_aux_table = MasterAuxTable {
@@ -1650,8 +1685,11 @@ impl MasterMainTable {
             .trace_table
             .view_mut()
             .split_at(COL_AXIS, randomizers_start);
-        let auxiliary_tables =
-            split_into_tables(aux_trace_table, MasterAuxTable::column_indices_for_table);
+        let auxiliary_tables = challenges.map(|challenges| {
+            let tables =
+                split_into_tables(aux_trace_table, MasterAuxTable::column_indices_for_table);
+            (tables, challenges)
+        });
         profiler!(stop "slice master table");
 
         // Both the batch randomizers and their trace randomizers are long
@@ -1670,13 +1708,16 @@ impl MasterMainTable {
                 let mut rng = StdRng::from_seed(batch_randomizer_seed);
                 batch_randomizers.mapv_inplace(|_| rng.random());
             });
-            for (idx, cell) in (randomizers_start..).zip(batch_randomizer_trace_randomizers) {
+            for (idx, cell) in (first_randomizer_column..).zip(batch_randomizer_trace_randomizers) {
                 scope.spawn(move |_| {
                     let seed = aux_table_trace_randomizer_seed;
                     cell.get_or_init(|| trace_randomizer(seed, idx, trace_len));
                 });
             }
 
+            let Some((auxiliary_tables, challenges)) = auxiliary_tables else {
+                return;
+            };
             Self::all_extend_functions()
                 .into_par_iter()
                 .zip_eq(self.main_tables_for_extending())
@@ -1686,14 +1727,6 @@ impl MasterMainTable {
                 });
         });
         profiler!(stop "all tables");
-
-        profiler!(start "fill degree lowering table");
-        DegreeLoweringTable::fill_derived_aux_columns(
-            self.trace_table(),
-            master_aux_table.trace_table_mut(),
-            challenges,
-        );
-        profiler!(stop "fill degree lowering table");
 
         master_aux_table
     }
@@ -3785,6 +3818,25 @@ pub(crate) mod tests {
         let expected = offset_rng_seed(seed, total);
         let offset_seed = offset_rng_seed(offset_rng_seed(seed, partial), total - partial);
         prop_assert_eq!(expected, offset_seed);
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn batch_randomizers_can_be_prepared_without_the_other_columns() {
+        let artifacts = TestableProgram::new(triton_program!(halt)).generate_proof_artifacts();
+        let aux_table = artifacts.master_aux_table;
+        let only_randomizers = artifacts.master_main_table.prepare_batch_randomizers();
+
+        let randomizers_start = MasterAuxTable::NUM_COLUMNS - NUM_BATCH_RANDOMIZERS;
+        assert_eq!(
+            aux_table.trace_table.slice(s![.., randomizers_start..]),
+            only_randomizers.trace_table,
+        );
+        for i in 0..MasterAuxTable::NUM_COLUMNS {
+            assert_eq!(
+                aux_table.trace_randomizer_for_column(i),
+                only_randomizers.trace_randomizer_for_column(i),
+            );
+        }
     }
 
     /// Verify for a dummy trace table that the trace randomizer for every pair
