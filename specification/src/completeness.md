@@ -12,7 +12,7 @@ The following failures cannot occur for a true claim with a witness and $\log_2 
 
 - The prover returns `ProgramDigestMismatch`, `PublicOutputMismatch`, or an error of the VM only if the witness does not match the claim.
 - The prover returns `PaddedHeightTooLarge` only if $\log_2 N > 28$.
-- Every other check of the verifier, listed in [Verifier Checks](soundness.md#verifier-checks) and, for STIR, in [Verifier Checks](stir-soundness.md#verifier-checks) of the chapter on STIR Soundness, passes on an honest proof for every value of the challenges. In particular, the prover and the verifier of STIR remove repeated points from the quotient set in the same way, so the verifier expects as many padding values as the prover sends.
+- Every other check of the verifier, listed in [Verifier Checks](soundness.md#verifier-checks) and, for STIR, in [Verifier Checks](stir-soundness.md#verifier-checks) of the chapter on STIR Soundness, passes on an honest proof for every value of the challenges. In particular, the prover and the verifier of STIR remove repeated points from the quotient set in the same way, so both correct the degree with the same number of terms.
 
 ## Failures That Depend on Randomness
 
@@ -46,11 +46,11 @@ $$ \varepsilon_D := \frac{(2k + 2) \vert D \vert}{\vert \mathbb{E} \vert} . $$
 
 $$ \varepsilon_\mathsf{ZK} := \frac{2k^2 \vert D \vert}{\vert \mathbb{E} \vert} . $$
 
-**Out-of-domain points of STIR.** In full round $i$, the verifier of STIR samples $\mathsf{s}_i$ out-of-domain points $r_{i,j} \in \mathbb{E}$, which enter the quotient set of the round. The next round reads the committed word $v_i$ at points $w \in L_i$ and divides by the zerofier of the quotient set at $w$. This is zero exactly if $w$ is in the quotient set. The other points of the quotient set cannot be in $L_i$: the query points lie in $L_{i-1}^\mathsf{k}$, which is disjoint from $L_i$, as section [The Implemented Protocol](stir-soundness.md#the-implemented-protocol) of the chapter on STIR Soundness shows, and the padding points lie outside $\mathbb{F}$. So the verifier divides by zero only if some $r_{i,j} \in L_i$. A union bound over the out-of-domain points gives
+**Out-of-domain points of STIR.** In full round $i$, the verifier of STIR samples $\mathsf{s}_i$ out-of-domain points $r_{i,j} \in \mathbb{E}$, which enter the quotient set of the round. The next round reads the committed word $v_i$ at points $w \in L_i$ and divides by the zerofier of the quotient set at $w$. This is zero exactly if $w$ is in the quotient set. The other points of the quotient set, the query points, lie in $L_{i-1}^\mathsf{k}$, which is disjoint from $L_i$, as section [The Implemented Protocol](stir-soundness.md#the-implemented-protocol) of the chapter on STIR Soundness shows. So the verifier divides by zero only if some $r_{i,j} \in L_i$. A union bound over the out-of-domain points gives
 
 $$ \varepsilon_\mathsf{STIR} := \sum_{i=1}^{M} \frac{\mathsf{s}_i \vert L_i \vert}{\vert \mathbb{E} \vert} < \frac{2 \vert D \vert}{\vert \mathbb{E} \vert} , $$
 
-where the inequality holds for $\mathsf{s}_i = 2$, since $\sum_{i \geqslant 1} \vert D \vert / 2^i < \vert D \vert$. The prover of STIR divides by a challenge-dependent value nowhere: it divides by the zerofier of the quotient set as polynomials, and the division is exact.
+where the inequality holds for $\mathsf{s}_i = 2$, since $\sum_{i \geqslant 1} \vert D \vert / 2^i < \vert D \vert$. The degree correction of section [The Implemented Protocol](stir-soundness.md#the-implemented-protocol), with challenge $\psi_i$ and quotient set $G_i$, divides by $1 - \psi_i w$ only if $\psi_i w \neq 1$, and uses the value $\vert G_i \vert + 1$ of the sum otherwise, so it never divides by zero. The prover of STIR divides by a challenge-dependent value nowhere: it divides by the zerofier of the quotient set as polynomials, and the division is exact; and it corrects the degree by a multiplication.
 
 **Last FRI round.** If FRI is selected with `Stark::with_ldt_choice`, the verifier evaluates the interpolant of the last codeword at a random point $\beta \in \mathbb{E}$ by barycentric evaluation. The formula treats the codeword as if it lay on the subgroup of order $\vert D_R \vert$, of which $D_R$ is a coset, and divides by $\beta - d$ for each element $d$ of that subgroup. Such a division by zero happens with probability
 

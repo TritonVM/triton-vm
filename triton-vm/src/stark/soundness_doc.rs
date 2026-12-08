@@ -363,9 +363,8 @@ struct StirParams {
     initial_domain_len: f64,
     /// d_0 = ρ|D|, the number of coefficients the initial word is tested for.
     initial_degree: f64,
-    /// (t_{i−1}, s_i, n_i) for the full rounds i = 1, …, M, with n_i the size of
-    /// the quotient set G_i ∪ P_i.
-    rounds: Vec<(f64, f64, f64)>,
+    /// (t_{i−1}, s_i) for the full rounds i = 1, …, M.
+    rounds: Vec<(f64, f64)>,
     /// t_M
     final_queries: f64,
     /// For each rate ρ of a code of the protocol, the minimal slack
@@ -382,6 +381,7 @@ struct StirBounds {
     eps_out: f64,
     eps_shift: f64,
     eps_shift_queries: f64,
+    eps_degree_correction: f64,
     eps_shift_fold: f64,
     eps_first_queries: f64,
     eps_final: f64,
@@ -396,20 +396,14 @@ impl StirParams {
         folding_factor: f64,
         initial_domain_len: f64,
         initial_degree: f64,
-        rounds: Vec<(f64, f64, f64)>,
+        rounds: Vec<(f64, f64)>,
         final_queries: f64,
         log2_field: f64,
     ) -> Self {
-        // the rates of the codes of v_i and f_i, for every round i
-        let mut rates = vec![initial_degree / initial_domain_len];
-        let (mut len, mut degree) = (initial_domain_len, initial_degree);
-        for &(_, _, quotient_set_size) in &rounds {
-            len /= 2.0;
-            degree /= folding_factor;
-            rates.push(degree / len);
-            degree -= quotient_set_size;
-            rates.push(degree / len);
-        }
+        // the rate of the code of v_i and f_i, for every round i
+        let rates = (0..=rounds.len() as i32)
+            .map(|i| initial_degree / initial_domain_len * (2.0 / folding_factor).powi(i))
+            .collect_vec();
         let min_slack = rates
             .into_iter()
             .map(|rate| (rate, 1.0 - rate - elias_radius(rate, log2_field)))
@@ -517,15 +511,13 @@ impl StirParams {
         per_round.extend(&outer_terms[1..]);
         let mut sum = first_fold;
         let (mut out_max, mut shift_max) = (f64::MIN, f64::MIN);
-        let (mut queries_max, mut fold_max) = (f64::MIN, f64::MIN);
+        let (mut queries_max, mut degcor_max, mut fold_max) = (f64::MIN, f64::MIN, f64::MIN);
         let mut prev_delta = delta0;
         let mut first_queries = None;
         let (mut n, mut d) = (n0, d0);
-        for (&(t_prev, s, quotient_set_size), &eta_rounds) in self.rounds.iter().zip_eq(eta_rounds)
-        {
+        for (&(t_prev, s), &eta_rounds) in self.rounds.iter().zip_eq(eta_rounds) {
             let prev_n = n;
             n /= 2.0;
-            // the number of coefficients of v_i
             d /= k;
             let rate_i = d / n;
             let (delta, list_size) = match regime {
@@ -551,12 +543,12 @@ impl StirParams {
 
             let queries = (1.0 - prev_delta).powf(t_prev);
             first_queries.get_or_insert(queries.log2());
-            // the number of coefficients of f_i
-            d -= quotient_set_size;
+            let degree_correction = err_star(n, d, delta, t_prev + s + 1.0)?;
             let fold = err_star(n / k, d / k, delta, k)?;
-            let shift = queries + fold;
+            let shift = queries + degree_correction + fold;
 
             queries_max = queries_max.max(queries.log2());
+            degcor_max = degcor_max.max(degree_correction.log2());
             fold_max = fold_max.max(fold.log2());
             out_max = out_max.max(out.log2());
             shift_max = shift_max.max(shift.log2());
@@ -576,6 +568,7 @@ impl StirParams {
             eps_out: out_max,
             eps_shift: shift_max,
             eps_shift_queries: queries_max,
+            eps_degree_correction: degcor_max,
             eps_shift_fold: fold_max,
             eps_first_queries: first_queries.unwrap_or(f64::MIN),
             eps_final: final_queries.log2(),
@@ -855,7 +848,7 @@ fn soundness_chapter_agrees_with_code() {
             initial_domain_len / expansion_factor,
             rounds
                 .into_iter()
-                .map(|(t, s, n)| (t as f64, s as f64, n as f64))
+                .map(|(t, s)| (t as f64, s as f64))
                 .collect(),
             final_queries as f64,
             log2_field,
@@ -893,6 +886,7 @@ fn soundness_chapter_agrees_with_code() {
                 ("eps_first_queries", b.eps_first_queries),
                 ("eps_shift", b.eps_shift),
                 ("eps_shift_queries", b.eps_shift_queries),
+                ("eps_degree_correction", b.eps_degree_correction),
                 ("eps_shift_fold", b.eps_shift_fold),
                 ("eps_final", b.eps_final),
                 ("eps_rbr", b.eps_rbr),

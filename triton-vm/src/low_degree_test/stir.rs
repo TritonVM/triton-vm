@@ -12,6 +12,7 @@ use std::collections::HashMap;
 
 use arbitrary::Arbitrary;
 use itertools::Itertools;
+use num_traits::ConstOne;
 use rayon::prelude::*;
 use twenty_first::math::traits::FiniteField;
 use twenty_first::prelude::*;
@@ -37,6 +38,15 @@ use crate::table::master_table::BfeSlice;
 /// An [`ArithmeticDomain`] can have at most 2^32 elements. Converting a usize
 /// that represents a (valid) domain index to a u32 can never fail.
 const DOMAIN_INDEX_TO_U32_ERR: &str = "internal error: domain index should be a valid u32";
+
+/// The quotient set used in any round of STIR must never be larger than or
+/// equal to the degree of the polynomial of that round.
+/// The polynomial degree, in turn, is upper bounded by the length of the
+/// [domain](ArithmeticDomain) for that round, which is at most 2^32.
+/// Consequently, converting the length of the quotient set to a u32 can never
+/// fail.
+const QUOTIENT_SET_LEN_TO_U32_ERR: &str =
+    "internal error: length of quotient set should be a valid u32";
 
 /// The initial parameters from which to derive a [STIR](Stir) instance.
 ///
@@ -210,9 +220,12 @@ pub struct RoundPostscript {
     /// The out-of-domain points that were queried.
     pub queried_points: Vec<XFieldElement>,
 
-    /// The distinct points of the queries, in-domain points first, then the
-    /// padding points of [`Stir::padding_points`], that the next round's
-    /// quotient divides out.
+    /// The randomness used to correct the polynomial's degree after
+    /// quotienting.
+    pub degree_correction_randomness: XFieldElement,
+
+    /// The distinct points of the queries, in-domain points first, that the
+    /// next round's quotient divides out.
     pub quotient_set: Vec<XFieldElement>,
 
     /// The answers at the [quotient set](Self::quotient_set), in the same
@@ -263,10 +276,6 @@ struct NumQueries {
 
     /// Corresponds to the paper's “repetition parameter” `s_i`.
     out_of_domain: usize,
-
-    /// The size of the quotient set after padding, at least the total number
-    /// of queries. See [`Stir::padding_points`].
-    quotient_set_size: usize,
 }
 
 /// A Merkle tree where the leafs are “stacks” of values.
@@ -389,6 +398,7 @@ struct FoldingPolynomialQuery {
 struct QuotientingData {
     quotient_set: Vec<XFieldElement>,
     quotient_answers: Vec<XFieldElement>,
+    degree_correction_randomness: XFieldElement,
 }
 
 impl TryFrom<StirParameters> for Stir {
@@ -457,41 +467,28 @@ impl StirParameters {
             ));
         };
 
-        // None of the round parameters depend on the non-folded polynomial.
-        //
-        // The query numbers are derived from the nominal degrees and rates, the
-        // ones the protocol would have if every quotient were degree-corrected:
-        // the degree of the folded polynomial is divided by the folding factor
-        // in every round. The actual degrees are lower, since each quotient
-        // lowers the degree by the size of its quotient set. The chapter on
-        // STIR soundness bounds the soundness error at the actual degrees.
-        let mut nominal_folded_poly_degree = self.max_degree() / folding_factor;
+        // none of the round parameters depend on the non-folded polynomial
+        let mut folded_poly_degree = self.max_degree() / folding_factor;
         let mut log2_expansion_factor = self.log2_initial_expansion_factor;
         let initial_domain = self.initial_domain()?;
         let mut round_queries = Vec::new();
 
-        // The number of coefficients of the current polynomial. It is always
-        // a multiple of the folding factor.
-        let mut num_coefficients = self.max_degree() + 1;
-
-        // Folding lowers the number of coefficients to
-        // `num_coefficients / folding_factor`. Folding too often can lead to
-        // soundness problems: if the polynomial of the final round would have
-        // too few coefficients, folding a polynomial of too high a degree
-        // could result in a polynomial of low degree. The solution is to stop
-        // folding before this happens. Since there is one more folding step
-        // applied in the final round, no full round must reduce the degree of
-        // the folded polynomial to be less than or equal to the folding
-        // factor.
+        // Folding lowers the current degree to ⌊poly_degree / folding_factor⌋.
+        // Since this “bottoms out” at 0, folding too often can lead to
+        // soundness problems.
+        // For example, assume that the highest legal polynomial degree for the
+        // current round is 2 and the folding factor is 4. Folding results in a
+        // polynomial of degree 0. However, folding a polynomial of degree 3
+        // _also_ results in a polynomial of degree 0, even though the degree-3
+        // polynomial should be rejected by the verifier. The solution is to
+        // stop folding before the process “bottoms out.” Since there is one
+        // more folding step applied in the final round, no full round must
+        // reduce the degree to be less than or equal to the folding factor.
         //
         // Also note that a STIR instance with a “high degree” of less than the
         // folding factor is degenerate and will have been rejected earlier in
         // this method.
-        loop {
-            let folded_num_coefficients = num_coefficients / folding_factor;
-            if folded_num_coefficients <= folding_factor + 1 {
-                break;
-            }
+        while folded_poly_degree > folding_factor {
             let in_domain = self.num_in_domain_queries(log2_expansion_factor)?;
 
             // Because the out-of-domain queries are made to the folded
@@ -499,24 +496,13 @@ impl StirParameters {
             // respect to the new rate.
             let log2_next_expansion_factor =
                 log2_expansion_factor + self.log2_folding_factor - Self::LOG2_DOMAIN_SHRINKAGE;
-            let log2_folded_poly_degree = nominal_folded_poly_degree.ilog2();
+            let log2_folded_poly_degree = folded_poly_degree.ilog2();
             let out_of_domain =
                 self.num_ood_queries(log2_folded_poly_degree, log2_next_expansion_factor)?;
 
-            // The quotient set is padded to a fixed size, at least the total
-            // number of queries, such that the folding factor divides the
-            // number of coefficients of the quotient. See
-            // [`Stir::padding_points`].
-            let total = in_domain + out_of_domain;
-            let Some(slack) = folded_num_coefficients.checked_sub(total) else {
-                break;
-            };
-            let quotient_set_size = total + slack % folding_factor;
-            let next_num_coefficients = folded_num_coefficients - quotient_set_size;
             let num_queries = NumQueries {
                 in_domain,
                 out_of_domain,
-                quotient_set_size,
             };
 
             // In STIR's quotienting step, the so-called “Ans” (probably meaning
@@ -524,27 +510,48 @@ impl StirParameters {
             // Both prover and verifier compute the “Ans” polynomial by
             // interpolating over all queries and their – well – answers.
             //
-            // If the quotient set is as large as the number of coefficients of
-            // the folded polynomial, the “answer” polynomial _equals_ the
-            // folded polynomial, and the quotient is the zero-polynomial. The
-            // verifier then does more work than is optimal, because it has
-            // recovered the entirety of the folded polynomial. At that point,
-            // the protocol might as well stop. The following check stops
-            // well before, as long as the total number of queries exceeds the
-            // degree of the next folded polynomial.
-            let next_folded_num_coefficients = next_num_coefficients / folding_factor;
-            if next_folded_num_coefficients == 0 || total >= next_folded_num_coefficients {
+            // If the “answer” polynomial _equals_ the folded polynomial, the
+            // subsequent quotient is the zero-polynomial. This equality happens
+            // if the total number of queries exceeds the folded polynomial's
+            // degree.
+            //
+            // It has the following consequences:
+            // 1. Even though the next round's polynomial is the
+            //    degree-corrected quotient polynomial, no amount of
+            //    degree-correction can turn the zero-polynomial into anything
+            //    but the zero-polynomial. If the folded polynomial has a degree
+            //    that is too high, but the quotient ends up being the
+            //    zero-polynomial, then degree-correction cannot recover the
+            //    too-high-degree polynomial. In other words, the verifier will
+            //    incorrectly accept a polynomial of high degree.
+            // 2. The verifier is doing more work than is optimal, because it
+            //    just recovered the entirety of the folded polynomial. At that
+            //    point, the protocol might as well stop.
+            //
+            // Note that the first consequence does not apply to the final
+            // round, since the final round has no quotienting step. If the
+            // second consequence applies, it does not break any soundness
+            // guarantees, the protocol only becomes less efficient.
+            //
+            // Note also that it's possible that some indices are queried
+            // multiple times. Technically, the following check only applies if
+            // the total number of _unique_ queries exceeds the polynomial's
+            // degree. However, there is no way of knowing the number of unique
+            // indices ahead of time. Consequently, this check is rather
+            // conservative and always assumes that all sampled queries are
+            // unique.
+            let next_folded_poly_deg = folded_poly_degree / folding_factor;
+            if num_queries.total() > next_folded_poly_deg {
                 break;
             }
 
             round_queries.push(num_queries);
-            num_coefficients = next_num_coefficients;
-            nominal_folded_poly_degree /= folding_factor;
+            folded_poly_degree = next_folded_poly_deg;
             log2_expansion_factor = log2_next_expansion_factor;
         }
 
         let final_num_in_domain_queries = self.num_in_domain_queries(log2_expansion_factor)?;
-        let final_degree = num_coefficients / folding_factor - 1;
+        let final_degree = folded_poly_degree;
         let stir = Stir {
             initial_domain,
             folding_factor,
@@ -774,30 +781,22 @@ impl LowDegreeTest for Stir {
                 .par_iter()
                 .map(|&x| folded_poly.evaluate(x))
                 .collect::<Vec<_>>();
-            let (mut quotient_set, mut quotient_answers): (Vec<_>, Vec<_>) = queried_domain_values
+            let (quotient_set, quotient_answers): (Vec<_>, Vec<_>) = queried_domain_values
                 .into_iter()
                 .map(|bfe| bfe.lift())
                 .zip(in_domain_answers)
                 .chain(ood_queries.into_iter().zip(ood_values))
                 .unique_by(|&(point, _)| point)
                 .unzip();
-
-            // pad the quotient set to its fixed size
-            let padding_points = Self::padding_points(&quotient_set, num_queries.quotient_set_size);
-            let padding_values = padding_points
-                .iter()
-                .map(|&p| folded_poly.evaluate_in_same_field(p))
-                .collect_vec();
-            proof_stream.enqueue(ProofItem::StirOutOfDomainValues(padding_values.clone()));
-            quotient_set.extend(padding_points);
-            quotient_answers.extend(padding_values);
-
             let answer_poly = Polynomial::interpolate(&quotient_set, &quotient_answers);
             let zerofier = Polynomial::zerofier(&quotient_set);
             let quotient = (folded_poly - answer_poly).par_clean_divide(zerofier);
 
+            let degree_correction_randomness = proof_stream.sample_scalars(1)[0];
+
             // carry state to next round
-            poly = quotient;
+            poly =
+                Self::degree_correct(&quotient, degree_correction_randomness, quotient_set.len());
             domain = next_round_domain;
             commitment = folded_poly_commitment;
 
@@ -861,24 +860,18 @@ impl LowDegreeTest for Stir {
 
             // queried indices are not generally unique, but have to be for
             // interpolation (in the next round) to work
-            let (mut quotient_set, mut quotient_answers): (Vec<_>, Vec<_>) = queries
+            let (quotient_set, quotient_answers) = queries
                 .into_iter()
                 .map(|q| q.point.lift())
                 .zip(in_domain_answers)
                 .chain(ood_queries.iter().copied().zip(ood_answers))
                 .unique_by(|(query_point, _)| *query_point)
                 .unzip();
-
-            let padding_points = Self::padding_points(&quotient_set, num_queries.quotient_set_size);
-            let padding_values = proof_stream.dequeue()?.try_into_stir_ood_values()?;
-            if padding_values.len() != padding_points.len() {
-                return Err(LdtVerificationError::IncorrectNumberOfPaddingValues);
-            }
-            quotient_set.extend(padding_points);
-            quotient_answers.extend(padding_values);
+            let degree_correction_randomness = proof_stream.sample_scalars(1)[0];
             let quotienting_data = QuotientingData {
                 quotient_set,
                 quotient_answers,
+                degree_correction_randomness,
             };
             let quotient_set = quotienting_data.quotient_set.clone();
             let quotient_answers = quotienting_data.quotient_answers.clone();
@@ -890,6 +883,7 @@ impl LowDegreeTest for Stir {
                 folding_randomness,
                 queried_indices,
                 queried_points: ood_queries,
+                degree_correction_randomness,
                 quotient_set,
                 quotient_answers,
                 auth_structure,
@@ -960,16 +954,15 @@ impl LowDegreeTest for Stir {
 }
 
 impl Stir {
-    /// The folding factor k, the repetition parameters (t_i, s_i) and the size
-    /// of the quotient set of the full rounds, the repetition parameter of the
-    /// final round, and the degree bound of the final polynomial, for the
-    /// chapter on STIR soundness.
+    /// The folding factor k, the repetition parameters (t_i, s_i) of the full
+    /// rounds, the repetition parameter of the final round, and the degree
+    /// bound of the final polynomial, for the chapter on STIR soundness.
     #[cfg(test)]
-    pub(crate) fn soundness_parameters(&self) -> (usize, Vec<(usize, usize, usize)>, usize, usize) {
+    pub(crate) fn soundness_parameters(&self) -> (usize, Vec<(usize, usize)>, usize, usize) {
         let rounds = self
             .round_queries
             .iter()
-            .map(|q| (q.in_domain, q.out_of_domain, q.quotient_set_size))
+            .map(|q| (q.in_domain, q.out_of_domain))
             .collect();
         (
             self.folding_factor,
@@ -990,15 +983,6 @@ impl Stir {
         self.round_queries
             .iter()
             .map(|q| (q.in_domain, q.out_of_domain))
-            .collect()
-    }
-
-    /// The size of the quotient set of each full round, after padding, in the
-    /// order of the rounds.
-    pub fn quotient_set_sizes(&self) -> Vec<usize> {
-        self.round_queries
-            .iter()
-            .map(|q| q.quotient_set_size)
             .collect()
     }
 
@@ -1046,23 +1030,43 @@ impl Stir {
         Polynomial::new(folded_coefficients)
     }
 
-    /// The points that pad the quotient set to `quotient_set_size` points: the
-    /// first ones of the points `m + X`, for m = 1, 2, …, that are not in the
-    /// quotient set.
+    /// Multiply `poly` with `1 + r·X + (r·X)² + … + (r·X)^num_points`.
     ///
-    /// Since these points are not in the base field, they lie outside every
-    /// domain of the protocol. A quotient set of fixed size gives every round a
-    /// fixed degree bound, without degree correction.
-    fn padding_points(
-        quotient_set: &[XFieldElement],
-        quotient_set_size: usize,
-    ) -> Vec<XFieldElement> {
-        let num_padding_points = quotient_set_size.saturating_sub(quotient_set.len());
-        (1..)
-            .map(|m| xfe!([m, 1, 0]))
-            .filter(|point| !quotient_set.contains(point))
-            .take(num_padding_points)
-            .collect()
+    /// The product's coefficients satisfy the recurrence
+    /// `c_j = r·c_(j-1) + p_j - r^(num_points+1)·p_(j-num_points-1)`, which
+    /// takes time linear in the length of `poly` instead of the product of
+    /// both lengths.
+    fn degree_correct(
+        poly: &Polynomial<XFieldElement>,
+        randomness: XFieldElement,
+        num_points: usize,
+    ) -> Polynomial<'static, XFieldElement> {
+        let coefficients = poly.coefficients();
+        if coefficients.is_empty() {
+            return Polynomial::new(vec![]);
+        }
+
+        let exponent = u32::try_from(num_points + 1).expect(QUOTIENT_SET_LEN_TO_U32_ERR);
+        let r_pow_num_points_plus_1 = randomness.mod_pow_u32(exponent);
+        let product_len = coefficients.len() + num_points;
+        let mut product = Vec::with_capacity(product_len);
+        let mut previous = xfe!(0);
+        for j in 0..product_len {
+            let mut c_j = randomness * previous;
+            if let Some(&p_j) = coefficients.get(j) {
+                c_j += p_j;
+            }
+            if let Some(&p) = j
+                .checked_sub(num_points + 1)
+                .and_then(|i| coefficients.get(i))
+            {
+                c_j -= r_pow_num_points_plus_1 * p;
+            }
+            product.push(c_j);
+            previous = c_j;
+        }
+
+        Polynomial::new(product)
     }
 
     fn next_round_domain(domain: ArithmeticDomain) -> ArithmeticDomain {
@@ -1202,13 +1206,21 @@ impl Stir {
         queries: &[FoldingPolynomialQuery],
         folding_randomness: XFieldElement,
     ) -> Vec<XFieldElement> {
+        const ONE: XFieldElement = XFieldElement::ONE;
+
         let QuotientingData {
             quotient_set,
             quotient_answers,
+            degree_correction_randomness,
         } = quotienting_data;
 
         let answer_poly = Polynomial::interpolate(&quotient_set, &quotient_answers);
         let zerofier = Polynomial::zerofier(&quotient_set);
+
+        // This is the paper's `e := d* - d` from section 2.3. It is the
+        // difference of the target degree and the degree after quotienting.
+        let degree_difference =
+            u32::try_from(quotient_set.len() + 1).expect(QUOTIENT_SET_LEN_TO_U32_ERR);
 
         let mut in_domain_answers = Vec::with_capacity(queries.len());
         let mut coset_evaluations = Vec::new();
@@ -1219,7 +1231,16 @@ impl Stir {
                 // quotienting
                 let answer_evaluation = answer_poly.evaluate::<_, XFieldElement>(current_root);
                 let quotient = (evaluation - answer_evaluation) / zerofier.evaluate(current_root);
-                coset_evaluations.push(quotient);
+
+                // degree correction
+                let common_factor = current_root * degree_correction_randomness;
+                let degree_correction_factor = if common_factor == ONE {
+                    xfe!(degree_difference)
+                } else {
+                    (ONE - common_factor.mod_pow_u32(degree_difference)) / (ONE - common_factor)
+                };
+
+                coset_evaluations.push(degree_correction_factor * quotient);
                 current_root *= query.primitive_kth_root_of_unity;
             }
 
@@ -1268,6 +1289,13 @@ impl FinalRoundPostscript {
     /// See [RoundPostscript::folded_queried_indices].
     pub fn folded_queried_indices(&self) -> impl Iterator<Item = usize> {
         Postscript::folded_queried_indices(self.domain, self.folding_factor, &self.queried_indices)
+    }
+}
+
+impl NumQueries {
+    /// The total number of queries, both in- and out-of-domain.
+    fn total(&self) -> usize {
+        self.in_domain + self.out_of_domain
     }
 }
 
@@ -1406,10 +1434,7 @@ mod tests {
         }
 
         fn num_total_queries(&self) -> usize {
-            self.round_queries
-                .iter()
-                .map(|q| q.in_domain + q.out_of_domain)
-                .sum::<usize>()
+            self.round_queries.iter().map(|q| q.total()).sum::<usize>()
                 + self.final_num_in_domain_queries
         }
 
@@ -1463,6 +1488,22 @@ mod tests {
             let raised_root = root.mod_pow(folding_factor);
             prop_assert_eq!(new_domain_value, raised_root, "{}", i);
         }
+    }
+
+    #[macro_rules_attr::apply(proptest)]
+    fn degree_correction_equals_multiplication_with_geometric_series(
+        #[strategy(arb())] poly: Polynomial<'static, XFieldElement>,
+        #[strategy(arb())] randomness: XFieldElement,
+        #[strategy(0_usize..50)] num_points: usize,
+    ) {
+        let series = (0..=num_points)
+            .map(|i| randomness.mod_pow_u32(i as u32))
+            .collect();
+        let expected = poly.clone() * Polynomial::new(series);
+        prop_assert_eq!(
+            expected,
+            Stir::degree_correct(&poly, randomness, num_points)
+        );
     }
 
     #[macro_rules_attr::apply(test)]
