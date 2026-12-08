@@ -240,6 +240,135 @@ impl AlgebraicExecutionTrace {
         aet
     }
 
+    /// An empty trace that records a part of the execution that `self` is the
+    /// trace of. It becomes part of `self` through [`Self::merge_segments`].
+    ///
+    /// Such a trace knows nothing about the program, except for its length.
+    pub(crate) fn for_segment(&self) -> Self {
+        let empty_trace = |trace: &Array2<BFieldElement>| Array2::default([0, trace.ncols()]);
+        Self {
+            program: Program::new(&[]),
+            instruction_multiplicities: vec![0; self.instruction_multiplicities.len()],
+            processor_trace: empty_trace(&self.processor_trace),
+            op_stack_underflow_trace: empty_trace(&self.op_stack_underflow_trace),
+            ram_trace: empty_trace(&self.ram_trace),
+            program_hash_trace: empty_trace(&self.program_hash_trace),
+            hash_trace: empty_trace(&self.hash_trace),
+            sponge_trace: empty_trace(&self.sponge_trace),
+            u32_entries: IndexMap::new(),
+            cascade_table_lookup_multiplicities: IndexMap::new(),
+            lookup_table_lookup_multiplicities: [0; Self::LOOKUP_TABLE_HEIGHT],
+        }
+    }
+
+    /// Make the given [segments](Self::for_segment), which recorded
+    /// consecutive parts of an execution, and their rows part of this trace.
+    /// The result is the same as if this trace had recorded the entire
+    /// execution.
+    ///
+    /// The rows of the Processor Table are those of all segments. Apart from
+    /// them, the segments' [`TraceRows`] hold all of the segments' rows.
+    pub(crate) fn merge_segments(
+        &mut self,
+        segments: Vec<(Self, TraceRows)>,
+        processor_rows: Vec<BFieldElement>,
+    ) {
+        const NUM_LIMBS: usize = 1 << u16::BITS;
+
+        let mut all_rows = TraceRows {
+            processor: processor_rows,
+            ..TraceRows::default()
+        };
+        let total_len = |len: fn(&TraceRows) -> usize| {
+            let lengths = segments.iter().map(|(_, rows)| len(rows));
+            lengths.sum::<usize>()
+        };
+        all_rows
+            .op_stack
+            .reserve_exact(total_len(|rows| rows.op_stack.len()));
+        all_rows.ram.reserve_exact(total_len(|rows| rows.ram.len()));
+        all_rows
+            .hash
+            .reserve_exact(total_len(|rows| rows.hash.len()));
+        all_rows
+            .sponge
+            .reserve_exact(total_len(|rows| rows.sponge.len()));
+
+        // Most limbs are looked up in most segments. The total multiplicities
+        // do not depend on the order of the segments, unlike the order of the
+        // entries, which is that of the limbs' first lookups: only the
+        // segments that are the first to look up some limb matter for it.
+        let no_lookups = || (vec![0_u64; NUM_LIMBS], vec![usize::MAX; NUM_LIMBS]);
+        let (multiplicities, first_segments) = segments
+            .par_iter()
+            .enumerate()
+            .with_min_len(4)
+            .fold(
+                no_lookups,
+                |(mut multiplicities, mut first_segments), (i, (segment, _))| {
+                    for (&limb, &multiplicity) in &segment.cascade_table_lookup_multiplicities {
+                        let limb = usize::from(limb);
+                        multiplicities[limb] += multiplicity;
+                        first_segments[limb] = first_segments[limb].min(i);
+                    }
+                    (multiplicities, first_segments)
+                },
+            )
+            .reduce_with(
+                |(mut multiplicities, mut first_segments), (other_m, other_f)| {
+                    for (total, multiplicity) in multiplicities.iter_mut().zip(other_m) {
+                        *total += multiplicity;
+                    }
+                    for (first, other_first) in first_segments.iter_mut().zip(other_f) {
+                        *first = (*first).min(other_first);
+                    }
+                    (multiplicities, first_segments)
+                },
+            )
+            .unwrap_or_else(no_lookups);
+        let mut segments_with_new_limbs = first_segments
+            .iter()
+            .enumerate()
+            .filter(|&(limb, &first)| {
+                let limb = limb as u16;
+                first != usize::MAX && !self.cascade_table_lookup_multiplicities.contains_key(&limb)
+            })
+            .map(|(_, &first)| first)
+            .collect::<Vec<_>>();
+        segments_with_new_limbs.sort_unstable();
+        segments_with_new_limbs.dedup();
+        for i in segments_with_new_limbs {
+            for &limb in segments[i].0.cascade_table_lookup_multiplicities.keys() {
+                if let Vacant(entry) = self.cascade_table_lookup_multiplicities.entry(limb) {
+                    entry.insert(0);
+                    self.increase_lookup_table_multiplicities_for_limb(limb);
+                }
+            }
+        }
+        for (&limb, total) in &mut self.cascade_table_lookup_multiplicities {
+            *total += multiplicities[usize::from(limb)];
+        }
+
+        for (segment, rows) in segments {
+            assert!(rows.processor.is_empty());
+            all_rows.op_stack.extend(rows.op_stack);
+            all_rows.ram.extend(rows.ram);
+            all_rows.hash.extend(rows.hash);
+            all_rows.sponge.extend(rows.sponge);
+
+            let multiplicities = self.instruction_multiplicities.iter_mut();
+            for (total, multiplicity) in multiplicities.zip(segment.instruction_multiplicities) {
+                *total += multiplicity;
+            }
+
+            // The order of the entries is that of their first occurrence.
+            for (u32_entry, multiplicity) in segment.u32_entries {
+                *self.u32_entries.entry(u32_entry).or_insert(0) += multiplicity;
+            }
+        }
+        self.append_trace_rows(all_rows);
+    }
+
     /// The height of the [AET](AlgebraicExecutionTrace) after [padding][pad].
     ///
     /// Guaranteed to be a power of two.
@@ -398,7 +527,7 @@ impl AlgebraicExecutionTrace {
         }
     }
 
-    fn record_instruction_lookup(
+    pub(crate) fn record_instruction_lookup(
         &mut self,
         instruction_pointer: usize,
     ) -> Result<(), InstructionError> {

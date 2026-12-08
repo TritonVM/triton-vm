@@ -25,6 +25,7 @@ use ndarray::Array1;
 use num_traits::ConstOne;
 use num_traits::ConstZero;
 use num_traits::Zero;
+use rayon::prelude::*;
 use serde::Deserialize;
 use serde::Serialize;
 use strum::EnumCount;
@@ -179,6 +180,22 @@ impl VM {
     /// Returns the [`AlgebraicExecutionTrace`] and the terminal [`VMState`] if
     /// execution succeeds.
     pub fn trace_execution_of_state(
+        state: VMState,
+    ) -> VMResult<(AlgebraicExecutionTrace, VMState)> {
+        /// Recording fewer steps than this is not worth a thread's while.
+        const MIN_STEPS_PER_SEGMENT: usize = 1 << 12;
+
+        /// Many more segments than threads make for an even load.
+        const MAX_NUM_SEGMENTS: usize = 1 << 9;
+
+        if rayon::current_num_threads() == 1 {
+            return Self::trace_execution_of_state_sequentially(state);
+        }
+        Self::trace_execution_of_state_in_segments(state, MIN_STEPS_PER_SEGMENT, MAX_NUM_SEGMENTS)
+    }
+
+    /// Trace the execution one step after the other.
+    fn trace_execution_of_state_sequentially(
         mut state: VMState,
     ) -> VMResult<(AlgebraicExecutionTrace, VMState)> {
         let mut aet = AlgebraicExecutionTrace::new(state.program.clone());
@@ -200,6 +217,128 @@ impl VM {
             }
         }
         aet.append_trace_rows(rows);
+
+        Ok((aet, state))
+    }
+
+    /// Trace the execution in parallel, which gives the same trace as
+    /// [tracing it sequentially](Self::trace_execution_of_state_sequentially).
+    ///
+    /// Recording what the machine does takes a lot longer than the machine
+    /// takes to do it, and the latter cannot be done in parallel, while the
+    /// former can: The machine first runs without anything being recorded,
+    /// except for its state every so many steps, and what it reads from and
+    /// writes to its RAM. Then, the segments between those states are
+    /// executed again, in parallel, and recorded.
+    ///
+    /// The machine's RAM is not part of the recorded states, as it can be
+    /// large. A segment's execution only depends on the words it reads before
+    /// it has written them, and those are known.
+    fn trace_execution_of_state_in_segments(
+        mut state: VMState,
+        min_steps_per_segment: usize,
+        max_num_segments: usize,
+    ) -> VMResult<(AlgebraicExecutionTrace, VMState)> {
+        const PROCESSOR_WIDTH: usize = ProcessorMainColumn::COUNT;
+
+        assert!(min_steps_per_segment > 0 && max_num_segments > 0);
+        let mut aet = AlgebraicExecutionTrace::new(state.program.clone());
+        let inputs = SegmentInputs {
+            public_input: state.public_input.iter().copied().collect(),
+            secret_individual_tokens: state.secret_individual_tokens.iter().copied().collect(),
+            secret_digests: state.secret_digests.iter().copied().collect(),
+        };
+
+        let mut ram_calls = vec![];
+        let mut segment_starts = vec![];
+        let mut steps_per_segment = min_steps_per_segment;
+        let mut num_steps = 0;
+        while !state.halting {
+            if num_steps % steps_per_segment == 0 {
+                if segment_starts.len() == max_num_segments {
+                    // segments become twice as long
+                    let mut index = 0;
+                    segment_starts.retain(|_| {
+                        index += 1;
+                        index % 2 == 1
+                    });
+                    steps_per_segment *= 2;
+                }
+                if num_steps % steps_per_segment == 0 {
+                    segment_starts.push(SegmentStart::new(&mut state, num_steps, ram_calls.len()));
+                }
+            }
+
+            // the errors are those of tracing the execution sequentially
+            if state.instruction_pointer >= aet.instruction_multiplicities.len() {
+                let err = InstructionError::InstructionPointerOverflow;
+                return Err(VMError::new(err, state));
+            }
+            let co_processor_calls = match state.step() {
+                Ok(calls) => calls,
+                Err(err) => return Err(VMError::new(err, state)),
+            };
+            for call in co_processor_calls {
+                if let CoProcessorCall::Ram(ram_call) = call {
+                    ram_calls.push(ram_call);
+                }
+            }
+            num_steps += 1;
+        }
+
+        // Every segment writes its rows of the Processor Table, which is by
+        // far the largest table, to where they belong.
+        let mut processor_rows = Vec::with_capacity(num_steps * PROCESSOR_WIDTH);
+        let mut remaining_rows =
+            &mut processor_rows.spare_capacity_mut()[..num_steps * PROCESSOR_WIDTH];
+        let mut segments = vec![];
+        let ends = segment_starts
+            .iter()
+            .skip(1)
+            .map(|next| (next.first_step, next.num_ram_calls))
+            .chain([(num_steps, ram_calls.len())]);
+        for (start, (end, ram_calls_end)) in segment_starts.iter().zip(ends) {
+            let num_rows = end - start.first_step;
+            let (rows, rest) = remaining_rows.split_at_mut(num_rows * PROCESSOR_WIDTH);
+            remaining_rows = rest;
+            let ram_calls = &ram_calls[start.num_ram_calls..ram_calls_end];
+            segments.push((start, ram_calls, rows));
+        }
+        assert!(remaining_rows.is_empty());
+
+        let program = &state.program;
+        let aet_ref = &aet;
+        let segments = segments
+            .into_par_iter()
+            .map(|(start, ram_calls, processor_rows)| {
+                let mut state = start.state(program, &inputs, ram_calls);
+                let mut segment = aet_ref.for_segment();
+                let mut cascade_entry_indices = CascadeEntryIndexCache::new();
+                let mut rows = TraceRows::default();
+                for row in processor_rows.chunks_exact_mut(PROCESSOR_WIDTH) {
+                    segment
+                        .record_instruction_lookup(state.instruction_pointer)
+                        .expect("the execution must be reproducible");
+                    for (element, value) in row.iter_mut().zip(state.processor_row()) {
+                        element.write(value);
+                    }
+                    let calls = state.step().expect("the execution must be reproducible");
+                    for call in calls {
+                        segment.record_co_processor_call_into(
+                            call,
+                            &mut cascade_entry_indices,
+                            &mut rows,
+                        );
+                    }
+                }
+                (segment, rows)
+            })
+            .collect::<Vec<_>>();
+
+        // SAFETY: Every segment has written all of its rows, and the
+        // segments' rows are all rows.
+        unsafe { processor_rows.set_len(num_steps * PROCESSOR_WIDTH) };
+        aet.merge_segments(segments, processor_rows);
 
         Ok((aet, state))
     }
@@ -248,6 +387,94 @@ impl VM {
         }
 
         Ok((state.public_output, profiler.finish(&aet)))
+    }
+}
+
+/// The inputs of the machine at the time its execution started to be traced,
+/// see [`VM::trace_execution_of_state_in_segments`].
+struct SegmentInputs {
+    public_input: Vec<BFieldElement>,
+    secret_individual_tokens: Vec<BFieldElement>,
+    secret_digests: Vec<Digest>,
+}
+
+/// The state of the machine at the start of a segment of its execution, see
+/// [`VM::trace_execution_of_state_in_segments`], without what is large and
+/// known otherwise: the program, the RAM, and the inputs and the output.
+struct SegmentStart {
+    state: VMState,
+
+    /// The number of steps the machine has taken since tracing started.
+    first_step: usize,
+
+    /// The number of times the machine has accessed its RAM since tracing
+    /// started.
+    num_ram_calls: usize,
+
+    num_public_input_words: usize,
+    num_secret_individual_tokens: usize,
+    num_secret_digests: usize,
+}
+
+impl SegmentStart {
+    fn new(state: &mut VMState, first_step: usize, num_ram_calls: usize) -> Self {
+        let num_public_input_words = state.public_input.len();
+        let num_secret_individual_tokens = state.secret_individual_tokens.len();
+        let num_secret_digests = state.secret_digests.len();
+
+        let program = std::mem::replace(&mut state.program, Program::new(&[]));
+        let public_input = std::mem::take(&mut state.public_input);
+        let public_output = std::mem::take(&mut state.public_output);
+        let secret_individual_tokens = std::mem::take(&mut state.secret_individual_tokens);
+        let secret_digests = std::mem::take(&mut state.secret_digests);
+        let ram = std::mem::take(&mut state.ram);
+        let small_state = state.clone();
+        state.program = program;
+        state.public_input = public_input;
+        state.public_output = public_output;
+        state.secret_individual_tokens = secret_individual_tokens;
+        state.secret_digests = secret_digests;
+        state.ram = ram;
+
+        Self {
+            state: small_state,
+            first_step,
+            num_ram_calls,
+            num_public_input_words,
+            num_secret_individual_tokens,
+            num_secret_digests,
+        }
+    }
+
+    /// The state of the machine at the start of the segment, as far as the
+    /// segment is concerned: of the RAM, it only has the words that the
+    /// segment accesses, and its output lacks what was written before.
+    fn state(
+        &self,
+        program: &Program,
+        inputs: &SegmentInputs,
+        ram_calls: &[RamTableCall],
+    ) -> VMState {
+        fn rest<T: Copy>(all: &[T], len: usize) -> VecDeque<T> {
+            all[all.len() - len..].iter().copied().collect()
+        }
+
+        let mut state = self.state.clone();
+        state.program = program.clone();
+        state.public_input = rest(&inputs.public_input, self.num_public_input_words);
+        state.secret_individual_tokens = rest(
+            &inputs.secret_individual_tokens,
+            self.num_secret_individual_tokens,
+        );
+        state.secret_digests = rest(&inputs.secret_digests, self.num_secret_digests);
+
+        // What the segment reads from an address before it writes to it is
+        // what was there when the segment started. If it writes first, it
+        // does not matter what was there.
+        for call in ram_calls {
+            state.ram.entry(call.ram_pointer).or_insert(call.ram_value);
+        }
+        state
     }
 }
 
@@ -3551,6 +3778,141 @@ pub(crate) mod tests {
             .map(|(l, r)| l * r)
             .sum::<XFieldElement>();
         prop_assert_eq!(expected_dot_product, observed_dot_product);
+    }
+
+    /// Trace the program's execution sequentially and in segments, for a
+    /// number of ways to cut the execution into segments, and check that the
+    /// results are the same in every regard.
+    fn assert_tracing_in_segments_changes_nothing(program: TestableProgram) {
+        fn comparable_parts(aet: &AlgebraicExecutionTrace) -> impl PartialEq + use<'_> {
+            (
+                &aet.instruction_multiplicities,
+                [
+                    &aet.processor_trace,
+                    &aet.op_stack_underflow_trace,
+                    &aet.ram_trace,
+                    &aet.program_hash_trace,
+                    &aet.hash_trace,
+                    &aet.sponge_trace,
+                ],
+                // the order of the entries matters
+                aet.u32_entries.iter().collect_vec(),
+                aet.cascade_table_lookup_multiplicities.iter().collect_vec(),
+                aet.lookup_table_lookup_multiplicities,
+            )
+        }
+
+        let TestableProgram {
+            program,
+            public_input,
+            non_determinism,
+            ..
+        } = program;
+        let state = VMState::new(program, public_input, non_determinism);
+        let expected = VM::trace_execution_of_state_sequentially(state.clone());
+
+        let segmentations = [
+            (1, 1),
+            (1, 2),
+            (1, 3),
+            (1, 1000),
+            (2, 5),
+            (3, 4),
+            (5, 2),
+            (64, 8),
+        ];
+        for (min_steps_per_segment, max_num_segments) in segmentations {
+            let actual = VM::trace_execution_of_state_in_segments(
+                state.clone(),
+                min_steps_per_segment,
+                max_num_segments,
+            );
+            match (&expected, actual) {
+                (Ok((expected_aet, expected_state)), Ok((actual_aet, actual_state))) => {
+                    assert!(comparable_parts(expected_aet) == comparable_parts(&actual_aet));
+                    assert!(*expected_state == actual_state);
+                }
+                (Err(expected_err), Err(actual_err)) => assert!(*expected_err == actual_err),
+                (expected, actual) => panic!("results differ: {expected:?} vs {actual:?}"),
+            }
+        }
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn tracing_in_segments_changes_nothing() {
+        let programs = [
+            test_program_for_halt(),
+            test_program_hash_nop_nop_lt(),
+            test_program_for_push_pop_dup_swap_nop(),
+            test_program_for_divine(),
+            test_program_for_call_recurse_return(),
+            test_program_for_recurse_or_return(),
+            test_program_for_write_mem_read_mem(),
+            test_program_for_hash(),
+            test_program_for_merkle_step_right_sibling(),
+            test_program_for_merkle_step_mem_left_sibling(),
+            test_program_for_sponge_instructions_2(),
+            test_program_for_many_sponge_instructions(),
+            test_program_for_read_io_write_io(),
+            test_program_claim_in_ram_corresponds_to_currently_running_program(),
+            property_based_test_program_for_random_ram_access(),
+            property_based_test_program_for_xx_dot_step(),
+            property_based_test_program_for_xb_dot_step(),
+            property_based_test_program_for_pow(),
+            property_based_test_program_for_div_mod(),
+            property_based_test_program_for_and(),
+            property_based_test_program_for_split(),
+            program_executing_every_instruction(),
+        ];
+        for program in programs {
+            assert_tracing_in_segments_changes_nothing(program);
+        }
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn tracing_a_long_execution_in_segments_changes_nothing() {
+        // touches the same memory in different segments, reads memory that
+        // was written in earlier segments, and uses all co-processors
+        let program = triton_program! {
+            sponge_init
+            push 300 call spin
+            halt
+
+            // BEFORE: _ n
+            // AFTER:  _ 0
+            spin:
+                sponge_squeeze              // _ n [_; 10]
+                hash                        // _ n [_; 5]
+                dup 5 push 7 mul            // _ n [_; 5] 7·n
+                write_mem 5 pop 1           // _ n
+                dup 0 addi 1 push 7 mul     // _ n 7·(n+1)
+                read_mem 1 pop 2            // _ n
+                push 3 read_mem 2 pop 3     // _ n
+                dup 0 split lt pop 1        // _ n
+                dup 0 push 0 eq skiz return
+                addi -1 recurse
+        };
+        let program = TestableProgram::new(program);
+        program.clone().run().unwrap();
+        assert_tracing_in_segments_changes_nothing(program);
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn tracing_a_failing_execution_in_segments_changes_nothing() {
+        let failing_late = triton_program! {
+            push 20 call count_down
+            push 0 assert halt
+            count_down:
+                dup 0 push 0 eq skiz return
+                push 5 write_mem 1 pop 1
+                addi -1 recurse
+        };
+        let running_off_the_program = triton_program! { push 1 push 2 push 3 nop nop nop };
+        for program in [failing_late, running_off_the_program] {
+            let program = TestableProgram::new(program);
+            assert!(program.clone().run().is_err());
+            assert_tracing_in_segments_changes_nothing(program);
+        }
     }
 
     #[macro_rules_attr::apply(test)]
