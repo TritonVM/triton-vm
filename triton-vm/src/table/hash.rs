@@ -27,6 +27,7 @@ use crate::challenges::Challenges;
 use crate::ndarray_helper::COL_AXIS;
 use crate::profiler::profiler;
 use crate::table::TraceTable;
+use crate::table::bfe_from_u32;
 use crate::table::running_arguments::par_log_derivative_into;
 use crate::table::running_arguments::par_running_evaluation_into;
 use crate::table::running_arguments::with_contiguous_column;
@@ -65,54 +66,73 @@ pub(crate) fn base_field_element_into_16_bit_limbs(x: BFieldElement) -> [u16; 4]
 ///
 /// [ci]: air::table_column::HashMainColumn::CI
 pub(crate) fn trace_to_table_rows(trace: PermutationTrace) -> Array2<BFieldElement> {
+    let mut table_rows = vec![BFieldElement::ZERO; TRACE_TABLE_ROWS_LEN];
+    fill_table_rows_using_trace(&mut table_rows, trace);
+    Array2::from_shape_vec([trace.len(), MainColumn::COUNT], table_rows).unwrap()
+}
+
+/// The number of elements of a permutation trace's segment in the Hash Table.
+pub(crate) const TRACE_TABLE_ROWS_LEN: usize = (tip5::NUM_ROUNDS + 1) * MainColumn::COUNT;
+
+/// Like [`trace_to_table_rows`], but write the rows, in row-major order, to
+/// the given slice, which must hold [`TRACE_TABLE_ROWS_LEN`] zeros.
+///
+/// Recording a trace does this for every permutation: no memory is allocated
+/// along the way.
+pub(crate) fn fill_table_rows_using_trace(
+    table_rows: &mut [BFieldElement],
+    trace: PermutationTrace,
+) {
     const INVERSE_COLUMNS: [MainColumn; NUM_SPLIT_AND_LOOKUP] = [
         MainColumn::State0Inv,
         MainColumn::State1Inv,
         MainColumn::State2Inv,
         MainColumn::State3Inv,
     ];
+    const NUM_INVERSES: usize = (tip5::NUM_ROUNDS + 1) * NUM_SPLIT_AND_LOOKUP;
 
-    let mut table_rows = Array2::zeros([trace.len(), MainColumn::COUNT]);
-    for (round_number, (&trace_row, table_row)) in
-        trace.iter().zip(table_rows.rows_mut()).enumerate()
+    assert_eq!(TRACE_TABLE_ROWS_LEN, table_rows.len());
+    for (round_number, (&trace_row, row)) in trace
+        .iter()
+        .zip(table_rows.chunks_exact_mut(MainColumn::COUNT))
+        .enumerate()
     {
-        let row = Array1::zeros([MainColumn::COUNT]);
-        let row = fill_row_with_round_number(row, round_number);
-        let row = fill_row_with_split_state_elements_using_trace_row(row, trace_row);
-        let row = fill_row_with_unsplit_state_elements_using_trace_row(row, trace_row);
-        let row = fill_row_with_round_constants_for_round(row, round_number);
-        row.move_into(table_row);
+        fill_row_with_round_number(row, round_number);
+        fill_row_with_split_state_elements_using_trace_row(row, trace_row);
+        fill_row_with_unsplit_state_elements_using_trace_row(row, trace_row);
+        fill_row_with_round_constants_for_round(row, round_number);
     }
 
     // Inverting field elements is expensive, and every row needs several
     // inverses. Batch inversion gets all of the trace's inverses for the
     // price of a single inversion and a few multiplications.
-    let to_invert = trace
-        .iter()
-        .flat_map(|trace_row| &trace_row[..NUM_SPLIT_AND_LOOKUP])
-        .map(|&state_element| complement_of_highest_2_limbs(state_element))
-        .collect_vec();
-    let inverses = batch_inverse_or_zero(&to_invert);
-    for (mut table_row, row_inverses) in table_rows
-        .rows_mut()
-        .into_iter()
+    let mut inverses = [BFieldElement::ZERO; NUM_INVERSES];
+    for (to_invert, &state_element) in inverses.iter_mut().zip(
+        trace
+            .iter()
+            .flat_map(|trace_row| &trace_row[..NUM_SPLIT_AND_LOOKUP]),
+    ) {
+        *to_invert = complement_of_highest_2_limbs(state_element);
+    }
+    batch_inverse_or_zero(&mut inverses);
+    for (row, row_inverses) in table_rows
+        .chunks_exact_mut(MainColumn::COUNT)
         .zip(inverses.chunks_exact(NUM_SPLIT_AND_LOOKUP))
     {
         for (column, &inverse) in INVERSE_COLUMNS.iter().zip(row_inverses) {
-            table_row[column.main_index()] = inverse;
+            row[column.main_index()] = inverse;
         }
     }
-
-    table_rows
 }
 
-/// The inverse-or-zero of every given element, using one inversion in total.
-fn batch_inverse_or_zero(elements: &[BFieldElement]) -> Vec<BFieldElement> {
+/// Replace every given element by its inverse-or-zero, using one inversion in
+/// total.
+fn batch_inverse_or_zero<const N: usize>(elements: &mut [BFieldElement; N]) {
     // the products of all non-zero elements before the respective index
     let mut running_product = BFieldElement::ONE;
-    let mut prefix_products = Vec::with_capacity(elements.len());
-    for &element in elements {
-        prefix_products.push(running_product);
+    let mut prefix_products = [BFieldElement::ZERO; N];
+    for (prefix_product, &element) in prefix_products.iter_mut().zip(elements.iter()) {
+        *prefix_product = running_product;
         if !element.is_zero() {
             running_product *= element;
         }
@@ -121,53 +141,48 @@ fn batch_inverse_or_zero(elements: &[BFieldElement]) -> Vec<BFieldElement> {
     // the inverse of the product of all non-zero elements up to and including
     // the respective index
     let mut running_inverse = running_product.inverse();
-    let mut inverses = vec![BFieldElement::ZERO; elements.len()];
-    for (i, &element) in elements.iter().enumerate().rev() {
+    for (element, prefix_product) in elements.iter_mut().zip(prefix_products).rev() {
         if !element.is_zero() {
-            inverses[i] = running_inverse * prefix_products[i];
-            running_inverse *= element;
+            let inverse = running_inverse * prefix_product;
+            running_inverse *= *element;
+            *element = inverse;
         }
     }
-
-    inverses
 }
 
 pub(crate) fn trace_row_to_table_row(
     trace_row: [BFieldElement; STATE_SIZE],
     round_number: usize,
 ) -> Array1<BFieldElement> {
-    let row = Array1::zeros([MainColumn::COUNT]);
-    let row = fill_row_with_round_number(row, round_number);
-    let row = fill_row_with_split_state_elements_using_trace_row(row, trace_row);
-    let row = fill_row_with_unsplit_state_elements_using_trace_row(row, trace_row);
-    let row = fill_row_with_state_inverses_using_trace_row(row, trace_row);
-    fill_row_with_round_constants_for_round(row, round_number)
+    let mut row = vec![BFieldElement::ZERO; MainColumn::COUNT];
+    fill_row_with_round_number(&mut row, round_number);
+    fill_row_with_split_state_elements_using_trace_row(&mut row, trace_row);
+    fill_row_with_unsplit_state_elements_using_trace_row(&mut row, trace_row);
+    fill_row_with_state_inverses_using_trace_row(&mut row, trace_row);
+    fill_row_with_round_constants_for_round(&mut row, round_number);
+    Array1::from(row)
 }
 
-fn fill_row_with_round_number(
-    mut row: Array1<BFieldElement>,
-    round_number: usize,
-) -> Array1<BFieldElement> {
-    row[MainColumn::RoundNumber.main_index()] = bfe!(round_number as u64);
-    row
+fn fill_row_with_round_number(row: &mut [BFieldElement], round_number: usize) {
+    row[MainColumn::RoundNumber.main_index()] = bfe_from_u32(round_number as u32);
 }
 
 fn fill_row_with_split_state_elements_using_trace_row(
-    row: Array1<BFieldElement>,
+    row: &mut [BFieldElement],
     trace_row: [BFieldElement; STATE_SIZE],
-) -> Array1<BFieldElement> {
-    let row = fill_split_state_element_0_of_row_using_trace_row(row, trace_row);
-    let row = fill_split_state_element_1_of_row_using_trace_row(row, trace_row);
-    let row = fill_split_state_element_2_of_row_using_trace_row(row, trace_row);
-    fill_split_state_element_3_of_row_using_trace_row(row, trace_row)
+) {
+    fill_split_state_element_0_of_row_using_trace_row(row, trace_row);
+    fill_split_state_element_1_of_row_using_trace_row(row, trace_row);
+    fill_split_state_element_2_of_row_using_trace_row(row, trace_row);
+    fill_split_state_element_3_of_row_using_trace_row(row, trace_row);
 }
 
 fn fill_split_state_element_0_of_row_using_trace_row(
-    mut row: Array1<BFieldElement>,
+    row: &mut [BFieldElement],
     trace_row: [BFieldElement; STATE_SIZE],
-) -> Array1<BFieldElement> {
+) {
     let limbs = base_field_element_into_16_bit_limbs(trace_row[0]);
-    let look_in_split = limbs.map(|limb| bfe!(limb));
+    let look_in_split = limbs.map(|limb| bfe_from_u32(limb.into()));
     row[MainColumn::State0LowestLkIn.main_index()] = look_in_split[0];
     row[MainColumn::State0MidLowLkIn.main_index()] = look_in_split[1];
     row[MainColumn::State0MidHighLkIn.main_index()] = look_in_split[2];
@@ -178,16 +193,14 @@ fn fill_split_state_element_0_of_row_using_trace_row(
     row[MainColumn::State0MidLowLkOut.main_index()] = look_out_split[1];
     row[MainColumn::State0MidHighLkOut.main_index()] = look_out_split[2];
     row[MainColumn::State0HighestLkOut.main_index()] = look_out_split[3];
-
-    row
 }
 
 fn fill_split_state_element_1_of_row_using_trace_row(
-    mut row: Array1<BFieldElement>,
+    row: &mut [BFieldElement],
     trace_row: [BFieldElement; STATE_SIZE],
-) -> Array1<BFieldElement> {
+) {
     let limbs = base_field_element_into_16_bit_limbs(trace_row[1]);
-    let look_in_split = limbs.map(|limb| bfe!(limb));
+    let look_in_split = limbs.map(|limb| bfe_from_u32(limb.into()));
     row[MainColumn::State1LowestLkIn.main_index()] = look_in_split[0];
     row[MainColumn::State1MidLowLkIn.main_index()] = look_in_split[1];
     row[MainColumn::State1MidHighLkIn.main_index()] = look_in_split[2];
@@ -198,16 +211,14 @@ fn fill_split_state_element_1_of_row_using_trace_row(
     row[MainColumn::State1MidLowLkOut.main_index()] = look_out_split[1];
     row[MainColumn::State1MidHighLkOut.main_index()] = look_out_split[2];
     row[MainColumn::State1HighestLkOut.main_index()] = look_out_split[3];
-
-    row
 }
 
 fn fill_split_state_element_2_of_row_using_trace_row(
-    mut row: Array1<BFieldElement>,
+    row: &mut [BFieldElement],
     trace_row: [BFieldElement; STATE_SIZE],
-) -> Array1<BFieldElement> {
+) {
     let limbs = base_field_element_into_16_bit_limbs(trace_row[2]);
-    let look_in_split = limbs.map(|limb| bfe!(limb));
+    let look_in_split = limbs.map(|limb| bfe_from_u32(limb.into()));
     row[MainColumn::State2LowestLkIn.main_index()] = look_in_split[0];
     row[MainColumn::State2MidLowLkIn.main_index()] = look_in_split[1];
     row[MainColumn::State2MidHighLkIn.main_index()] = look_in_split[2];
@@ -218,16 +229,14 @@ fn fill_split_state_element_2_of_row_using_trace_row(
     row[MainColumn::State2MidLowLkOut.main_index()] = look_out_split[1];
     row[MainColumn::State2MidHighLkOut.main_index()] = look_out_split[2];
     row[MainColumn::State2HighestLkOut.main_index()] = look_out_split[3];
-
-    row
 }
 
 fn fill_split_state_element_3_of_row_using_trace_row(
-    mut row: Array1<BFieldElement>,
+    row: &mut [BFieldElement],
     trace_row: [BFieldElement; STATE_SIZE],
-) -> Array1<BFieldElement> {
+) {
     let limbs = base_field_element_into_16_bit_limbs(trace_row[3]);
-    let look_in_split = limbs.map(|limb| bfe!(limb));
+    let look_in_split = limbs.map(|limb| bfe_from_u32(limb.into()));
     row[MainColumn::State3LowestLkIn.main_index()] = look_in_split[0];
     row[MainColumn::State3MidLowLkIn.main_index()] = look_in_split[1];
     row[MainColumn::State3MidHighLkIn.main_index()] = look_in_split[2];
@@ -238,14 +247,12 @@ fn fill_split_state_element_3_of_row_using_trace_row(
     row[MainColumn::State3MidLowLkOut.main_index()] = look_out_split[1];
     row[MainColumn::State3MidHighLkOut.main_index()] = look_out_split[2];
     row[MainColumn::State3HighestLkOut.main_index()] = look_out_split[3];
-
-    row
 }
 
 fn fill_row_with_unsplit_state_elements_using_trace_row(
-    mut row: Array1<BFieldElement>,
+    row: &mut [BFieldElement],
     trace_row: [BFieldElement; STATE_SIZE],
-) -> Array1<BFieldElement> {
+) {
     row[MainColumn::State4.main_index()] = trace_row[4];
     row[MainColumn::State5.main_index()] = trace_row[5];
     row[MainColumn::State6.main_index()] = trace_row[6];
@@ -258,18 +265,16 @@ fn fill_row_with_unsplit_state_elements_using_trace_row(
     row[MainColumn::State13.main_index()] = trace_row[13];
     row[MainColumn::State14.main_index()] = trace_row[14];
     row[MainColumn::State15.main_index()] = trace_row[15];
-    row
 }
 
 fn fill_row_with_state_inverses_using_trace_row(
-    mut row: Array1<BFieldElement>,
+    row: &mut [BFieldElement],
     trace_row: [BFieldElement; STATE_SIZE],
-) -> Array1<BFieldElement> {
+) {
     row[MainColumn::State0Inv.main_index()] = inverse_or_zero_of_highest_2_limbs(trace_row[0]);
     row[MainColumn::State1Inv.main_index()] = inverse_or_zero_of_highest_2_limbs(trace_row[1]);
     row[MainColumn::State2Inv.main_index()] = inverse_or_zero_of_highest_2_limbs(trace_row[2]);
     row[MainColumn::State3Inv.main_index()] = inverse_or_zero_of_highest_2_limbs(trace_row[3]);
-    row
 }
 
 /// The inverse-or-zero of (2^32 - 1 - 2^16·`highest` - `mid_high`) where
@@ -291,10 +296,7 @@ fn complement_of_highest_2_limbs(state_element: BFieldElement) -> BFieldElement 
     two_pow_32_minus_1 - high_limbs
 }
 
-fn fill_row_with_round_constants_for_round(
-    mut row: Array1<BFieldElement>,
-    round_number: usize,
-) -> Array1<BFieldElement> {
+fn fill_row_with_round_constants_for_round(row: &mut [BFieldElement], round_number: usize) {
     let round_constants = HashTable::tip5_round_constants_by_round_number(round_number);
     row[MainColumn::Constant0.main_index()] = round_constants[0];
     row[MainColumn::Constant1.main_index()] = round_constants[1];
@@ -312,7 +314,6 @@ fn fill_row_with_round_constants_for_round(
     row[MainColumn::Constant13.main_index()] = round_constants[13];
     row[MainColumn::Constant14.main_index()] = round_constants[14];
     row[MainColumn::Constant15.main_index()] = round_constants[15];
-    row
 }
 
 impl TraceTable for HashTable {

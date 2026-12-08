@@ -34,10 +34,12 @@ use twenty_first::util_types::sponge;
 
 use crate::aet::AlgebraicExecutionTrace;
 use crate::aet::CascadeEntryIndexCache;
+use crate::aet::TraceRows;
 use crate::error::VMError;
 use crate::execution_trace_profiler::ExecutionTraceProfile;
 use crate::execution_trace_profiler::ExecutionTraceProfiler;
 use crate::profiler::profiler;
+use crate::table::bfe_from_u32;
 use crate::table::op_stack::OpStackTableEntry;
 use crate::table::ram::RamTableCall;
 use crate::table::u32::U32TableEntry;
@@ -182,8 +184,11 @@ impl VM {
         let mut aet = AlgebraicExecutionTrace::new(state.program.clone());
         let mut cascade_entry_indices = CascadeEntryIndexCache::new();
 
+        // No one gets to see the trace before it is complete: its rows are
+        // collected first, which is faster than appending every single one.
+        let mut rows = TraceRows::default();
         while !state.halting {
-            if let Err(err) = aet.record_state(&state) {
+            if let Err(err) = aet.record_state_into(&state, &mut rows) {
                 return Err(VMError::new(err, state));
             };
             let co_processor_calls = match state.step() {
@@ -191,9 +196,10 @@ impl VM {
                 Err(err) => return Err(VMError::new(err, state)),
             };
             for call in co_processor_calls {
-                aet.record_co_processor_call(call, &mut cascade_entry_indices);
+                aet.record_co_processor_call_into(call, &mut cascade_entry_indices, &mut rows);
             }
         }
+        aet.append_trace_rows(rows);
 
         Ok((aet, state))
     }
@@ -277,7 +283,7 @@ impl VMState {
             return hvs;
         };
 
-        let decompose_arg = |a: u64| bfe_array![a % 2, (a >> 1) % 2, (a >> 2) % 2, (a >> 3) % 2];
+        let decompose_arg = |a: u64| [0, 1, 2, 3].map(|bit| bfe_from_u32(((a >> bit) & 1) as u32));
         let ram_read = |address| self.ram.get(&address).copied().unwrap_or_else(|| bfe!(0));
 
         match current_instruction {
@@ -1113,6 +1119,11 @@ impl VMState {
     }
 
     pub fn to_processor_row(&self) -> Array1<BFieldElement> {
+        Array1::from(self.processor_row().to_vec())
+    }
+
+    /// Like [`Self::to_processor_row`], without allocating memory.
+    pub(crate) fn processor_row(&self) -> [BFieldElement; ProcessorMainColumn::COUNT] {
         use ProcessorMainColumn as Col;
         use isa::instruction::InstructionBit;
 
@@ -1121,20 +1132,23 @@ impl VMState {
             "unrecoverable internal error: Triton VM's stack is too shallow",
         );
 
-        let mut row = Array1::zeros(Col::COUNT);
-        row[Col::CLK.main_index()] = u64::from(self.cycle_count).into();
-        row[Col::IP.main_index()] = (self.instruction_pointer as u32).into();
+        let mut row = [bfe!(0); Col::COUNT];
+        row[Col::CLK.main_index()] = bfe_from_u32(self.cycle_count);
+        row[Col::IP.main_index()] = bfe_from_u32(self.instruction_pointer as u32);
 
+        // Like `Instruction::ib`, with the opcode at hand.
         let current_instruction = self.current_instruction().unwrap_or(Instruction::Nop);
-        row[Col::CI.main_index()] = current_instruction.opcode_b();
+        let opcode = current_instruction.opcode();
+        let ib = |bit: InstructionBit| bfe_from_u32((opcode >> usize::from(bit)) & 1);
+        row[Col::CI.main_index()] = bfe_from_u32(opcode);
         row[Col::NIA.main_index()] = self.next_instruction_or_argument();
-        row[Col::IB0.main_index()] = current_instruction.ib(InstructionBit::IB0);
-        row[Col::IB1.main_index()] = current_instruction.ib(InstructionBit::IB1);
-        row[Col::IB2.main_index()] = current_instruction.ib(InstructionBit::IB2);
-        row[Col::IB3.main_index()] = current_instruction.ib(InstructionBit::IB3);
-        row[Col::IB4.main_index()] = current_instruction.ib(InstructionBit::IB4);
-        row[Col::IB5.main_index()] = current_instruction.ib(InstructionBit::IB5);
-        row[Col::IB6.main_index()] = current_instruction.ib(InstructionBit::IB6);
+        row[Col::IB0.main_index()] = ib(InstructionBit::IB0);
+        row[Col::IB1.main_index()] = ib(InstructionBit::IB1);
+        row[Col::IB2.main_index()] = ib(InstructionBit::IB2);
+        row[Col::IB3.main_index()] = ib(InstructionBit::IB3);
+        row[Col::IB4.main_index()] = ib(InstructionBit::IB4);
+        row[Col::IB5.main_index()] = ib(InstructionBit::IB5);
+        row[Col::IB6.main_index()] = ib(InstructionBit::IB6);
 
         row[Col::JSP.main_index()] = self.jump_stack_pointer();
         row[Col::JSO.main_index()] = self.jump_stack_origin();

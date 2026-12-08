@@ -30,6 +30,7 @@ use crate::ndarray_helper::par_fill_rows;
 use crate::ndarray_helper::par_sort_rows_into;
 use crate::profiler::profiler;
 use crate::table::TraceTable;
+use crate::table::bfe_from_u32;
 use crate::table::running_arguments::par_log_derivative_into;
 use crate::table::running_arguments::par_running_product_into;
 use crate::table::running_arguments::with_contiguous_column;
@@ -90,14 +91,19 @@ impl OpStackTableEntry {
     }
 
     pub fn to_main_table_row(self) -> Array1<BFieldElement> {
+        Array1::from(self.main_table_row().to_vec())
+    }
+
+    /// Like [`Self::to_main_table_row`], without allocating memory.
+    pub(crate) fn main_table_row(self) -> [BFieldElement; MainColumn::COUNT] {
         let shrink_stack_indicator = if self.shrinks_stack() {
             bfe!(1)
         } else {
             bfe!(0)
         };
 
-        let mut row = Array1::zeros(MainColumn::COUNT);
-        row[MainColumn::CLK.main_index()] = self.clk.into();
+        let mut row = [bfe!(0); MainColumn::COUNT];
+        row[MainColumn::CLK.main_index()] = bfe_from_u32(self.clk);
         row[MainColumn::IB1ShrinkStack.main_index()] = shrink_stack_indicator;
         row[MainColumn::StackPointer.main_index()] = self.op_stack_pointer;
         row[MainColumn::FirstUnderflowElement.main_index()] = self.underflow_io.payload();

@@ -13,6 +13,18 @@ pub use crate::stark::NUM_RANDOMIZED_QUOTIENT_SEGMENTS;
 use crate::table::master_table::MasterAuxTable;
 use crate::table::master_table::MasterMainTable;
 
+/// The field element with the given value. Equivalent to, but faster than,
+/// [`BFieldElement::new`]: a field element is represented by its value times
+/// 2^64 modulo the field's prime, which, for a value this small, is the
+/// value times 2^32 - 1, without any reduction.
+///
+/// Recording a trace turns many small numbers into field elements.
+#[inline]
+pub(crate) const fn bfe_from_u32(value: u32) -> BFieldElement {
+    let value = value as u64;
+    BFieldElement::from_raw_u64((value << 32) - value)
+}
+
 pub mod auxiliary_table;
 pub mod cascade;
 pub mod degree_lowering;
@@ -467,6 +479,26 @@ mod tests {
             if let Some(other_idx) = other_entry {
                 panic!("Duplicate value {val} in derived aux column {other_idx} and {col_idx}.");
             }
+        }
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn small_numbers_become_the_right_field_elements() {
+        for value in [
+            0,
+            1,
+            2,
+            255,
+            256,
+            u32::from(u16::MAX),
+            1 << 16,
+            1 << 31,
+            u32::MAX,
+        ] {
+            assert_eq!(BFieldElement::new(value.into()), bfe_from_u32(value));
+        }
+        for value in (0..=u32::MAX).step_by(65_521) {
+            assert_eq!(BFieldElement::new(value.into()), bfe_from_u32(value));
         }
     }
 }

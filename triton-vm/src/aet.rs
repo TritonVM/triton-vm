@@ -19,15 +19,14 @@ use isa::instruction::Instruction;
 use isa::program::Program;
 use itertools::Itertools;
 use ndarray::Array2;
-use ndarray::s;
+use ndarray::ArrayView2;
+use rayon::prelude::*;
 use strum::EnumCount;
 use strum::IntoEnumIterator;
 use twenty_first::prelude::*;
 
 use crate::ndarray_helper::ROW_AXIS;
 use crate::table;
-use crate::table::op_stack::OpStackTableEntry;
-use crate::table::ram::RamTableCall;
 use crate::table::u32::U32TableEntry;
 use crate::vm::CoProcessorCall;
 use crate::vm::VMState;
@@ -113,6 +112,97 @@ impl CascadeEntryIndexCache {
     pub fn new() -> Self {
         let indices = vec![u32::MAX; 1 << u16::BITS];
         Self { indices }
+    }
+}
+
+/// Rows that are about to be appended to the tables of an
+/// [`AlgebraicExecutionTrace`], in row-major order; see
+/// [`AlgebraicExecutionTrace::append_trace_rows`].
+#[derive(Debug, Default, Clone)]
+pub(crate) struct TraceRows {
+    processor: Vec<BFieldElement>,
+    op_stack: Vec<BFieldElement>,
+    ram: Vec<BFieldElement>,
+
+    /// What the rows of the two traces of the hash coprocessor are made
+    /// from. Making the rows is left for later, when all of them can be made
+    /// at once, in parallel.
+    hash: Vec<HashTableSegment>,
+    sponge: Vec<HashTableSegment>,
+}
+
+/// Consecutive rows of the Hash Table that belong together: those of one
+/// permutation on behalf of some instruction or, for instruction
+/// [`SpongeInit`](Instruction::SpongeInit), the one row for the initial state
+/// of the Sponge, in which case there is no permutation to speak of.
+#[derive(Debug, Copy, Clone)]
+struct HashTableSegment {
+    instruction: Instruction,
+    trace: PermutationTrace,
+}
+
+impl HashTableSegment {
+    const NUM_COLUMNS: usize = <HashTable as AIR>::MainColumn::COUNT;
+
+    fn initial_sponge_state() -> Self {
+        let instruction = Instruction::SpongeInit;
+        let trace = [Tip5::init().state; tip5::NUM_ROUNDS + 1];
+        Self { instruction, trace }
+    }
+
+    /// The number of elements of the segment's rows.
+    fn len(&self) -> usize {
+        match self.instruction {
+            Instruction::SpongeInit => Self::NUM_COLUMNS,
+            _ => table::hash::TRACE_TABLE_ROWS_LEN,
+        }
+    }
+
+    /// Write the segment's rows, in row-major order, to the given slice,
+    /// which must hold [`Self::len`] zeros.
+    fn fill_rows(&self, rows: &mut [BFieldElement]) {
+        if self.instruction == Instruction::SpongeInit {
+            let round_number = 0;
+            let row = table::hash::trace_row_to_table_row(self.trace[0], round_number);
+            rows.copy_from_slice(row.as_slice().unwrap());
+        } else {
+            table::hash::fill_table_rows_using_trace(rows, self.trace);
+        }
+        for row in rows.chunks_exact_mut(Self::NUM_COLUMNS) {
+            row[CI.main_index()] = self.instruction.opcode_b();
+        }
+    }
+
+    /// The rows of all the given segments, in row-major order.
+    fn rows(segments: &[Self]) -> Vec<BFieldElement> {
+        // Few segments are not worth the overhead of working in parallel.
+        const MIN_SEGMENTS_PER_THREAD: usize = 64;
+
+        let num_elements = segments.iter().map(Self::len).sum();
+        let mut rows = vec![bfe!(0); num_elements];
+
+        // every segment's part of the rows
+        let mut segments_rows = Vec::with_capacity(segments.len());
+        let mut remaining_rows = rows.as_mut_slice();
+        for segment in segments {
+            let (segment_rows, rest) = remaining_rows.split_at_mut(segment.len());
+            segments_rows.push(segment_rows);
+            remaining_rows = rest;
+        }
+
+        if segments.len() < 2 * MIN_SEGMENTS_PER_THREAD {
+            for (segment, segment_rows) in segments.iter().zip(segments_rows) {
+                segment.fill_rows(segment_rows);
+            }
+        } else {
+            segments
+                .par_iter()
+                .zip(segments_rows)
+                .with_min_len(MIN_SEGMENTS_PER_THREAD)
+                .for_each(|(segment, segment_rows)| segment.fill_rows(segment_rows));
+        }
+
+        rows
     }
 }
 
@@ -254,8 +344,58 @@ impl AlgebraicExecutionTrace {
 
     pub(crate) fn record_state(&mut self, state: &VMState) -> Result<(), InstructionError> {
         self.record_instruction_lookup(state.instruction_pointer)?;
-        self.append_state_to_processor_trace(state);
+        append_rows(&mut self.processor_trace, &state.processor_row());
         Ok(())
+    }
+
+    /// Like [`Self::record_state`], except that the trace's new rows go to
+    /// `rows`. They become part of the trace through
+    /// [`Self::append_trace_rows`].
+    pub(crate) fn record_state_into(
+        &mut self,
+        state: &VMState,
+        rows: &mut TraceRows,
+    ) -> Result<(), InstructionError> {
+        self.record_instruction_lookup(state.instruction_pointer)?;
+        rows.processor.extend_from_slice(&state.processor_row());
+        Ok(())
+    }
+
+    /// Append the given rows to the trace's tables.
+    ///
+    /// Appending rows to a table takes a while. Whoever records many states
+    /// and co-processor calls, and is not interested in the trace before all
+    /// of them are recorded, collects all the rows first.
+    pub(crate) fn append_trace_rows(&mut self, rows: TraceRows) {
+        let TraceRows {
+            processor,
+            op_stack,
+            ram,
+            hash,
+            sponge,
+        } = rows;
+        let hash = HashTableSegment::rows(&hash);
+        let sponge = HashTableSegment::rows(&sponge);
+        for (trace, rows) in [
+            (&mut self.processor_trace, processor),
+            (&mut self.op_stack_underflow_trace, op_stack),
+            (&mut self.ram_trace, ram),
+            (&mut self.hash_trace, hash),
+            (&mut self.sponge_trace, sponge),
+        ] {
+            let num_columns = trace.ncols();
+            if rows.is_empty() {
+                continue;
+            }
+            if trace.is_empty() {
+                // no need to copy anything
+                let num_rows = rows.len() / num_columns;
+                *trace = Array2::from_shape_vec((num_rows, num_columns), rows)
+                    .expect("rows must be complete");
+            } else {
+                append_rows(trace, &rows);
+            }
+        }
     }
 
     fn record_instruction_lookup(
@@ -269,72 +409,51 @@ impl AlgebraicExecutionTrace {
         Ok(())
     }
 
-    fn append_state_to_processor_trace(&mut self, state: &VMState) {
-        self.processor_trace
-            .push_row(state.to_processor_row().view())
-            .unwrap()
-    }
-
     pub(crate) fn record_co_processor_call(
         &mut self,
         co_processor_call: CoProcessorCall,
         cascade_entry_indices: &mut CascadeEntryIndexCache,
     ) {
+        let mut rows = TraceRows::default();
+        self.record_co_processor_call_into(co_processor_call, cascade_entry_indices, &mut rows);
+        self.append_trace_rows(rows);
+    }
+
+    /// Like [`Self::record_co_processor_call`], except that the trace's new
+    /// rows go to `rows`. They become part of the trace through
+    /// [`Self::append_trace_rows`].
+    pub(crate) fn record_co_processor_call_into(
+        &mut self,
+        co_processor_call: CoProcessorCall,
+        cascade_entry_indices: &mut CascadeEntryIndexCache,
+        rows: &mut TraceRows,
+    ) {
         match co_processor_call {
             CoProcessorCall::Tip5Trace(Instruction::Hash, trace) => {
-                self.append_hash_trace(*trace, cascade_entry_indices)
+                self.increase_lookup_multiplicities(*trace, cascade_entry_indices);
+                let instruction = Instruction::Hash;
+                let trace = *trace;
+                rows.hash.push(HashTableSegment { instruction, trace });
             }
-            CoProcessorCall::SpongeStateReset => self.append_initial_sponge_state(),
+            CoProcessorCall::SpongeStateReset => {
+                rows.sponge.push(HashTableSegment::initial_sponge_state());
+            }
             CoProcessorCall::Tip5Trace(instruction, trace) => {
-                self.append_sponge_trace(instruction, *trace, cascade_entry_indices)
+                assert!(matches!(
+                    instruction,
+                    Instruction::SpongeAbsorb | Instruction::SpongeSqueeze
+                ));
+                self.increase_lookup_multiplicities(*trace, cascade_entry_indices);
+                let trace = *trace;
+                rows.sponge.push(HashTableSegment { instruction, trace });
             }
             CoProcessorCall::U32(u32_entry) => self.record_u32_table_entry(u32_entry),
-            CoProcessorCall::OpStack(op_stack_entry) => self.record_op_stack_entry(op_stack_entry),
-            CoProcessorCall::Ram(ram_call) => self.record_ram_call(ram_call),
+            CoProcessorCall::OpStack(op_stack_entry) => {
+                rows.op_stack
+                    .extend_from_slice(&op_stack_entry.main_table_row());
+            }
+            CoProcessorCall::Ram(ram_call) => rows.ram.extend_from_slice(&ram_call.table_row()),
         }
-    }
-
-    fn append_hash_trace(
-        &mut self,
-        trace: PermutationTrace,
-        cascade_entry_indices: &mut CascadeEntryIndexCache,
-    ) {
-        self.increase_lookup_multiplicities(trace, cascade_entry_indices);
-        let mut hash_trace_addendum = table::hash::trace_to_table_rows(trace);
-        hash_trace_addendum
-            .slice_mut(s![.., CI.main_index()])
-            .fill(Instruction::Hash.opcode_b());
-        self.hash_trace
-            .append(ROW_AXIS, hash_trace_addendum.view())
-            .expect("shapes must be identical");
-    }
-
-    fn append_initial_sponge_state(&mut self) {
-        let round_number = 0;
-        let initial_state = Tip5::init().state;
-        let mut hash_table_row = table::hash::trace_row_to_table_row(initial_state, round_number);
-        hash_table_row[CI.main_index()] = Instruction::SpongeInit.opcode_b();
-        self.sponge_trace.push_row(hash_table_row.view()).unwrap();
-    }
-
-    fn append_sponge_trace(
-        &mut self,
-        instruction: Instruction,
-        trace: PermutationTrace,
-        cascade_entry_indices: &mut CascadeEntryIndexCache,
-    ) {
-        assert!(matches!(
-            instruction,
-            Instruction::SpongeAbsorb | Instruction::SpongeSqueeze
-        ));
-        self.increase_lookup_multiplicities(trace, cascade_entry_indices);
-        let mut sponge_trace_addendum = table::hash::trace_to_table_rows(trace);
-        sponge_trace_addendum
-            .slice_mut(s![.., CI.main_index()])
-            .fill(instruction.opcode_b());
-        self.sponge_trace
-            .append(ROW_AXIS, sponge_trace_addendum.view())
-            .expect("shapes must be identical");
     }
 
     /// Given a trace of the hash function's permutation, determines how often
@@ -418,19 +537,30 @@ impl AlgebraicExecutionTrace {
     fn record_u32_table_entry(&mut self, u32_entry: U32TableEntry) {
         self.u32_entries.entry(u32_entry).or_insert(0).add_assign(1)
     }
+}
 
-    fn record_op_stack_entry(&mut self, op_stack_entry: OpStackTableEntry) {
-        let op_stack_table_row = op_stack_entry.to_main_table_row();
-        self.op_stack_underflow_trace
-            .push_row(op_stack_table_row.view())
-            .unwrap();
+/// Append rows, given as their elements in row-major order, to a trace.
+///
+/// A trace grows by a few rows per executed instruction. Appending the rows'
+/// elements to the vector that backs the trace is considerably faster than
+/// what [`Array2::append`] and [`Array2::push_row`] do for general arrays.
+fn append_rows(trace: &mut Array2<BFieldElement>, rows: &[BFieldElement]) {
+    let num_columns = trace.ncols();
+    debug_assert!(num_columns > 0);
+    debug_assert!(rows.len().is_multiple_of(num_columns));
+    if !trace.is_standard_layout() {
+        let rows = ArrayView2::from_shape((rows.len() / num_columns, num_columns), rows);
+        trace.append(ROW_AXIS, rows.unwrap()).unwrap();
+        return;
     }
 
-    fn record_ram_call(&mut self, ram_call: RamTableCall) {
-        self.ram_trace
-            .push_row(ram_call.to_table_row().view())
-            .unwrap();
-    }
+    let num_rows = trace.nrows() + rows.len() / num_columns;
+    let (mut elements, offset) = std::mem::take(trace).into_raw_vec_and_offset();
+    // A trace that only ever grows row by row owns exactly its elements.
+    debug_assert!(offset.is_none_or(|offset| offset == 0));
+    elements.extend_from_slice(rows);
+    *trace = Array2::from_shape_vec((num_rows, num_columns), elements)
+        .expect("a trace must own exactly its elements");
 }
 
 impl TableHeight {
