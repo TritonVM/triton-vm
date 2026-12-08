@@ -159,7 +159,7 @@ use crate::table::processor::ClkJumpDiffs;
 /// In particular, this is helpful when writing code that is generic over the
 /// two fields but should also perform well, i.e., where calling
 /// [`BFieldCodec::encode`] (which performs allocations) is not a good idea.
-pub(crate) trait BfeSlice: FiniteField {
+pub trait BfeSlice: FiniteField {
     fn bfe_slice(slice: &[Self]) -> &[BFieldElement];
 }
 
@@ -197,12 +197,12 @@ impl BfeSlice for XFieldElement {
 /// While any background thread is running, the reserved memory is accessed
 /// by the background threads only, and is neither moved out of this struct,
 /// nor reallocated, nor freed. Any method that uses the reserved memory in
-/// any way must first [stop](Self::stop_background_threads) the background
+/// any way must first stop the background
 /// threads. The soundness of the background threads' writes depends on this.
 ///
 /// [lde]: MasterTable::maybe_low_degree_extend_all_columns_into
 #[derive(Debug)]
-pub(crate) struct LdeMemory<FF> {
+pub struct LdeMemory<FF> {
     /// Off limits while any of the `threads` is running; see the
     /// [invariant](Self#invariant).
     memory: Vec<MaybeUninit<FF>>,
@@ -328,7 +328,7 @@ impl<FF> Drop for LdeMemory<FF> {
     }
 }
 
-pub(crate) trait MasterTable: Sync
+pub trait MasterTable: Sync
 where
     StandardUniform: Distribution<Self::Field>,
     XFieldElement: Add<Self::Field, Output = XFieldElement>
@@ -765,10 +765,8 @@ where
     /// The largest degree of the trace polynomial of any column the AIR
     /// constrains, derived from the actual number of trace randomizers of
     /// every such column. Checks the premise of
-    /// [`Stark::max_constrained_trace_polynomial_degree`][bound], which
+    /// `Stark::max_constrained_trace_polynomial_degree`, which
     /// determines the length of the prover's quotient domain.
-    ///
-    /// [bound]: crate::stark::Stark::max_constrained_trace_polynomial_degree
     fn max_constrained_trace_polynomial_degree(&self) -> usize {
         let max_num_trace_randomizers = (0..Self::NUM_CONSTRAINED_COLUMNS)
             .map(|idx| self.num_trace_randomizers_for_column(idx))
@@ -1404,7 +1402,7 @@ where
 /// The working memory of the code paths that do not cache the low-degree
 /// extended trace. See [`MasterTable::take_working_table`].
 #[derive(Debug)]
-pub(crate) struct WorkingTable<FF> {
+pub struct WorkingTable<FF> {
     /// A column-major table of the trace table's dimensions.
     pub table: Array2<MaybeUninit<FF>>,
 
@@ -1473,7 +1471,7 @@ impl MasterMainTable {
     // Repeated to make the constant public despite the trait being private.
     pub const NUM_COLUMNS: usize = <Self as MasterTable>::NUM_COLUMNS;
 
-    pub(crate) fn new(
+    pub fn new(
         aet: &AlgebraicExecutionTrace,
         domains: ProverDomains,
         num_trace_randomizers: usize,
@@ -1762,9 +1760,7 @@ impl MasterMainTable {
         self.trace_table.slice_mut(s![.., column_indices])
     }
 
-    pub(crate) fn try_to_main_row<T: FiniteField>(
-        row: Array1<T>,
-    ) -> Result<MainRow<T>, ProvingError> {
+    pub fn try_to_main_row<T: FiniteField>(row: Array1<T>) -> Result<MainRow<T>, ProvingError> {
         let err = || ProvingError::TableRowConversionError {
             expected_len: Self::NUM_COLUMNS,
             actual_len: row.len(),
@@ -1814,7 +1810,7 @@ impl MasterAuxTable {
         self.trace_table.slice_mut(s![.., column_indices])
     }
 
-    pub(crate) fn try_to_aux_row(row: Array1<XFieldElement>) -> Result<AuxiliaryRow, ProvingError> {
+    pub fn try_to_aux_row(row: Array1<XFieldElement>) -> Result<AuxiliaryRow, ProvingError> {
         let err = || ProvingError::TableRowConversionError {
             expected_len: Self::NUM_COLUMNS,
             actual_len: row.len(),
@@ -2073,7 +2069,7 @@ fn combined_quotient_value(
 /// auxiliary columns in point `i`, and row `i` of the “next” tables their
 /// values in the successor of point `i`, that is, in point `i` times the trace
 /// domain's generator. For contiguous rows, the tables should be row-major.
-pub(crate) fn all_quotients_combined_in_points(
+pub fn all_quotients_combined_in_points(
     points: &[BFieldElement],
     [current_rows_main, next_rows_main]: [ArrayView2<BFieldElement>; 2],
     [current_rows_aux, next_rows_aux]: [ArrayView2<XFieldElement>; 2],
@@ -2143,8 +2139,8 @@ pub(crate) fn all_quotients_combined_in_points(
 /// multiplication per coefficient. The remainder is then evaluated as usual.
 ///
 /// The trace zerofier must be constant on the domain, and `zerofier` must be
-/// that constant; compare [`evaluate_randomized_interpolant_into`].
-pub(crate) fn evaluate_randomized_interpolant_on_short_domain<FF>(
+/// that constant; compare `evaluate_randomized_interpolant_into`.
+pub fn evaluate_randomized_interpolant_on_short_domain<FF>(
     interpolant: &[FF],
     randomizer: &Polynomial<FF>,
     zerofier: BFieldElement,

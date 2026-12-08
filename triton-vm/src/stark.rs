@@ -182,7 +182,7 @@ pub struct Verifier {
 /// [lemma]: https://dl.acm.org/doi/pdf/10.1145/322217.322225
 /// [ntt]: twenty_first::math::ntt::ntt
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
-pub(crate) struct ProverDomains {
+pub struct ProverDomains {
     /// One of the most central domains.
     /// Its length is dictated by the [AET][AlgebraicExecutionTrace]: must be at
     /// least as long as the tallest column in the AET.
@@ -216,7 +216,7 @@ pub(crate) struct ProverDomains {
     /// disjoint from the quotient domain and has at least as many points as
     /// the quotient has excess coefficients.
     ///
-    /// See [`Prover::quotient_segments_from_codeword`] for the details.
+    /// See `Prover::quotient_segments_from_codeword` for the details.
     pub quotient_overflow: Option<ArithmeticDomain>,
 
     /// See also [Stark::fri].
@@ -1654,7 +1654,7 @@ impl Prover {
     /// some revealed `x` and some `-k <= Δ < k`.
     ///
     /// Note that a conflict only happens with negligible probability.
-    fn zero_knowledge_is_violated(
+    pub fn zero_knowledge_is_violated(
         out_of_domain_point_curr_row: XFieldElement,
         in_domain_points: impl IntoIterator<Item = BFieldElement>,
     ) -> bool {
@@ -2413,18 +2413,19 @@ impl<'a> Arbitrary<'a> for Stark {
 
 /// Fiat-Shamir-sampled challenges to compress a row into a single
 /// [extension field element][XFieldElement].
-struct LinearCombinationWeights {
+#[derive(Debug)]
+pub struct LinearCombinationWeights {
     /// of length [`MasterMainTable::NUM_COLUMNS`]
-    main: Array1<XFieldElement>,
+    pub main: Array1<XFieldElement>,
 
     /// of length [`MasterAuxTable::NUM_COLUMNS`]
-    aux: Array1<XFieldElement>,
+    pub aux: Array1<XFieldElement>,
 
     /// of length [`NUM_RANDOMIZED_QUOTIENT_SEGMENTS`]
-    quot_segments: Array1<XFieldElement>,
+    pub quot_segments: Array1<XFieldElement>,
 
-    /// of length [`NUM_DEEP_CODEWORD_COMPONENTS`]
-    deep: Array1<XFieldElement>,
+    /// of length `NUM_DEEP_CODEWORD_COMPONENTS`
+    pub deep: Array1<XFieldElement>,
 }
 
 impl LinearCombinationWeights {
@@ -2433,7 +2434,7 @@ impl LinearCombinationWeights {
         + NUM_RANDOMIZED_QUOTIENT_SEGMENTS
         + NUM_DEEP_CODEWORD_COMPONENTS;
 
-    fn sample(proof_stream: &mut ProofStream) -> Self {
+    pub fn sample(proof_stream: &mut ProofStream) -> Self {
         const MAIN_END: usize = MasterMainTable::NUM_COLUMNS;
         const AUX_END: usize = MAIN_END + MasterAuxTable::NUM_COLUMNS;
         const QUOT_END: usize = AUX_END + NUM_RANDOMIZED_QUOTIENT_SEGMENTS;
