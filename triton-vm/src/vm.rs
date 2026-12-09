@@ -204,15 +204,15 @@ impl VM {
         // No one gets to see the trace before it is complete: its rows are
         // collected first, which is faster than appending every single one.
         let mut rows = TraceRows::default();
+        let mut co_processor_calls = vec![];
         while !state.halting {
             if let Err(err) = aet.record_state_into(&state, &mut rows) {
                 return Err(VMError::new(err, state));
             };
-            let co_processor_calls = match state.step() {
-                Ok(calls) => calls,
-                Err(err) => return Err(VMError::new(err, state)),
-            };
-            for call in co_processor_calls {
+            if let Err(err) = state.step_into(&mut co_processor_calls) {
+                return Err(VMError::new(err, state));
+            }
+            for call in co_processor_calls.drain(..) {
                 aet.record_co_processor_call_into(call, &mut cascade_entry_indices, &mut rows);
             }
         }
@@ -250,6 +250,7 @@ impl VM {
         };
 
         let mut ram_calls = vec![];
+        let mut co_processor_calls = vec![];
         let mut segment_starts = vec![];
         let mut steps_per_segment = min_steps_per_segment;
         let mut num_steps = 0;
@@ -274,11 +275,10 @@ impl VM {
                 let err = InstructionError::InstructionPointerOverflow;
                 return Err(VMError::new(err, state));
             }
-            let co_processor_calls = match state.step() {
-                Ok(calls) => calls,
-                Err(err) => return Err(VMError::new(err, state)),
-            };
-            for call in co_processor_calls {
+            if let Err(err) = state.step_into(&mut co_processor_calls) {
+                return Err(VMError::new(err, state));
+            }
+            for call in co_processor_calls.drain(..) {
                 if let CoProcessorCall::Ram(ram_call) = call {
                     ram_calls.push(ram_call);
                 }
@@ -315,6 +315,7 @@ impl VM {
                 let mut segment = aet_ref.for_segment();
                 let mut cascade_entry_indices = CascadeEntryIndexCache::new();
                 let mut rows = TraceRows::default();
+                let mut calls = vec![];
                 for row in processor_rows.chunks_exact_mut(PROCESSOR_WIDTH) {
                     segment
                         .record_instruction_lookup(state.instruction_pointer)
@@ -322,8 +323,10 @@ impl VM {
                     for (element, value) in row.iter_mut().zip(state.processor_row()) {
                         element.write(value);
                     }
-                    let calls = state.step().expect("the execution must be reproducible");
-                    for call in calls {
+                    state
+                        .step_into(&mut calls)
+                        .expect("the execution must be reproducible");
+                    for call in calls.drain(..) {
                         segment.record_co_processor_call_into(
                             call,
                             &mut cascade_entry_indices,
@@ -603,6 +606,19 @@ impl VMState {
 
     /// Perform the state transition as a mutable operation on `self`.
     pub fn step(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+        let mut co_processor_calls = vec![];
+        self.step_into(&mut co_processor_calls)?;
+        Ok(co_processor_calls)
+    }
+
+    /// Like [`Self::step`], except that the co-processor calls are appended
+    /// to the given ones: who takes many steps and does not keep the calls
+    /// can use the same vector for all of them, which spares every step the
+    /// allocation of a new one.
+    pub(crate) fn step_into(
+        &mut self,
+        co_processor_calls: &mut Vec<CoProcessorCall>,
+    ) -> InstructionResult<()> {
         if self.halting {
             return Err(InstructionError::MachineHalted);
         }
@@ -613,8 +629,9 @@ impl VMState {
             return Err(InstructionError::OpStackError(OpStackError::TooShallow));
         }
 
+        let previous_op_stack_len = self.op_stack.len();
         self.start_recording_op_stack_calls();
-        let mut co_processor_calls = match current_instruction {
+        let mut instruction_calls = match current_instruction {
             Instruction::Pop(n) => self.pop(n)?,
             Instruction::Push(field_element) => self.push(field_element),
             Instruction::Divine(n) => self.divine(n)?,
@@ -662,36 +679,75 @@ impl VMState {
             Instruction::XxDotStep => self.xx_dot_step()?,
             Instruction::XbDotStep => self.xb_dot_step()?,
         };
-        let op_stack_calls = self.stop_recording_op_stack_calls();
-        co_processor_calls.extend(op_stack_calls);
+        co_processor_calls.append(&mut instruction_calls);
+        self.stop_recording_op_stack_calls(previous_op_stack_len, co_processor_calls);
 
         self.cycle_count += 1;
 
-        Ok(co_processor_calls)
+        Ok(())
     }
 
     fn start_recording_op_stack_calls(&mut self) {
         self.op_stack.start_recording_underflow_io_sequence();
     }
 
-    fn stop_recording_op_stack_calls(&mut self) -> Vec<CoProcessorCall> {
-        let sequence = self.op_stack.stop_recording_underflow_io_sequence();
-        self.underflow_io_sequence_to_co_processor_calls(sequence)
-    }
+    /// Appends the calls to the Op Stack Table to the given calls, for an
+    /// instruction before which the stack had the given length.
+    ///
+    /// Most instructions change the height of the stack, and this is done for
+    /// all of them: there is no memory to spare. The stack's own record of
+    /// what went to and came from its underflow memory can only be had as a
+    /// new vector. It is not needed, though: whatever an instruction does, in
+    /// the end, the stack has either grown by some elements, which then are
+    /// the topmost ones of the underflow memory, or it has shrunk by some
+    /// elements, which then are the lowest ones of the stack's registers.
+    fn stop_recording_op_stack_calls(
+        &mut self,
+        previous_len: usize,
+        co_processor_calls: &mut Vec<CoProcessorCall>,
+    ) {
+        const NUM_REGISTERS: usize = OpStackElement::COUNT;
 
-    fn underflow_io_sequence_to_co_processor_calls(
-        &self,
-        underflow_io_sequence: Vec<UnderflowIO>,
-    ) -> Vec<CoProcessorCall> {
-        let op_stack_table_entries = OpStackTableEntry::from_underflow_io_sequence(
-            self.cycle_count,
-            self.op_stack.pointer(),
-            underflow_io_sequence,
-        );
-        op_stack_table_entries
+        let first_new_call = co_processor_calls.len();
+        let len = self.op_stack.len();
+        let mut op_stack_pointer = self.op_stack.pointer();
+        if len > previous_len {
+            let num_writes = bfe_from_u32(u32::try_from(len - previous_len).unwrap());
+            op_stack_pointer -= num_writes;
+            for index in previous_len - NUM_REGISTERS..len - NUM_REGISTERS {
+                let underflow_io = UnderflowIO::Write(self.op_stack.stack[index]);
+                let entry =
+                    OpStackTableEntry::new(self.cycle_count, op_stack_pointer, underflow_io);
+                co_processor_calls.push(CoProcessorCall::OpStack(entry));
+                op_stack_pointer.increment();
+            }
+        } else {
+            let num_reads = bfe_from_u32(u32::try_from(previous_len - len).unwrap());
+            op_stack_pointer += num_reads;
+            for index in (len - NUM_REGISTERS..previous_len - NUM_REGISTERS).rev() {
+                op_stack_pointer.decrement();
+                let underflow_io = UnderflowIO::Read(self.op_stack.stack[index]);
+                let entry =
+                    OpStackTableEntry::new(self.cycle_count, op_stack_pointer, underflow_io);
+                co_processor_calls.push(CoProcessorCall::OpStack(entry));
+            }
+        }
+
+        if cfg!(debug_assertions) {
+            let sequence = self.op_stack.stop_recording_underflow_io_sequence();
+            let expected_calls = OpStackTableEntry::from_underflow_io_sequence(
+                self.cycle_count,
+                self.op_stack.pointer(),
+                sequence,
+            )
             .into_iter()
             .map(CoProcessorCall::OpStack)
-            .collect()
+            .collect_vec();
+            assert_eq!(expected_calls, co_processor_calls[first_new_call..]);
+        }
+
+        // nothing is recorded outside of instructions
+        self.op_stack.start_recording_underflow_io_sequence();
     }
 
     fn start_recording_ram_calls(&mut self) {
@@ -1488,8 +1544,10 @@ impl VMState {
 
     /// Run Triton VM on this state to completion, or until an error occurs.
     pub fn run(&mut self) -> InstructionResult<()> {
+        let mut co_processor_calls = vec![];
         while !self.halting {
-            self.step()?;
+            co_processor_calls.clear();
+            self.step_into(&mut co_processor_calls)?;
         }
         Ok(())
     }
