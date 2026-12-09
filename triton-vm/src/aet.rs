@@ -275,24 +275,13 @@ impl AlgebraicExecutionTrace {
     ) {
         const NUM_LIMBS: usize = 1 << u16::BITS;
 
-        let mut all_rows = TraceRows {
+        let all_rows = TraceRows {
             processor: processor_rows,
-            ..TraceRows::default()
+            op_stack: concat_in_parallel(&segments, |(_, rows)| &rows.op_stack),
+            ram: concat_in_parallel(&segments, |(_, rows)| &rows.ram),
+            hash: concat_in_parallel(&segments, |(_, rows)| &rows.hash),
+            sponge: concat_in_parallel(&segments, |(_, rows)| &rows.sponge),
         };
-        let total_len = |len: fn(&TraceRows) -> usize| {
-            let lengths = segments.iter().map(|(_, rows)| len(rows));
-            lengths.sum::<usize>()
-        };
-        all_rows
-            .op_stack
-            .reserve_exact(total_len(|rows| rows.op_stack.len()));
-        all_rows.ram.reserve_exact(total_len(|rows| rows.ram.len()));
-        all_rows
-            .hash
-            .reserve_exact(total_len(|rows| rows.hash.len()));
-        all_rows
-            .sponge
-            .reserve_exact(total_len(|rows| rows.sponge.len()));
 
         // Most limbs are looked up in most segments. The total multiplicities
         // do not depend on the order of the segments, unlike the order of the
@@ -302,7 +291,7 @@ impl AlgebraicExecutionTrace {
         let (multiplicities, first_segments) = segments
             .par_iter()
             .enumerate()
-            .with_min_len(4)
+            .with_min_len(16)
             .fold(
                 no_lookups,
                 |(mut multiplicities, mut first_segments), (i, (segment, _))| {
@@ -339,6 +328,10 @@ impl AlgebraicExecutionTrace {
         segments_with_new_limbs.dedup();
         for i in segments_with_new_limbs {
             for &limb in segments[i].0.cascade_table_lookup_multiplicities.keys() {
+                // few of a later segment's limbs are new
+                if first_segments[usize::from(limb)] != i {
+                    continue;
+                }
                 if let Vacant(entry) = self.cascade_table_lookup_multiplicities.entry(limb) {
                     entry.insert(0);
                     self.increase_lookup_table_multiplicities_for_limb(limb);
@@ -351,10 +344,6 @@ impl AlgebraicExecutionTrace {
 
         for (segment, rows) in segments {
             assert!(rows.processor.is_empty());
-            all_rows.op_stack.extend(rows.op_stack);
-            all_rows.ram.extend(rows.ram);
-            all_rows.hash.extend(rows.hash);
-            all_rows.sponge.extend(rows.sponge);
 
             let multiplicities = self.instruction_multiplicities.iter_mut();
             for (total, multiplicity) in multiplicities.zip(segment.instruction_multiplicities) {
@@ -666,6 +655,36 @@ impl AlgebraicExecutionTrace {
     fn record_u32_table_entry(&mut self, u32_entry: U32TableEntry) {
         self.u32_entries.entry(u32_entry).or_insert(0).add_assign(1)
     }
+}
+
+/// The concatenation of one slice per item, copied in parallel.
+fn concat_in_parallel<I: Sync, T: Copy + Send + Sync>(
+    items: &[I],
+    part: impl Fn(&I) -> &[T] + Sync,
+) -> Vec<T> {
+    let len = items.iter().map(|item| part(item).len()).sum();
+    let mut concatenation = Vec::with_capacity(len);
+
+    let mut destinations = Vec::with_capacity(items.len());
+    let mut remaining = &mut concatenation.spare_capacity_mut()[..len];
+    for item in items {
+        let (destination, rest) = remaining.split_at_mut(part(item).len());
+        destinations.push(destination);
+        remaining = rest;
+    }
+    items
+        .par_iter()
+        .zip(destinations)
+        .for_each(|(item, destination)| {
+            for (element, &value) in destination.iter_mut().zip(part(item)) {
+                element.write(value);
+            }
+        });
+
+    // SAFETY: Every part was copied entirely, and the parts make up all of
+    // the concatenation.
+    unsafe { concatenation.set_len(len) };
+    concatenation
 }
 
 /// Append rows, given as their elements in row-major order, to a trace.
