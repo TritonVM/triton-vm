@@ -164,7 +164,7 @@ verbose_bit_mask = "warn"
 wildcard_imports = "warn"
 
 # Temporary: `par_clean_divide` for extension field polynomials needs the
-# twenty-first branch `autoresearch/par-clean-divide`. Replace with a
-# released version of twenty-first before merging.
+# twenty-first branch `audit-fixes`. Replace with a released version of
+# twenty-first before merging.
 [patch.crates-io]
-twenty-first = { path = "../twenty-first/twenty-first" }
+twenty-first = { git = "https://github.com/Neptune-Crypto/twenty-first", branch = "audit-fixes" }
