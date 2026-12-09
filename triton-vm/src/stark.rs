@@ -2427,6 +2427,42 @@ impl Stark {
         Ok(ldt)
     }
 
+    /// The number of [proof items](crate::proof_item::ProofItem) in a proof of
+    /// the given padded height, which is the number of items that the
+    /// [verifier](Verifier) reads.
+    ///
+    /// The parameter `padded_height` is rounded as in [`Stark::ldt`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the [low-degree test](Self::ldt) has no parameters
+    /// for the padded height.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the `padded_height` exceeds `1 << (`[`usize::BITS`]` - 1)`.
+    #[allow(deprecated)]
+    pub fn num_proof_items(&self, padded_height: usize) -> Result<usize, LdtParameterError> {
+        // The padded height; the Merkle roots of the main, auxiliary, and
+        // quotient tables; four out-of-domain rows; two out-of-domain quotient
+        // segments; and, for each of the three tables, the revealed rows and
+        // their authentication structure.
+        const NUM_ITEMS_OUTSIDE_LDT: usize = 16;
+
+        let num_ldt_items = match self.ldt_choice.unwrap_or(LdtChoice::Stir) {
+            // The initial Merkle root, and the final round's polynomial and
+            // response; per full round, a Merkle root, the out-of-domain
+            // values, and a response.
+            LdtChoice::Stir => 3 + 3 * self.stir(padded_height)?.round_queries().len(),
+            // The first round's Merkle root and response, and the last
+            // round's codeword and polynomial; per further round, a Merkle
+            // root and a response.
+            LdtChoice::Fri => 4 + 2 * self.fri(padded_height)?.num_rounds(),
+        };
+
+        Ok(NUM_ITEMS_OUTSIDE_LDT + num_ldt_items)
+    }
+
     /// Derive an instance of [FRI](Fri) that's usable for the parameters of
     /// this STARK.
     ///
@@ -4654,6 +4690,37 @@ pub(crate) mod tests {
 
         assert!(!crate::verify(stark_fri, &claim, &proof_stir));
         assert!(!crate::verify(stark_stir, &claim, &proof_fri));
+    }
+
+    #[macro_rules_attr::apply(test)]
+    #[allow(deprecated)]
+    fn num_proof_items_is_the_number_of_items_of_a_proof() {
+        let program = triton_program!(push 1 push 2 add pop 1 halt);
+        let claim = Claim::about_program(&program);
+        let starks = [
+            Stark::low_security().with_ldt_choice(LdtChoice::Fri),
+            Stark::low_security().with_ldt_choice(LdtChoice::Stir),
+            Stark::low_security().with_log2_stir_folding_factor(2),
+            Stark::default(),
+        ];
+
+        let mut num_stir_rounds = vec![];
+        for stark in starks {
+            let proof = crate::prove(stark, &claim, program.clone(), [].into()).unwrap();
+            let padded_height = proof.padded_height().unwrap();
+            let num_items = ProofStream::try_from(&proof).unwrap().items.len();
+            assert_eq!(num_items, stark.num_proof_items(padded_height).unwrap());
+            if let Ok(stir) = stark.stir(padded_height) {
+                num_stir_rounds.push(stir.round_queries().len());
+            }
+        }
+
+        // the test covers STIR with and without full rounds
+        assert!(num_stir_rounds.contains(&0), "{num_stir_rounds:?}");
+        assert!(
+            num_stir_rounds.iter().any(|&m| m > 0),
+            "{num_stir_rounds:?}"
+        );
     }
 
     #[macro_rules_attr::apply(test)]
