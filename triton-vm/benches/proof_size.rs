@@ -1,3 +1,6 @@
+// FRI is deprecated, and this file is about FRI.
+#![allow(deprecated)]
+
 use std::collections::HashMap;
 
 use criterion::BenchmarkId;

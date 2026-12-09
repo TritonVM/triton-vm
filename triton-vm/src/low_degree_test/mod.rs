@@ -199,11 +199,16 @@ pub enum ProximityRegime {
 /// [first_queries]: Self::first_round_indices
 /// [auth_struct]: twenty_first::prelude::MerkleTreeInclusionProof::authentication_structure
 #[derive(Debug, Clone, Eq, PartialEq)]
+#[allow(deprecated)]
 pub enum VerifierPostscript {
     Stir(stir::Postscript),
+    #[deprecated(
+        note = "STIR replaces FRI: its proofs are smaller at every padded height, and tasm-lib verifies only STIR"
+    )]
     Fri(fri::Postscript),
 }
 
+#[allow(deprecated)]
 impl VerifierPostscript {
     pub fn partial_first_codeword(&self) -> &[XFieldElement] {
         match self {

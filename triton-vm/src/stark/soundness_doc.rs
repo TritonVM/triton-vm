@@ -1,3 +1,6 @@
+// FRI is deprecated, and this file is about FRI.
+#![allow(deprecated)]
+
 //! Checks that the constants and computed bounds in the specification's
 //! chapter on soundness agree with the code.
 //!

@@ -16,7 +16,6 @@ use rand::random;
 use rayon::prelude::*;
 use serde::Deserialize;
 use serde::Serialize;
-use strum::Display;
 use twenty_first::math::traits::FiniteField;
 use twenty_first::math::traits::ModPowU64;
 use twenty_first::prelude::*;
@@ -33,7 +32,9 @@ use crate::error::USIZE_TO_U64_ERR;
 use crate::error::VerificationError;
 use crate::low_degree_test::LowDegreeTest;
 use crate::low_degree_test::ProximityRegime;
+#[allow(deprecated)]
 use crate::low_degree_test::fri::Fri;
+#[allow(deprecated)]
 use crate::low_degree_test::fri::FriParameters;
 use crate::low_degree_test::stir::Stir;
 use crate::low_degree_test::stir::StirParameters;
@@ -158,20 +159,36 @@ pub struct Stark {
     pub log2_stir_folding_factor: usize,
 }
 
-/// The choice of a supported [low-degree tests](LowDegreeTest).
-///
-/// Supported are [STIR](Stir) and [FRI](Fri).
-///
-/// The default is [STIR](Self::Stir). With the default parameters, its proofs
-/// are smaller than those of FRI at every padded height, and tasm-lib's
-/// recursive verifier verifies only STIR.
-#[derive(Debug, Display, Copy, Clone, Eq, PartialEq, Hash, Serialize, Deserialize, Arbitrary)]
-pub enum LdtChoice {
-    /// Use [STIR](Stir) as the [low-degree test](LowDegreeTest).
-    Stir,
+pub use ldt_choice::LdtChoice;
 
-    /// Use [FRI](Fri) as the [low-degree test](LowDegreeTest).
-    Fri,
+// The derived implementations mention the deprecated variant `Fri`.
+#[allow(deprecated)]
+mod ldt_choice {
+    use arbitrary::Arbitrary;
+    use serde::Deserialize;
+    use serde::Serialize;
+    use strum::Display;
+
+    /// The choice of a supported [low-degree tests](crate::low_degree_test::LowDegreeTest).
+    ///
+    /// Supported are [STIR](crate::low_degree_test::stir::Stir) and [FRI](crate::low_degree_test::fri::Fri). FRI is deprecated.
+    ///
+    /// The default is [STIR](Self::Stir). With the default parameters, its
+    /// proofs are smaller than those of FRI at every padded height, and
+    /// tasm-lib's recursive verifier verifies only STIR.
+    #[derive(
+        Debug, Display, Copy, Clone, Eq, PartialEq, Hash, Serialize, Deserialize, Arbitrary,
+    )]
+    pub enum LdtChoice {
+        /// Use [STIR](crate::low_degree_test::stir::Stir) as the [low-degree test](crate::low_degree_test::LowDegreeTest).
+        Stir,
+
+        /// Use [FRI](crate::low_degree_test::fri::Fri) as the [low-degree test](crate::low_degree_test::LowDegreeTest).
+        #[deprecated(
+            note = "STIR replaces FRI: its proofs are smaller at every padded height, and tasm-lib verifies only STIR"
+        )]
+        Fri,
+    }
 }
 
 /// The prover for Triton VM's [zk-STARK](Stark). The core method is
@@ -2399,6 +2416,7 @@ impl Stark {
     /// # Panics
     ///
     /// Panics if the `padded_height` exceeds `1 << (`[`usize::BITS`]` - 1)`.
+    #[allow(deprecated)]
     pub fn ldt(&self, padded_height: usize) -> Result<Box<dyn LowDegreeTest>, LdtParameterError> {
         let ldt_choice = self.ldt_choice.unwrap_or(LdtChoice::Stir);
         let ldt = match ldt_choice {
@@ -2421,6 +2439,10 @@ impl Stark {
     /// Panics if the `padded_height` exceeds `1 << (`[`usize::BITS`]` - 1)`.
     //
     // This method is similar to [Stark::stir]; see there for further comments.
+    #[deprecated(
+        note = "STIR replaces FRI: its proofs are smaller at every padded height, and tasm-lib verifies only STIR"
+    )]
+    #[allow(deprecated)]
     pub fn fri(&self, padded_height: usize) -> Result<Fri, LdtParameterError> {
         let padded_height = padded_height
             .checked_next_power_of_two()
@@ -4616,6 +4638,7 @@ pub(crate) mod tests {
     }
 
     #[macro_rules_attr::apply(test)]
+    #[allow(deprecated)]
     fn different_ldts_are_mutually_incompatible() {
         let program = || triton_program!(halt);
         let claim = Claim::about_program(&program());
@@ -4656,6 +4679,7 @@ pub(crate) mod tests {
     // Not `#[macro_rules_attr::apply(test)]` because this test is only intended
     // to inform about internal parameters of the LDTs.
     #[test]
+    #[allow(deprecated)]
     fn print_various_ldt_parameters() {
         const LOG2_PADDED_HEIGHTS: RangeInclusive<usize> = 8..=29;
 

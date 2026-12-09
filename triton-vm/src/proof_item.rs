@@ -1,3 +1,6 @@
+// The proof item `FriResponse` stays until FRI is removed.
+#![allow(deprecated)]
+
 use arbitrary::Arbitrary;
 use strum::Display;
 use strum::EnumCount;

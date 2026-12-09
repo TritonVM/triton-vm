@@ -335,6 +335,7 @@ mod tests {
     use twenty_first::prelude::*;
 
     use super::*;
+    #[allow(deprecated)]
     use crate::low_degree_test::fri;
     use crate::low_degree_test::stir;
 
@@ -412,6 +413,7 @@ mod tests {
     fn implements_auto_traits<T: Sized + Send + Sync + Unpin>() {}
 
     #[macro_rules_attr::apply(test)]
+    #[allow(deprecated)]
     fn public_types_implement_usual_auto_traits() {
         // re-exports
         implements_auto_traits::<BFieldElement>();

@@ -1,5 +1,7 @@
 # FRI Soundness
 
+FRI is deprecated: [STIR](stir-soundness.md) is the default low-degree test, its proofs are smaller at every padded height, and tasm-lib's recursive verifier verifies only STIR. This page applies to proofs made with `LdtChoice::Fri`, which stays supported until FRI is removed.
+
 This page bounds the [knowledge error](soundness.md#round-by-round-soundness) of Triton VM's [interactive oracle proof](soundness.md#the-interactive-oracle-proof) (IOP) for the FRI verifier as implemented. That verifier consists of `FriVerifier` in `triton-vm/src/low_degree_test/fri.rs` and the check `CombinationCodewordMismatch` in `Verifier::verify`.
 
 The chapter on [Soundness](soundness.md) bounds the knowledge error for a verifier that performs the checks described in its section [FRI](soundness.md#fri). The implemented verifier performs fewer checks, which section [Verifier Checks](soundness.md#verifier-checks) of that chapter lists. Every transcript that the described verifier accepts is also accepted by the implemented one, but not conversely. So the bounds of that chapter do not carry over.
