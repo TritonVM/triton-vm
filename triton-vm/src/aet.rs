@@ -25,11 +25,21 @@ use strum::EnumCount;
 use strum::IntoEnumIterator;
 use twenty_first::prelude::*;
 
+use crate::aet::segments::LimbMultiplicities;
+use crate::aet::segments::SegmentLookups;
+use crate::aet::segments::U32Entries;
 use crate::ndarray_helper::ROW_AXIS;
 use crate::table;
 use crate::table::u32::U32TableEntry;
 use crate::vm::CoProcessorCall;
 use crate::vm::VMState;
+
+pub(crate) mod segments;
+
+const PROCESSOR_WIDTH: usize = <processor::ProcessorTable as AIR>::MainColumn::COUNT;
+const OP_STACK_WIDTH: usize = <op_stack::OpStackTable as AIR>::MainColumn::COUNT;
+const RAM_WIDTH: usize = <ram::RamTable as AIR>::MainColumn::COUNT;
+const HASH_WIDTH: usize = <HashTable as AIR>::MainColumn::COUNT;
 
 /// An Algebraic Execution Trace (AET) is the primary witness required for proof
 /// generation. It holds every intermediate state of the processor and all
@@ -216,11 +226,6 @@ impl AlgebraicExecutionTrace {
     pub(crate) const LOOKUP_TABLE_HEIGHT: usize = 1 << 8;
 
     pub fn new(program: Program) -> Self {
-        const PROCESSOR_WIDTH: usize = <processor::ProcessorTable as AIR>::MainColumn::COUNT;
-        const OP_STACK_WIDTH: usize = <op_stack::OpStackTable as AIR>::MainColumn::COUNT;
-        const RAM_WIDTH: usize = <ram::RamTable as AIR>::MainColumn::COUNT;
-        const HASH_WIDTH: usize = <HashTable as AIR>::MainColumn::COUNT;
-
         let program_len = program.len_bwords();
 
         let mut aet = Self {
@@ -240,122 +245,92 @@ impl AlgebraicExecutionTrace {
         aet
     }
 
-    /// An empty trace that records a part of the execution that `self` is the
-    /// trace of. It becomes part of `self` through [`Self::merge_segments`].
-    ///
-    /// Such a trace knows nothing about the program, except for its length.
-    pub(crate) fn for_segment(&self) -> Self {
-        let empty_trace = |trace: &Array2<BFieldElement>| Array2::default([0, trace.ncols()]);
-        Self {
-            program: Program::new(&[]),
-            instruction_multiplicities: vec![0; self.instruction_multiplicities.len()],
-            processor_trace: empty_trace(&self.processor_trace),
-            op_stack_underflow_trace: empty_trace(&self.op_stack_underflow_trace),
-            ram_trace: empty_trace(&self.ram_trace),
-            program_hash_trace: empty_trace(&self.program_hash_trace),
-            hash_trace: empty_trace(&self.hash_trace),
-            sponge_trace: empty_trace(&self.sponge_trace),
-            u32_entries: IndexMap::new(),
-            cascade_table_lookup_multiplicities: IndexMap::new(),
-            lookup_table_lookup_multiplicities: [0; Self::LOOKUP_TABLE_HEIGHT],
-        }
-    }
-
-    /// Make the given [segments](Self::for_segment), which recorded
-    /// consecutive parts of an execution, and their rows part of this trace.
-    /// The result is the same as if this trace had recorded the entire
-    /// execution.
-    ///
-    /// The rows of the Processor Table are those of all segments. Apart from
-    /// them, the segments' [`TraceRows`] hold all of the segments' rows.
+    /// Make the rows of an execution that was [recorded in
+    /// segments](segments::SegmentRecorder) the rows of this trace, which
+    /// must not have recorded any of the execution itself, and account for
+    /// the segments' use of the co-processors. The result is the same as if
+    /// this trace had recorded the entire execution.
     pub(crate) fn merge_segments(
         &mut self,
-        segments: Vec<(Self, TraceRows)>,
-        processor_rows: Vec<BFieldElement>,
+        rows: segments::TableRows,
+        segments: Vec<SegmentLookups>,
+        limb_multiplicities: LimbMultiplicities,
     ) {
-        const NUM_LIMBS: usize = 1 << u16::BITS;
+        let no_rows = [
+            &self.processor_trace,
+            &self.op_stack_underflow_trace,
+            &self.ram_trace,
+            &self.hash_trace,
+            &self.sponge_trace,
+        ]
+        .map(|trace| trace.is_empty());
+        assert_eq!([true; 5], no_rows, "the trace must not have recorded steps");
 
-        let all_rows = TraceRows {
-            processor: processor_rows,
-            op_stack: concat_in_parallel(&segments, |(_, rows)| &rows.op_stack),
-            ram: concat_in_parallel(&segments, |(_, rows)| &rows.ram),
-            hash: concat_in_parallel(&segments, |(_, rows)| &rows.hash),
-            sponge: concat_in_parallel(&segments, |(_, rows)| &rows.sponge),
+        let table = |rows: Vec<BFieldElement>, num_columns| {
+            Array2::from_shape_vec((rows.len() / num_columns, num_columns), rows)
+                .expect("rows must be complete")
         };
+        self.processor_trace = table(rows.processor, PROCESSOR_WIDTH);
+        self.op_stack_underflow_trace = table(rows.op_stack, OP_STACK_WIDTH);
+        self.ram_trace = table(rows.ram, RAM_WIDTH);
+        self.hash_trace = table(rows.hash, HASH_WIDTH);
+        self.sponge_trace = table(rows.sponge, HASH_WIDTH);
 
-        // Most limbs are looked up in most segments. The total multiplicities
-        // do not depend on the order of the segments, unlike the order of the
-        // entries, which is that of the limbs' first lookups: only the
-        // segments that are the first to look up some limb matter for it.
-        let no_lookups = || (vec![0_u64; NUM_LIMBS], vec![usize::MAX; NUM_LIMBS]);
-        let (multiplicities, first_segments) = segments
-            .par_iter()
-            .enumerate()
-            .with_min_len(16)
-            .fold(
-                no_lookups,
-                |(mut multiplicities, mut first_segments), (i, (segment, _))| {
-                    for (&limb, &multiplicity) in &segment.cascade_table_lookup_multiplicities {
-                        let limb = usize::from(limb);
-                        multiplicities[limb] += multiplicity;
-                        first_segments[limb] = first_segments[limb].min(i);
-                    }
-                    (multiplicities, first_segments)
-                },
-            )
-            .reduce_with(
-                |(mut multiplicities, mut first_segments), (other_m, other_f)| {
-                    for (total, multiplicity) in multiplicities.iter_mut().zip(other_m) {
-                        *total += multiplicity;
-                    }
-                    for (first, other_first) in first_segments.iter_mut().zip(other_f) {
-                        *first = (*first).min(other_first);
-                    }
-                    (multiplicities, first_segments)
-                },
-            )
-            .unwrap_or_else(no_lookups);
-        let mut segments_with_new_limbs = first_segments
+        // The order of the Cascade Table's entries is that of the limbs'
+        // first lookups. Once every limb has its entry, which does not take
+        // many permutations, the order of the lookups is immaterial.
+        let mut limbs = segments
             .iter()
-            .enumerate()
-            .filter(|&(limb, &first)| {
-                let limb = limb as u16;
-                first != usize::MAX && !self.cascade_table_lookup_multiplicities.contains_key(&limb)
-            })
-            .map(|(_, &first)| first)
-            .collect::<Vec<_>>();
-        segments_with_new_limbs.sort_unstable();
-        segments_with_new_limbs.dedup();
-        for i in segments_with_new_limbs {
-            for &limb in segments[i].0.cascade_table_lookup_multiplicities.keys() {
-                // few of a later segment's limbs are new
-                if first_segments[usize::from(limb)] != i {
-                    continue;
+            .flat_map(|segment| &segment.limbs)
+            .peekable();
+        let mut num_limbs_without_entry =
+            LimbMultiplicities::NUM_LIMBS - self.cascade_table_lookup_multiplicities.len();
+        if num_limbs_without_entry > 0 && limbs.peek().is_some() {
+            let mut has_entry = vec![false; LimbMultiplicities::NUM_LIMBS];
+            for &limb in self.cascade_table_lookup_multiplicities.keys() {
+                has_entry[usize::from(limb)] = true;
+            }
+            for &limb in limbs {
+                if num_limbs_without_entry == 0 {
+                    break;
                 }
-                if let Vacant(entry) = self.cascade_table_lookup_multiplicities.entry(limb) {
-                    entry.insert(0);
+                if !has_entry[usize::from(limb)] {
+                    has_entry[usize::from(limb)] = true;
+                    num_limbs_without_entry -= 1;
+                    self.cascade_table_lookup_multiplicities.insert(limb, 0);
                     self.increase_lookup_table_multiplicities_for_limb(limb);
                 }
             }
         }
-        for (&limb, total) in &mut self.cascade_table_lookup_multiplicities {
-            *total += multiplicities[usize::from(limb)];
-        }
 
-        for (segment, rows) in segments {
-            assert!(rows.processor.is_empty());
-
-            let multiplicities = self.instruction_multiplicities.iter_mut();
-            for (total, multiplicity) in multiplicities.zip(segment.instruction_multiplicities) {
-                *total += multiplicity;
+        // The order of the U32 Table's entries is that of their first
+        // occurrence, too: an entry of an earlier segment comes first.
+        let merge = |mut entries: U32Entries, later_entries: U32Entries| {
+            for (entry, multiplicity) in later_entries {
+                *entries.entry(entry).or_insert(0) += multiplicity;
             }
-
-            // The order of the entries is that of their first occurrence.
-            for (u32_entry, multiplicity) in segment.u32_entries {
-                *self.u32_entries.entry(u32_entry).or_insert(0) += multiplicity;
+            entries
+        };
+        let is_parallel = segments.len() > 1;
+        let (u32_entries, limb_multiplicities) = if is_parallel {
+            let u32_entries = || {
+                let entries = segments.into_par_iter().map(|segment| segment.u32_entries);
+                entries.reduce(U32Entries::default, merge)
+            };
+            rayon::join(u32_entries, || limb_multiplicities.total(is_parallel))
+        } else {
+            let entries = segments.into_iter().map(|segment| segment.u32_entries);
+            let entries = entries.reduce(merge).unwrap_or_default();
+            (entries, limb_multiplicities.total(is_parallel))
+        };
+        for (entry, multiplicity) in u32_entries {
+            *self.u32_entries.entry(entry).or_insert(0) += multiplicity;
+        }
+        if let Some(limb_multiplicities) = limb_multiplicities {
+            for (&limb, total) in &mut self.cascade_table_lookup_multiplicities {
+                *total += limb_multiplicities[usize::from(limb)];
             }
         }
-        self.append_trace_rows(all_rows);
     }
 
     /// The height of the [AET](AlgebraicExecutionTrace) after [padding][pad].
@@ -421,29 +396,24 @@ impl AlgebraicExecutionTrace {
         let padded_program = Self::hash_input_pad_program(&self.program);
         let mut program_sponge = Tip5::init();
         let mut cascade_entry_indices = CascadeEntryIndexCache::new();
+        let mut permutations = Vec::with_capacity(padded_program.len() / Tip5::RATE);
         for chunk_to_absorb in padded_program.chunks(Tip5::RATE) {
-            program_sponge.state[..Tip5::RATE]
-                .iter_mut()
-                .zip_eq(chunk_to_absorb)
-                .for_each(|(sponge_state_elem, &absorb_elem)| *sponge_state_elem = absorb_elem);
-            let hash_trace = program_sponge.trace();
-            let trace_addendum = table::hash::trace_to_table_rows(hash_trace);
+            program_sponge.state[..Tip5::RATE].copy_from_slice(chunk_to_absorb);
+            let trace = program_sponge.trace();
+            self.increase_lookup_multiplicities(trace, &mut cascade_entry_indices);
 
-            self.increase_lookup_multiplicities(hash_trace, &mut cascade_entry_indices);
-            self.program_hash_trace
-                .append(ROW_AXIS, trace_addendum.view())
-                .expect("shapes must be identical");
+            let instruction = Instruction::Hash;
+            permutations.push(HashTableSegment { instruction, trace });
         }
-
-        let instruction_column_index = CI.main_index();
-        let mut instruction_column = self.program_hash_trace.column_mut(instruction_column_index);
-        instruction_column.fill(Instruction::Hash.opcode_b());
+        let rows = HashTableSegment::rows(&permutations);
+        self.program_hash_trace =
+            Array2::from_shape_vec((rows.len() / HASH_WIDTH, HASH_WIDTH), rows)
+                .expect("rows must be complete");
 
         // consistency check
         let program_digest = program_sponge.state[..Digest::LEN].try_into().unwrap();
         let program_digest = Digest::new(program_digest);
-        let expected_digest = self.program.hash();
-        assert_eq!(expected_digest, program_digest);
+        assert_eq!(self.program.hash(), program_digest);
     }
 
     fn hash_input_pad_program(program: &Program) -> Vec<BFieldElement> {
@@ -463,19 +433,6 @@ impl AlgebraicExecutionTrace {
     pub(crate) fn record_state(&mut self, state: &VMState) -> Result<(), InstructionError> {
         self.record_instruction_lookup(state.instruction_pointer)?;
         append_rows(&mut self.processor_trace, &state.processor_row());
-        Ok(())
-    }
-
-    /// Like [`Self::record_state`], except that the trace's new rows go to
-    /// `rows`. They become part of the trace through
-    /// [`Self::append_trace_rows`].
-    pub(crate) fn record_state_into(
-        &mut self,
-        state: &VMState,
-        rows: &mut TraceRows,
-    ) -> Result<(), InstructionError> {
-        self.record_instruction_lookup(state.instruction_pointer)?;
-        rows.processor.extend_from_slice(&state.processor_row());
         Ok(())
     }
 
@@ -655,36 +612,6 @@ impl AlgebraicExecutionTrace {
     fn record_u32_table_entry(&mut self, u32_entry: U32TableEntry) {
         self.u32_entries.entry(u32_entry).or_insert(0).add_assign(1)
     }
-}
-
-/// The concatenation of one slice per item, copied in parallel.
-fn concat_in_parallel<I: Sync, T: Copy + Send + Sync>(
-    items: &[I],
-    part: impl Fn(&I) -> &[T] + Sync,
-) -> Vec<T> {
-    let len = items.iter().map(|item| part(item).len()).sum();
-    let mut concatenation = Vec::with_capacity(len);
-
-    let mut destinations = Vec::with_capacity(items.len());
-    let mut remaining = &mut concatenation.spare_capacity_mut()[..len];
-    for item in items {
-        let (destination, rest) = remaining.split_at_mut(part(item).len());
-        destinations.push(destination);
-        remaining = rest;
-    }
-    items
-        .par_iter()
-        .zip(destinations)
-        .for_each(|(item, destination)| {
-            for (element, &value) in destination.iter_mut().zip(part(item)) {
-                element.write(value);
-            }
-        });
-
-    // SAFETY: Every part was copied entirely, and the parts make up all of
-    // the concatenation.
-    unsafe { concatenation.set_len(len) };
-    concatenation
 }
 
 /// Append rows, given as their elements in row-major order, to a trace.

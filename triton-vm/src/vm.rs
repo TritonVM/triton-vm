@@ -18,7 +18,6 @@ use isa::instruction::Instruction;
 use isa::op_stack::NumberOfWords;
 use isa::op_stack::OpStack;
 use isa::op_stack::OpStackElement;
-use isa::op_stack::UnderflowIO;
 use isa::program::Program;
 use itertools::Itertools;
 use ndarray::Array1;
@@ -35,18 +34,57 @@ use twenty_first::util_types::sponge;
 
 use crate::aet::AlgebraicExecutionTrace;
 use crate::aet::CascadeEntryIndexCache;
-use crate::aet::TraceRows;
+use crate::aet::segments::LimbMultiplicities;
+use crate::aet::segments::SegmentRecorder;
+use crate::aet::segments::TableRows;
+use crate::aet::segments::TraceLen;
 use crate::error::VMError;
 use crate::execution_trace_profiler::ExecutionTraceProfile;
 use crate::execution_trace_profiler::ExecutionTraceProfiler;
 use crate::profiler::profiler;
+use crate::table::bfe_from_len;
 use crate::table::bfe_from_u32;
 use crate::table::op_stack::OpStackTableEntry;
 use crate::table::ram::RamTableCall;
 use crate::table::u32::U32TableEntry;
+use crate::vm::fast_forward::FastForward;
+
+mod fast_forward;
 
 type VMResult<T> = Result<T, VMError>;
 type InstructionResult<T> = Result<T, InstructionError>;
+
+/// The result of something the processor does on the way to its next state.
+type StepResult<T> = Result<T, StepError>;
+
+/// An [`InstructionError`] that is not in the way.
+///
+/// Whether an instruction has failed is checked for every single one of them,
+/// and hardly any ever does. The error is large, and so would be the
+/// result of every instruction. With the error out of the way, such a
+/// result fits in a register.
+#[derive(Debug)]
+struct StepError(Box<InstructionError>);
+
+impl From<InstructionError> for StepError {
+    #[cold]
+    fn from(error: InstructionError) -> Self {
+        Self(Box::new(error))
+    }
+}
+
+impl From<OpStackError> for StepError {
+    #[cold]
+    fn from(error: OpStackError) -> Self {
+        InstructionError::OpStackError(error).into()
+    }
+}
+
+impl From<StepError> for InstructionError {
+    fn from(StepError(error): StepError) -> Self {
+        *error
+    }
+}
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Serialize, Deserialize, Arbitrary)]
 pub struct VM;
@@ -76,6 +114,9 @@ pub struct VMState {
     /// arbitrary data.
     pub ram: HashMap<BFieldElement, BFieldElement>,
 
+    /// Always empty. Calls to the RAM Table go to the [`Environment`] of the
+    /// machine; the field only remains because it is part of the form in
+    /// which states are serialized.
     ram_calls: Vec<RamTableCall>,
 
     /// The **Op-stack memory** stores Triton VM's entire operational stack.
@@ -129,6 +170,18 @@ pub enum CoProcessorCall {
 }
 
 impl VM {
+    /// The number of steps that are recorded in one go when the execution of
+    /// a program is traced; see [`Self::trace_execution_of_state_in_segments`].
+    /// Recording a lot fewer steps is not worth a thread's while.
+    const SEGMENT_LEN: usize = 1 << 12;
+
+    /// Many more segments than threads make for an even load.
+    const MAX_NUM_SEGMENTS: usize = 1 << 10;
+
+    /// Hashing a program that is shorter than this takes less time than
+    /// getting another thread to do it.
+    const MIN_PARALLEL_PROGRAM_LEN: usize = 1 << 11;
+
     /// Run Triton VM on the [`Program`] with the given public input and
     /// non-determinism. If an error is encountered, the returned
     /// [`VMError`] contains the [`VMState`] at the point of execution
@@ -144,9 +197,13 @@ impl VM {
         non_determinism: NonDeterminism,
     ) -> VMResult<Vec<BFieldElement>> {
         let mut state = VMState::new(program, public_input, non_determinism);
-        if let Err(err) = state.run() {
-            return Err(VMError::new(err, state));
+        let mut fast_forward = FastForward::new(&state.ram);
+        if let Err(err) = state.run_in(&mut fast_forward) {
+            fast_forward.write_modified_ram_to(&mut state.ram);
+            return Err(VMError::new(err.into(), state));
         }
+
+        // no one gets to see the RAM
         Ok(state.public_output)
     }
 
@@ -168,7 +225,15 @@ impl VM {
     ) -> VMResult<(AlgebraicExecutionTrace, Vec<BFieldElement>)> {
         profiler!(start "trace execution" ("gen"));
         let state = VMState::new(program, public_input, non_determinism);
-        let (aet, terminal_state) = Self::trace_execution_of_state(state)?;
+
+        // no one gets to see the RAM
+        let restore_ram = false;
+        let (aet, terminal_state) = Self::trace_execution_of_state_in_segments(
+            state,
+            Self::SEGMENT_LEN,
+            Self::MAX_NUM_SEGMENTS,
+            restore_ram,
+        )?;
         profiler!(stop "trace execution");
         Ok((aet, terminal_state.public_output))
     }
@@ -182,166 +247,185 @@ impl VM {
     pub fn trace_execution_of_state(
         state: VMState,
     ) -> VMResult<(AlgebraicExecutionTrace, VMState)> {
-        /// Recording fewer steps than this is not worth a thread's while.
-        const MIN_STEPS_PER_SEGMENT: usize = 1 << 12;
-
-        /// Many more segments than threads make for an even load.
-        const MAX_NUM_SEGMENTS: usize = 1 << 9;
-
-        if rayon::current_num_threads() == 1 {
-            return Self::trace_execution_of_state_sequentially(state);
-        }
-        Self::trace_execution_of_state_in_segments(state, MIN_STEPS_PER_SEGMENT, MAX_NUM_SEGMENTS)
+        let restore_ram = true;
+        Self::trace_execution_of_state_in_segments(
+            state,
+            Self::SEGMENT_LEN,
+            Self::MAX_NUM_SEGMENTS,
+            restore_ram,
+        )
     }
 
-    /// Trace the execution one step after the other.
+    /// Trace the execution one step after the other, recording every step
+    /// the moment it is taken. This is what the trace is by definition.
+    #[cfg(test)]
     fn trace_execution_of_state_sequentially(
         mut state: VMState,
     ) -> VMResult<(AlgebraicExecutionTrace, VMState)> {
         let mut aet = AlgebraicExecutionTrace::new(state.program.clone());
         let mut cascade_entry_indices = CascadeEntryIndexCache::new();
-
-        // No one gets to see the trace before it is complete: its rows are
-        // collected first, which is faster than appending every single one.
-        let mut rows = TraceRows::default();
-        let mut co_processor_calls = vec![];
         while !state.halting {
-            if let Err(err) = aet.record_state_into(&state, &mut rows) {
+            if let Err(err) = aet.record_state(&state) {
                 return Err(VMError::new(err, state));
             };
-            if let Err(err) = state.step_into(&mut co_processor_calls) {
-                return Err(VMError::new(err, state));
-            }
-            for call in co_processor_calls.drain(..) {
-                aet.record_co_processor_call_into(call, &mut cascade_entry_indices, &mut rows);
+            let co_processor_calls = match state.step() {
+                Ok(calls) => calls,
+                Err(err) => return Err(VMError::new(err, state)),
+            };
+            for call in co_processor_calls {
+                aet.record_co_processor_call(call, &mut cascade_entry_indices);
             }
         }
-        aet.append_trace_rows(rows);
 
         Ok((aet, state))
     }
 
-    /// Trace the execution in parallel, which gives the same trace as
-    /// [tracing it sequentially](Self::trace_execution_of_state_sequentially).
+    /// Trace the execution in two passes, the second of which is parallel.
+    /// The trace is the same as if every step had been recorded the moment
+    /// it was taken.
     ///
     /// Recording what the machine does takes a lot longer than the machine
     /// takes to do it, and the latter cannot be done in parallel, while the
-    /// former can: The machine first runs without anything being recorded,
-    /// except for its state every so many steps, and what it reads from and
-    /// writes to its RAM. Then, the segments between those states are
-    /// executed again, in parallel, and recorded.
+    /// former can: The machine first runs [as fast as it can][FastForward],
+    /// and nothing is recorded, except for its state every so often, the
+    /// words it reads from its RAM, and how long the trace is at every one of
+    /// those states. Then, the segments between those states are executed
+    /// again, in parallel, and [recorded][SegmentRecorder]; all rows go
+    /// straight to where they belong.
     ///
     /// The machine's RAM is not part of the recorded states, as it can be
-    /// large. A segment's execution only depends on the words it reads before
-    /// it has written them, and those are known.
+    /// large. A segment's execution only depends on the words it reads, and
+    /// those are known.
+    ///
+    /// A segment ends when it has as many steps as `segment_len` says, where
+    /// a permutation of Tip5 counts as several steps, such that all segments
+    /// take about equally long to record. When there are `max_num_segments`
+    /// segments, every other state is forgotten, and segments become twice
+    /// as long from then on.
+    ///
+    /// If `restore_ram` is not set, the RAM of the returned state is the one
+    /// of the given state, which spares the effort for whoever is not
+    /// interested in the state.
     fn trace_execution_of_state_in_segments(
         mut state: VMState,
-        min_steps_per_segment: usize,
+        mut segment_len: usize,
         max_num_segments: usize,
+        restore_ram: bool,
     ) -> VMResult<(AlgebraicExecutionTrace, VMState)> {
-        const PROCESSOR_WIDTH: usize = ProcessorMainColumn::COUNT;
+        /// What recording a row of the Hash Table costs, in terms of what
+        /// recording a step of the processor costs.
+        const HASH_TABLE_ROW_COST: usize = 3;
 
-        assert!(min_steps_per_segment > 0 && max_num_segments > 0);
-        let mut aet = AlgebraicExecutionTrace::new(state.program.clone());
+        assert!(segment_len > 0 && max_num_segments > 0);
         let inputs = SegmentInputs {
             public_input: state.public_input.iter().copied().collect(),
             secret_individual_tokens: state.secret_individual_tokens.iter().copied().collect(),
             secret_digests: state.secret_digests.iter().copied().collect(),
         };
 
-        let mut ram_calls = vec![];
-        let mut co_processor_calls = vec![];
-        let mut segment_starts = vec![];
-        let mut steps_per_segment = min_steps_per_segment;
-        let mut num_steps = 0;
-        while !state.halting {
-            if num_steps % steps_per_segment == 0 {
-                if segment_starts.len() == max_num_segments {
-                    // segments become twice as long
-                    let mut index = 0;
-                    segment_starts.retain(|_| {
-                        index += 1;
-                        index % 2 == 1
-                    });
-                    steps_per_segment *= 2;
-                }
-                if num_steps % steps_per_segment == 0 {
-                    segment_starts.push(SegmentStart::new(&mut state, num_steps, ram_calls.len()));
-                }
-            }
+        // The machines of all segments run the same program.
+        let program = state.program.clone();
+        let all_instructions = std::mem::take(&mut state.program.instructions);
+        let instructions = all_instructions.as_slice();
 
-            // the errors are those of tracing the execution sequentially
-            if state.instruction_pointer >= aet.instruction_multiplicities.len() {
-                let err = InstructionError::InstructionPointerOverflow;
-                return Err(VMError::new(err, state));
-            }
-            if let Err(err) = state.step_into(&mut co_processor_calls) {
-                return Err(VMError::new(err, state));
-            }
-            for call in co_processor_calls.drain(..) {
-                if let CoProcessorCall::Ram(ram_call) = call {
-                    ram_calls.push(ram_call);
-                }
-            }
-            num_steps += 1;
-        }
-
-        // Every segment writes its rows of the Processor Table, which is by
-        // far the largest table, to where they belong.
-        let mut processor_rows = Vec::with_capacity(num_steps * PROCESSOR_WIDTH);
-        let mut remaining_rows =
-            &mut processor_rows.spare_capacity_mut()[..num_steps * PROCESSOR_WIDTH];
-        let mut segments = vec![];
-        let ends = segment_starts
-            .iter()
-            .skip(1)
-            .map(|next| (next.first_step, next.num_ram_calls))
-            .chain([(num_steps, ram_calls.len())]);
-        for (start, (end, ram_calls_end)) in segment_starts.iter().zip(ends) {
-            let num_rows = end - start.first_step;
-            let (rows, rest) = remaining_rows.split_at_mut(num_rows * PROCESSOR_WIDTH);
-            remaining_rows = rest;
-            let ram_calls = &ram_calls[start.num_ram_calls..ram_calls_end];
-            segments.push((start, ram_calls, rows));
-        }
-        assert!(remaining_rows.is_empty());
-
-        let program = &state.program;
-        let aet_ref = &aet;
-        let segments = segments
-            .into_par_iter()
-            .map(|(start, ram_calls, processor_rows)| {
-                let mut state = start.state(program, &inputs, ram_calls);
-                let mut segment = aet_ref.for_segment();
-                let mut cascade_entry_indices = CascadeEntryIndexCache::new();
-                let mut rows = TraceRows::default();
-                let mut calls = vec![];
-                for row in processor_rows.chunks_exact_mut(PROCESSOR_WIDTH) {
-                    segment
-                        .record_instruction_lookup(state.instruction_pointer)
-                        .expect("the execution must be reproducible");
-                    for (element, value) in row.iter_mut().zip(state.processor_row()) {
-                        element.write(value);
+        let mut fast_forward = FastForward::recording_words_read(&state.ram);
+        let mut instruction_multiplicities = vec![0_u32; instructions.len()];
+        let mut checkpoints = vec![];
+        let run = || {
+            let mut num_steps = 0;
+            let mut segment_end = 0;
+            while !state.halting {
+                let len = num_steps + HASH_TABLE_ROW_COST * fast_forward.num_hash_table_rows();
+                if len >= segment_end {
+                    if checkpoints.len() == max_num_segments {
+                        // segments become twice as long
+                        let mut index = 0;
+                        checkpoints.retain(|_| {
+                            index += 1;
+                            index % 2 == 1
+                        });
+                        segment_len *= 2;
                     }
+                    if checkpoints.len() < max_num_segments {
+                        let progress = Progress::new(&state, &inputs, &fast_forward, num_steps);
+                        checkpoints.push(Checkpoint::new(&state, progress));
+                    }
+                    segment_end = len + segment_len;
+                }
+
+                // the errors are those of recording every step as it is taken
+                let Some(multiplicity) =
+                    instruction_multiplicities.get_mut(state.instruction_pointer)
+                else {
+                    return Err(InstructionError::InstructionPointerOverflow.into());
+                };
+                *multiplicity += 1;
+                state.step_through(instructions, &mut fast_forward)?;
+                num_steps += 1;
+            }
+
+            Ok(Progress::new(&state, &inputs, &fast_forward, num_steps))
+        };
+
+        // While the machine runs, the program is hashed, which is the one
+        // part of the trace that does not depend on the execution.
+        let is_long_program = instructions.len() >= Self::MIN_PARALLEL_PROGRAM_LEN;
+        let hash_program = || AlgebraicExecutionTrace::new(program);
+        let (aet, end) = join_if(is_long_program, hash_program, run);
+        state.program.instructions = all_instructions;
+        let instructions = state.program.instructions.as_slice();
+        let end = match end {
+            Ok(end) => end,
+            Err::<_, StepError>(err) => {
+                fast_forward.write_modified_ram_to(&mut state.ram);
+                return Err(VMError::new(err.into(), state));
+            }
+        };
+
+        let ends = checkpoints.iter().skip(1).map(|next| next.progress);
+        let ends = ends.chain([end]).collect_vec();
+        let mut rows = TableRows::new(end.trace_len);
+        let segments_rows = rows.segments(ends.iter().map(|end| end.trace_len));
+        let segments = checkpoints.into_iter().zip(ends).zip(segments_rows);
+        let segments = segments.collect_vec();
+
+        // A single segment is recorded right here.
+        let is_parallel = segments.len() > 1;
+        let limb_multiplicities = LimbMultiplicities::default();
+        let record_segments = || {
+            let record = |((checkpoint, end), rows): ((Checkpoint, Progress), _)| {
+                let start = checkpoint.progress;
+                let words_read = fast_forward.words_read();
+                let words_read = &words_read[start.num_words_read..end.num_words_read];
+                let mut state = checkpoint.into_state(&inputs, end);
+                let mut recorder = SegmentRecorder::new(rows, words_read, &limb_multiplicities);
+                for _ in start.trace_len.processor..end.trace_len.processor {
+                    let word_read = |_, index| recorder.word_about_to_be_read(index);
+                    let row = state.processor_row_of(instructions, word_read);
+                    recorder.record_processor_row(&row);
                     state
-                        .step_into(&mut calls)
+                        .step_through(instructions, &mut recorder)
                         .expect("the execution must be reproducible");
-                    for call in calls.drain(..) {
-                        segment.record_co_processor_call_into(
-                            call,
-                            &mut cascade_entry_indices,
-                            &mut rows,
-                        );
-                    }
                 }
-                (segment, rows)
-            })
-            .collect::<Vec<_>>();
+                recorder.finish()
+            };
+            match is_parallel {
+                true => segments.into_par_iter().map(record).collect::<Vec<_>>(),
+                false => segments.into_iter().map(record).collect(),
+            }
+        };
+        let restore_ram = || {
+            if restore_ram {
+                fast_forward.write_modified_ram_to(&mut state.ram);
+            }
+        };
+        let (segments, ()) = join_if(is_parallel, record_segments, restore_ram);
 
-        // SAFETY: Every segment has written all of its rows, and the
-        // segments' rows are all rows.
-        unsafe { processor_rows.set_len(num_steps * PROCESSOR_WIDTH) };
-        aet.merge_segments(segments, processor_rows);
+        // SAFETY: Every segment's recorder has finished.
+        let rows = unsafe { rows.assume_init() };
+        let mut aet = aet;
+        aet.instruction_multiplicities = instruction_multiplicities;
+        aet.merge_segments(rows, segments, limb_multiplicities);
 
         Ok((aet, state))
     }
@@ -393,6 +477,133 @@ impl VM {
     }
 }
 
+/// Like [`rayon::join`] if `is_parallel` is set. Else, the closures are called
+/// one after the other, on this thread: for little work, getting another
+/// thread involved takes longer than the work.
+fn join_if<A, B>(
+    is_parallel: bool,
+    a: impl FnOnce() -> A + Send,
+    b: impl FnOnce() -> B + Send,
+) -> (A, B)
+where
+    A: Send,
+    B: Send,
+{
+    match is_parallel {
+        true => rayon::join(a, b),
+        false => (a(), b()),
+    }
+}
+
+/// The surroundings of Triton VM's processor: the RAM and the co-processors.
+///
+/// The processor does the same in all environments. What differs is how much
+/// of what it does is remembered: the co-processors exist to prove that the
+/// processor's execution is correct, and they are not needed to execute a
+/// program.
+pub(crate) trait Environment {
+    /// The word at the given address, which the processor reads in the
+    /// given cycle. If the environment has no memory of its own, the word is
+    /// in the given RAM, which is that of the [`VMState`].
+    fn read_ram(
+        &mut self,
+        ram: &HashMap<BFieldElement, BFieldElement>,
+        clk: u32,
+        pointer: BFieldElement,
+    ) -> BFieldElement;
+
+    /// See [`Self::read_ram`].
+    fn write_ram(
+        &mut self,
+        ram: &mut HashMap<BFieldElement, BFieldElement>,
+        clk: u32,
+        pointer: BFieldElement,
+        value: BFieldElement,
+    );
+
+    /// Apply the permutation of Tip5 on behalf of the given instruction,
+    /// which is either [`Hash`](Instruction::Hash), for everything that is
+    /// about hashing, or one of the Sponge instructions
+    /// [`SpongeAbsorb`](Instruction::SpongeAbsorb) and
+    /// [`SpongeSqueeze`](Instruction::SpongeSqueeze).
+    fn permute(&mut self, instruction: Instruction, tip5: &mut Tip5);
+
+    /// The processor has reset its Sponge.
+    fn reset_sponge(&mut self);
+
+    /// The processor wants the U32 Table to vouch for the given entry.
+    fn call_u32(&mut self, entry: impl FnOnce() -> U32TableEntry);
+
+    /// The processor has finished the instruction of the given cycle, before
+    /// which the stack had the given length.
+    fn change_op_stack_height(&mut self, clk: u32, stack: &[BFieldElement], previous_len: usize);
+}
+
+/// The [`Environment`] of a machine that takes one [step](VMState::step) at
+/// a time: the RAM is that of the machine, and whoever asked for the step
+/// gets to see all [`CoProcessorCall`]s.
+struct CoProcessorCalls<'a> {
+    calls: &'a mut Vec<CoProcessorCall>,
+}
+
+impl Environment for CoProcessorCalls<'_> {
+    fn read_ram(
+        &mut self,
+        ram: &HashMap<BFieldElement, BFieldElement>,
+        clk: u32,
+        ram_pointer: BFieldElement,
+    ) -> BFieldElement {
+        let ram_value = ram
+            .get(&ram_pointer)
+            .copied()
+            .unwrap_or(BFieldElement::ZERO);
+        self.calls.push(CoProcessorCall::Ram(RamTableCall {
+            clk,
+            ram_pointer,
+            ram_value,
+            is_write: false,
+        }));
+
+        ram_value
+    }
+
+    fn write_ram(
+        &mut self,
+        ram: &mut HashMap<BFieldElement, BFieldElement>,
+        clk: u32,
+        ram_pointer: BFieldElement,
+        ram_value: BFieldElement,
+    ) {
+        ram.insert(ram_pointer, ram_value);
+        self.calls.push(CoProcessorCall::Ram(RamTableCall {
+            clk,
+            ram_pointer,
+            ram_value,
+            is_write: true,
+        }));
+    }
+
+    fn permute(&mut self, instruction: Instruction, tip5: &mut Tip5) {
+        let trace = Box::new(tip5.trace());
+        self.calls
+            .push(CoProcessorCall::Tip5Trace(instruction, trace));
+    }
+
+    fn reset_sponge(&mut self) {
+        self.calls.push(CoProcessorCall::SpongeStateReset);
+    }
+
+    fn call_u32(&mut self, entry: impl FnOnce() -> U32TableEntry) {
+        self.calls.push(CoProcessorCall::U32(entry()));
+    }
+
+    fn change_op_stack_height(&mut self, clk: u32, stack: &[BFieldElement], previous_len: usize) {
+        OpStackTableEntry::for_height_change(clk, stack, previous_len, |entry| {
+            self.calls.push(CoProcessorCall::OpStack(entry));
+        });
+    }
+}
+
 /// The inputs of the machine at the time its execution started to be traced,
 /// see [`VM::trace_execution_of_state_in_segments`].
 struct SegmentInputs {
@@ -401,83 +612,98 @@ struct SegmentInputs {
     secret_digests: Vec<Digest>,
 }
 
+/// How far the machine has come since its execution started to be traced,
+/// see [`VM::trace_execution_of_state_in_segments`].
+#[derive(Debug, Copy, Clone)]
+struct Progress {
+    /// The number of rows of every table that grows with the execution.
+    trace_len: TraceLen,
+
+    /// The number of words read from RAM.
+    num_words_read: usize,
+
+    num_public_input_words_read: usize,
+    num_secret_individual_tokens_read: usize,
+    num_secret_digests_read: usize,
+}
+
+impl Progress {
+    fn new(
+        state: &VMState,
+        inputs: &SegmentInputs,
+        fast_forward: &FastForward,
+        num_steps: usize,
+    ) -> Self {
+        let trace_len = TraceLen {
+            processor: num_steps,
+            ..fast_forward.trace_len()
+        };
+        let num_secret_individual_tokens_read =
+            inputs.secret_individual_tokens.len() - state.secret_individual_tokens.len();
+
+        Self {
+            trace_len,
+            num_words_read: fast_forward.words_read().len(),
+            num_public_input_words_read: inputs.public_input.len() - state.public_input.len(),
+            num_secret_individual_tokens_read,
+            num_secret_digests_read: inputs.secret_digests.len() - state.secret_digests.len(),
+        }
+    }
+}
+
 /// The state of the machine at the start of a segment of its execution, see
 /// [`VM::trace_execution_of_state_in_segments`], without what is large and
 /// known otherwise: the program, the RAM, and the inputs and the output.
-struct SegmentStart {
-    state: VMState,
-
-    /// The number of steps the machine has taken since tracing started.
-    first_step: usize,
-
-    /// The number of times the machine has accessed its RAM since tracing
-    /// started.
-    num_ram_calls: usize,
-
-    num_public_input_words: usize,
-    num_secret_individual_tokens: usize,
-    num_secret_digests: usize,
+struct Checkpoint {
+    op_stack: OpStack,
+    jump_stack: Vec<(BFieldElement, BFieldElement)>,
+    cycle_count: u32,
+    instruction_pointer: usize,
+    sponge: Option<Tip5>,
+    progress: Progress,
 }
 
-impl SegmentStart {
-    fn new(state: &mut VMState, first_step: usize, num_ram_calls: usize) -> Self {
-        let num_public_input_words = state.public_input.len();
-        let num_secret_individual_tokens = state.secret_individual_tokens.len();
-        let num_secret_digests = state.secret_digests.len();
-
-        let program = std::mem::replace(&mut state.program, Program::new(&[]));
-        let public_input = std::mem::take(&mut state.public_input);
-        let public_output = std::mem::take(&mut state.public_output);
-        let secret_individual_tokens = std::mem::take(&mut state.secret_individual_tokens);
-        let secret_digests = std::mem::take(&mut state.secret_digests);
-        let ram = std::mem::take(&mut state.ram);
-        let small_state = state.clone();
-        state.program = program;
-        state.public_input = public_input;
-        state.public_output = public_output;
-        state.secret_individual_tokens = secret_individual_tokens;
-        state.secret_digests = secret_digests;
-        state.ram = ram;
-
+impl Checkpoint {
+    fn new(state: &VMState, progress: Progress) -> Self {
         Self {
-            state: small_state,
-            first_step,
-            num_ram_calls,
-            num_public_input_words,
-            num_secret_individual_tokens,
-            num_secret_digests,
+            op_stack: state.op_stack.clone(),
+            jump_stack: state.jump_stack.clone(),
+            cycle_count: state.cycle_count,
+            instruction_pointer: state.instruction_pointer,
+            sponge: state.sponge.clone(),
+            progress,
         }
     }
 
-    /// The state of the machine at the start of the segment, as far as the
-    /// segment is concerned: of the RAM, it only has the words that the
-    /// segment accesses, and its output lacks what was written before.
-    fn state(
-        &self,
-        program: &Program,
-        inputs: &SegmentInputs,
-        ram_calls: &[RamTableCall],
-    ) -> VMState {
-        fn rest<T: Copy>(all: &[T], len: usize) -> VecDeque<T> {
-            all[all.len() - len..].iter().copied().collect()
-        }
+    /// The state of the machine at the start of the segment that ends at
+    /// the given point, as far as the segment is concerned: The machine has
+    /// neither a program nor RAM, as its instructions and all words it reads
+    /// are known. Of the inputs, it only has what the segment reads, and
+    /// its output lacks what was written before.
+    fn into_state(self, inputs: &SegmentInputs, end: Progress) -> VMState {
+        let start = self.progress;
+        let public_input = &inputs.public_input
+            [start.num_public_input_words_read..end.num_public_input_words_read];
+        let secret_individual_tokens = &inputs.secret_individual_tokens
+            [start.num_secret_individual_tokens_read..end.num_secret_individual_tokens_read];
+        let secret_digests =
+            &inputs.secret_digests[start.num_secret_digests_read..end.num_secret_digests_read];
 
-        let mut state = self.state.clone();
-        state.program = program.clone();
-        state.public_input = rest(&inputs.public_input, self.num_public_input_words);
-        state.secret_individual_tokens = rest(
-            &inputs.secret_individual_tokens,
-            self.num_secret_individual_tokens,
-        );
-        state.secret_digests = rest(&inputs.secret_digests, self.num_secret_digests);
-
-        // What the segment reads from an address before it writes to it is
-        // what was there when the segment started. If it writes first, it
-        // does not matter what was there.
-        for call in ram_calls {
-            state.ram.entry(call.ram_pointer).or_insert(call.ram_value);
+        VMState {
+            program: Program::new(&[]),
+            public_input: public_input.iter().copied().collect(),
+            public_output: vec![],
+            secret_individual_tokens: secret_individual_tokens.iter().copied().collect(),
+            secret_digests: secret_digests.iter().copied().collect(),
+            ram: HashMap::new(),
+            ram_calls: vec![],
+            op_stack: self.op_stack,
+            jump_stack: self.jump_stack,
+            cycle_count: self.cycle_count,
+            instruction_pointer: self.instruction_pointer,
+            sponge: self.sponge,
+            halting: false,
         }
-        state
     }
 }
 
@@ -508,13 +734,30 @@ impl VMState {
     }
 
     pub fn derive_helper_variables(&self) -> [BFieldElement; NUM_HELPER_VARIABLE_REGISTERS] {
+        let ram_read = |address, _| self.ram.get(&address).copied().unwrap_or_else(|| bfe!(0));
+        self.derive_helper_variables_of(&self.program.instructions, ram_read)
+    }
+
+    /// Like [`Self::derive_helper_variables`], for a machine whose program
+    /// and RAM are kept somewhere else, like when its execution is [recorded
+    /// in segments](VM::trace_execution_of_state_in_segments).
+    ///
+    /// The helper variables hold some of the words that the current
+    /// instruction is about to read from RAM. The function `ram_read` gets
+    /// the address of such a word as well as the number of words the
+    /// instruction reads before it, and returns the word.
+    #[inline]
+    fn derive_helper_variables_of(
+        &self,
+        instructions: &[Instruction],
+        ram_read: impl Fn(BFieldElement, usize) -> BFieldElement,
+    ) -> [BFieldElement; NUM_HELPER_VARIABLE_REGISTERS] {
         let mut hvs = bfe_array![0; NUM_HELPER_VARIABLE_REGISTERS];
-        let Ok(current_instruction) = self.current_instruction() else {
+        let Some(&current_instruction) = instructions.get(self.instruction_pointer) else {
             return hvs;
         };
 
         let decompose_arg = |a: u64| [0, 1, 2, 3].map(|bit| bfe_from_u32(((a >> bit) & 1) as u32));
-        let ram_read = |address| self.ram.get(&address).copied().unwrap_or_else(|| bfe!(0));
 
         match current_instruction {
             Instruction::Pop(_)
@@ -533,7 +776,7 @@ impl VMState {
             Instruction::Skiz => {
                 let st0 = self.op_stack[0];
                 hvs[0] = st0.inverse_or_zero();
-                let next_opcode = self.next_instruction_or_argument().value();
+                let next_opcode = self.next_instruction_or_argument(instructions).value();
                 let decomposition = Self::decompose_opcode_for_instruction_skiz(next_opcode);
                 hvs[1..6].copy_from_slice(&decomposition);
             }
@@ -541,12 +784,12 @@ impl VMState {
                 hvs[0] = (self.op_stack[6] - self.op_stack[5]).inverse_or_zero()
             }
             Instruction::SpongeAbsorbMem => {
-                hvs[0] = ram_read(self.op_stack[0] + bfe!(4));
-                hvs[1] = ram_read(self.op_stack[0] + bfe!(5));
-                hvs[2] = ram_read(self.op_stack[0] + bfe!(6));
-                hvs[3] = ram_read(self.op_stack[0] + bfe!(7));
-                hvs[4] = ram_read(self.op_stack[0] + bfe!(8));
-                hvs[5] = ram_read(self.op_stack[0] + bfe!(9));
+                hvs[0] = ram_read(self.op_stack[0] + bfe!(4), 4);
+                hvs[1] = ram_read(self.op_stack[0] + bfe!(5), 5);
+                hvs[2] = ram_read(self.op_stack[0] + bfe!(6), 6);
+                hvs[3] = ram_read(self.op_stack[0] + bfe!(7), 7);
+                hvs[4] = ram_read(self.op_stack[0] + bfe!(8), 8);
+                hvs[5] = ram_read(self.op_stack[0] + bfe!(9), 9);
             }
             Instruction::MerkleStep => {
                 let divined_digest = self.secret_digests.front().copied().unwrap_or_default();
@@ -557,11 +800,11 @@ impl VMState {
             Instruction::MerkleStepMem => {
                 let node_index = self.op_stack[5].value();
                 let ram_pointer = self.op_stack[7];
-                hvs[0] = ram_read(ram_pointer);
-                hvs[1] = ram_read(ram_pointer + bfe!(1));
-                hvs[2] = ram_read(ram_pointer + bfe!(2));
-                hvs[3] = ram_read(ram_pointer + bfe!(3));
-                hvs[4] = ram_read(ram_pointer + bfe!(4));
+                hvs[0] = ram_read(ram_pointer, 0);
+                hvs[1] = ram_read(ram_pointer + bfe!(1), 1);
+                hvs[2] = ram_read(ram_pointer + bfe!(2), 2);
+                hvs[3] = ram_read(ram_pointer + bfe!(3), 3);
+                hvs[4] = ram_read(ram_pointer + bfe!(4), 4);
                 hvs[5] = bfe!(node_index % 2);
             }
             Instruction::Split => {
@@ -575,18 +818,18 @@ impl VMState {
             }
             Instruction::Eq => hvs[0] = (self.op_stack[1] - self.op_stack[0]).inverse_or_zero(),
             Instruction::XxDotStep => {
-                hvs[0] = ram_read(self.op_stack[0]);
-                hvs[1] = ram_read(self.op_stack[0] + bfe!(1));
-                hvs[2] = ram_read(self.op_stack[0] + bfe!(2));
-                hvs[3] = ram_read(self.op_stack[1]);
-                hvs[4] = ram_read(self.op_stack[1] + bfe!(1));
-                hvs[5] = ram_read(self.op_stack[1] + bfe!(2));
+                hvs[0] = ram_read(self.op_stack[0], 0);
+                hvs[1] = ram_read(self.op_stack[0] + bfe!(1), 2);
+                hvs[2] = ram_read(self.op_stack[0] + bfe!(2), 4);
+                hvs[3] = ram_read(self.op_stack[1], 1);
+                hvs[4] = ram_read(self.op_stack[1] + bfe!(1), 3);
+                hvs[5] = ram_read(self.op_stack[1] + bfe!(2), 5);
             }
             Instruction::XbDotStep => {
-                hvs[0] = ram_read(self.op_stack[0]);
-                hvs[1] = ram_read(self.op_stack[1]);
-                hvs[2] = ram_read(self.op_stack[1] + bfe!(1));
-                hvs[3] = ram_read(self.op_stack[1] + bfe!(2));
+                hvs[0] = ram_read(self.op_stack[0], 0);
+                hvs[1] = ram_read(self.op_stack[1], 1);
+                hvs[2] = ram_read(self.op_stack[1] + bfe!(1), 2);
+                hvs[3] = ram_read(self.op_stack[1] + bfe!(2), 3);
             }
             _ => (),
         }
@@ -619,19 +862,62 @@ impl VMState {
         &mut self,
         co_processor_calls: &mut Vec<CoProcessorCall>,
     ) -> InstructionResult<()> {
+        let num_previous_calls = co_processor_calls.len();
+        let instruction = self.current_instruction();
+        let mut environment = CoProcessorCalls {
+            calls: co_processor_calls,
+        };
+        if let Err(err) = self.step_in(&mut environment) {
+            co_processor_calls.truncate(num_previous_calls);
+            return Err(err.into());
+        }
+
+        // The calls are in the order in which the instruction made them,
+        // except for this instruction, whose RAM calls have always been last.
+        if instruction == Ok(Instruction::MerkleStepMem) {
+            co_processor_calls[num_previous_calls..].rotate_left(Digest::LEN);
+        }
+
+        Ok(())
+    }
+
+    /// Perform the state transition in the given [`Environment`], which is
+    /// what makes the same machine fast when nobody is watching, and thorough
+    /// when its execution is being recorded.
+    fn step_in<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
+        let instructions = std::mem::take(&mut self.program.instructions);
+        let result = self.step_through(&instructions, environment);
+        self.program.instructions = instructions;
+        result
+    }
+
+    /// Like [`Self::step_in`], for a machine whose program is kept somewhere
+    /// else, like when its execution is [recorded in
+    /// segments](VM::trace_execution_of_state_in_segments): the machine does
+    /// not look at its own program, which may be any program, and executes
+    /// the given instructions.
+    #[inline]
+    fn step_through<E: Environment>(
+        &mut self,
+        instructions: &[Instruction],
+        environment: &mut E,
+    ) -> StepResult<()> {
         if self.halting {
-            return Err(InstructionError::MachineHalted);
+            return Err(InstructionError::MachineHalted.into());
         }
 
-        let current_instruction = self.current_instruction()?;
-        let op_stack_delta = current_instruction.op_stack_size_influence();
-        if self.op_stack.would_be_too_shallow(op_stack_delta) {
-            return Err(InstructionError::OpStackError(OpStackError::TooShallow));
-        }
+        let Some(&current_instruction) = instructions.get(self.instruction_pointer) else {
+            return Err(InstructionError::InstructionPointerOverflow.into());
+        };
 
+        // Instructions that shrink the stack check for themselves that the
+        // stack stays tall enough. All of them do so first thing, such
+        // that a failing instruction does not change the machine's state.
         let previous_op_stack_len = self.op_stack.len();
-        self.start_recording_op_stack_calls();
-        let mut instruction_calls = match current_instruction {
+        if previous_op_stack_len < OpStackElement::COUNT {
+            return Err(OpStackError::TooShallow.into());
+        }
+        match current_instruction {
             Instruction::Pop(n) => self.pop(n)?,
             Instruction::Push(field_element) => self.push(field_element),
             Instruction::Divine(n) => self.divine(n)?,
@@ -641,222 +927,233 @@ impl VMState {
             Instruction::Swap(stack_element) => self.swap(stack_element),
             Instruction::Halt => self.halt(),
             Instruction::Nop => self.nop(),
-            Instruction::Skiz => self.skiz()?,
+            Instruction::Skiz => self.skiz(instructions)?,
             Instruction::Call(address) => self.call(address),
             Instruction::Return => self.return_from_call()?,
             Instruction::Recurse => self.recurse()?,
             Instruction::RecurseOrReturn => self.recurse_or_return()?,
             Instruction::Assert => self.assert()?,
-            Instruction::ReadMem(n) => self.read_mem(n)?,
-            Instruction::WriteMem(n) => self.write_mem(n)?,
-            Instruction::Hash => self.hash()?,
-            Instruction::SpongeInit => self.sponge_init(),
-            Instruction::SpongeAbsorb => self.sponge_absorb()?,
-            Instruction::SpongeAbsorbMem => self.sponge_absorb_mem()?,
-            Instruction::SpongeSqueeze => self.sponge_squeeze()?,
+            Instruction::ReadMem(n) => self.read_mem(environment, n)?,
+            Instruction::WriteMem(n) => self.write_mem(environment, n)?,
+            Instruction::Hash => self.hash(environment)?,
+            Instruction::SpongeInit => self.sponge_init(environment),
+            Instruction::SpongeAbsorb => self.sponge_absorb(environment)?,
+            Instruction::SpongeAbsorbMem => self.sponge_absorb_mem(environment)?,
+            Instruction::SpongeSqueeze => self.sponge_squeeze(environment)?,
             Instruction::AssertVector => self.assert_vector()?,
             Instruction::Add => self.add()?,
             Instruction::AddI(field_element) => self.addi(field_element),
             Instruction::Mul => self.mul()?,
             Instruction::Invert => self.invert()?,
             Instruction::Eq => self.eq()?,
-            Instruction::Split => self.split()?,
-            Instruction::Lt => self.lt()?,
-            Instruction::And => self.and()?,
-            Instruction::Xor => self.xor()?,
-            Instruction::Log2Floor => self.log_2_floor()?,
-            Instruction::Pow => self.pow()?,
-            Instruction::DivMod => self.div_mod()?,
-            Instruction::PopCount => self.pop_count()?,
+            Instruction::Split => self.split(environment)?,
+            Instruction::Lt => self.lt(environment)?,
+            Instruction::And => self.and(environment)?,
+            Instruction::Xor => self.xor(environment)?,
+            Instruction::Log2Floor => self.log_2_floor(environment)?,
+            Instruction::Pow => self.pow(environment)?,
+            Instruction::DivMod => self.div_mod(environment)?,
+            Instruction::PopCount => self.pop_count(environment)?,
             Instruction::XxAdd => self.xx_add()?,
             Instruction::XxMul => self.xx_mul()?,
             Instruction::XInvert => self.x_invert()?,
             Instruction::XbMul => self.xb_mul()?,
             Instruction::WriteIo(n) => self.write_io(n)?,
             Instruction::ReadIo(n) => self.read_io(n)?,
-            Instruction::MerkleStep => self.merkle_step_non_determinism()?,
-            Instruction::MerkleStepMem => self.merkle_step_mem()?,
-            Instruction::XxDotStep => self.xx_dot_step()?,
-            Instruction::XbDotStep => self.xb_dot_step()?,
+            Instruction::MerkleStep => self.merkle_step_non_determinism(environment)?,
+            Instruction::MerkleStepMem => self.merkle_step_mem(environment)?,
+            Instruction::XxDotStep => self.xx_dot_step(environment)?,
+            Instruction::XbDotStep => self.xb_dot_step(environment)?,
         };
-        co_processor_calls.append(&mut instruction_calls);
-        self.stop_recording_op_stack_calls(previous_op_stack_len, co_processor_calls);
+        debug_assert_eq!(
+            Ok(self.op_stack.len()),
+            usize::try_from(
+                previous_op_stack_len as i64
+                    + i64::from(current_instruction.op_stack_size_influence())
+            ),
+        );
+        environment.change_op_stack_height(
+            self.cycle_count,
+            &self.op_stack.stack,
+            previous_op_stack_len,
+        );
 
         self.cycle_count += 1;
 
         Ok(())
     }
 
-    fn start_recording_op_stack_calls(&mut self) {
-        self.op_stack.start_recording_underflow_io_sequence();
-    }
-
-    /// Appends the calls to the Op Stack Table to the given calls, for an
-    /// instruction before which the stack had the given length.
+    /// Put an element on top of the stack.
     ///
-    /// Most instructions change the height of the stack, and this is done for
-    /// all of them: there is no memory to spare. The stack's own record of
-    /// what went to and came from its underflow memory can only be had as a
-    /// new vector. It is not needed, though: whatever an instruction does, in
-    /// the end, the stack has either grown by some elements, which then are
-    /// the topmost ones of the underflow memory, or it has shrunk by some
-    /// elements, which then are the lowest ones of the stack's registers.
-    fn stop_recording_op_stack_calls(
-        &mut self,
-        previous_len: usize,
-        co_processor_calls: &mut Vec<CoProcessorCall>,
-    ) {
-        const NUM_REGISTERS: usize = OpStackElement::COUNT;
-
-        let first_new_call = co_processor_calls.len();
-        let len = self.op_stack.len();
-        let mut op_stack_pointer = self.op_stack.pointer();
-        if len > previous_len {
-            let num_writes = bfe_from_u32(u32::try_from(len - previous_len).unwrap());
-            op_stack_pointer -= num_writes;
-            for index in previous_len - NUM_REGISTERS..len - NUM_REGISTERS {
-                let underflow_io = UnderflowIO::Write(self.op_stack.stack[index]);
-                let entry =
-                    OpStackTableEntry::new(self.cycle_count, op_stack_pointer, underflow_io);
-                co_processor_calls.push(CoProcessorCall::OpStack(entry));
-                op_stack_pointer.increment();
-            }
-        } else {
-            let num_reads = bfe_from_u32(u32::try_from(previous_len - len).unwrap());
-            op_stack_pointer += num_reads;
-            for index in (len - NUM_REGISTERS..previous_len - NUM_REGISTERS).rev() {
-                op_stack_pointer.decrement();
-                let underflow_io = UnderflowIO::Read(self.op_stack.stack[index]);
-                let entry =
-                    OpStackTableEntry::new(self.cycle_count, op_stack_pointer, underflow_io);
-                co_processor_calls.push(CoProcessorCall::OpStack(entry));
-            }
-        }
-
-        if cfg!(debug_assertions) {
-            let sequence = self.op_stack.stop_recording_underflow_io_sequence();
-            let expected_calls = OpStackTableEntry::from_underflow_io_sequence(
-                self.cycle_count,
-                self.op_stack.pointer(),
-                sequence,
-            )
-            .into_iter()
-            .map(CoProcessorCall::OpStack)
-            .collect_vec();
-            assert_eq!(expected_calls, co_processor_calls[first_new_call..]);
-        }
-
-        // nothing is recorded outside of instructions
-        self.op_stack.start_recording_underflow_io_sequence();
+    /// Unlike [`OpStack::push`], this does not keep a record of the stack's
+    /// underflow memory being written to. The same goes for all methods that
+    /// are about the stack and not about an instruction: what an instruction
+    /// does to the underflow memory follows from how it has changed the
+    /// height of the stack, see [`OpStackTableEntry::for_height_change`].
+    #[inline]
+    fn stack_push(&mut self, element: BFieldElement) {
+        self.op_stack.stack.push(element);
     }
 
-    fn start_recording_ram_calls(&mut self) {
-        self.ram_calls.clear();
+    #[inline]
+    fn stack_pop(&mut self) -> StepResult<BFieldElement> {
+        let element = self.op_stack.stack.pop();
+        element.ok_or_else(|| OpStackError::TooShallow.into())
     }
 
-    fn stop_recording_ram_calls(&mut self) -> Vec<CoProcessorCall> {
-        self.ram_calls.drain(..).map(CoProcessorCall::Ram).collect()
-    }
-
-    fn pop(&mut self, n: NumberOfWords) -> InstructionResult<Vec<CoProcessorCall>> {
-        for _ in 0..n.num_words() {
-            self.op_stack.pop()?;
+    #[inline]
+    fn stack_pop_multiple<const N: usize>(&mut self) -> StepResult<[BFieldElement; N]> {
+        let mut elements = bfe_array![0; N];
+        for element in &mut elements {
+            *element = self.stack_pop()?;
         }
+        Ok(elements)
+    }
+
+    #[inline]
+    fn stack_pop_u32(&mut self) -> StepResult<u32> {
+        let element = self.stack_pop()?;
+        let failed_conversion = |_| OpStackError::FailedU32Conversion(element);
+        Ok(element.try_into().map_err(failed_conversion)?)
+    }
+
+    #[inline]
+    fn stack_push_extension_field_element(&mut self, element: XFieldElement) {
+        for coefficient in element.coefficients.into_iter().rev() {
+            self.stack_push(coefficient);
+        }
+    }
+
+    #[inline]
+    fn stack_pop_extension_field_element(&mut self) -> StepResult<XFieldElement> {
+        let coefficients = self.stack_pop_multiple()?;
+        Ok(xfe!(coefficients))
+    }
+
+    /// Fails if removing the given number of elements from the stack would
+    /// leave fewer elements than the stack has registers.
+    #[inline]
+    fn ensure_stack_can_shrink_by(&self, num_elements: usize) -> StepResult<()> {
+        if self.op_stack.len() < OpStackElement::COUNT + num_elements {
+            return Err(OpStackError::TooShallow.into());
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn pop(&mut self, n: NumberOfWords) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(n.num_words())?;
+        let len = self.op_stack.len() - n.num_words();
+        self.op_stack.stack.truncate(len);
 
         self.instruction_pointer += 2;
-        Ok(vec![])
+        Ok(())
     }
 
-    fn push(&mut self, element: BFieldElement) -> Vec<CoProcessorCall> {
-        self.op_stack.push(element);
+    #[inline]
+    fn push(&mut self, element: BFieldElement) {
+        self.stack_push(element);
 
         self.instruction_pointer += 2;
-        vec![]
     }
 
-    fn divine(&mut self, n: NumberOfWords) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn divine(&mut self, n: NumberOfWords) -> StepResult<()> {
         let input_len = self.secret_individual_tokens.len();
         if input_len < n.num_words() {
-            return Err(InstructionError::EmptySecretInput(input_len));
+            return Err(InstructionError::EmptySecretInput(input_len).into());
         }
         for _ in 0..n.num_words() {
             let element = self.secret_individual_tokens.pop_front().unwrap();
-            self.op_stack.push(element);
+            self.stack_push(element);
         }
 
         self.instruction_pointer += 2;
-        Ok(vec![])
+        Ok(())
     }
 
-    fn pick(&mut self, stack_register: OpStackElement) -> Vec<CoProcessorCall> {
-        let element = self.op_stack.remove(stack_register);
-        self.op_stack.push(element);
+    #[inline]
+    fn pick(&mut self, stack_register: OpStackElement) {
+        let top_of_stack = self.op_stack.len() - 1;
+        let index = top_of_stack - usize::from(stack_register);
+        let element = self.op_stack.stack.remove(index);
+        self.stack_push(element);
 
         self.instruction_pointer += 2;
-        vec![]
     }
 
-    fn place(&mut self, stack_register: OpStackElement) -> InstructionResult<Vec<CoProcessorCall>> {
-        let element = self.op_stack.pop()?;
-        self.op_stack.insert(stack_register, element);
+    #[inline]
+    fn place(&mut self, stack_register: OpStackElement) -> StepResult<()> {
+        let element = self.stack_pop()?;
+        let index = self.op_stack.len() - usize::from(stack_register);
+        self.op_stack.stack.insert(index, element);
 
         self.instruction_pointer += 2;
-        Ok(vec![])
+        Ok(())
     }
 
-    fn dup(&mut self, stack_register: OpStackElement) -> Vec<CoProcessorCall> {
+    #[inline]
+    fn dup(&mut self, stack_register: OpStackElement) {
         let element = self.op_stack[stack_register];
-        self.op_stack.push(element);
+        self.stack_push(element);
 
         self.instruction_pointer += 2;
-        vec![]
     }
 
-    fn swap(&mut self, st: OpStackElement) -> Vec<CoProcessorCall> {
+    #[inline]
+    fn swap(&mut self, st: OpStackElement) {
         (self.op_stack[0], self.op_stack[st]) = (self.op_stack[st], self.op_stack[0]);
         self.instruction_pointer += 2;
-        vec![]
     }
 
-    fn nop(&mut self) -> Vec<CoProcessorCall> {
+    #[inline]
+    fn nop(&mut self) {
         self.instruction_pointer += 1;
-        vec![]
     }
 
-    fn skiz(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
-        let top_of_stack = self.op_stack.pop()?;
-        self.instruction_pointer += match top_of_stack.is_zero() {
-            true => 1 + self.next_instruction()?.size(),
-            false => 1,
-        };
-        Ok(vec![])
+    #[inline]
+    fn skiz(&mut self, instructions: &[Instruction]) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(1)?;
+        let top_of_stack = self.stack_pop()?;
+        let mut num_skipped_words = 1;
+        if top_of_stack.is_zero() {
+            let Some(next_instruction) = instructions.get(self.instruction_pointer + 1) else {
+                return Err(InstructionError::InstructionPointerOverflow.into());
+            };
+            num_skipped_words += next_instruction.size();
+        }
+        self.instruction_pointer += num_skipped_words;
+        Ok(())
     }
 
-    fn call(&mut self, call_destination: BFieldElement) -> Vec<CoProcessorCall> {
+    #[inline]
+    fn call(&mut self, call_destination: BFieldElement) {
         let size_of_instruction_call = 2;
         let call_origin = (self.instruction_pointer as u32 + size_of_instruction_call).into();
         let jump_stack_entry = (call_origin, call_destination);
         self.jump_stack.push(jump_stack_entry);
 
         self.instruction_pointer = call_destination.value().try_into().unwrap();
-        vec![]
     }
 
-    fn return_from_call(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn return_from_call(&mut self) -> StepResult<()> {
         let (call_origin, _) = self.jump_stack_pop()?;
         self.instruction_pointer = call_origin.value().try_into().unwrap();
-        Ok(vec![])
+        Ok(())
     }
 
-    fn recurse(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn recurse(&mut self) -> StepResult<()> {
         let (_, call_destination) = self.jump_stack_peek()?;
         self.instruction_pointer = call_destination.value().try_into().unwrap();
-        Ok(vec![])
+        Ok(())
     }
 
-    fn recurse_or_return(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn recurse_or_return(&mut self) -> StepResult<()> {
         if self.jump_stack.is_empty() {
-            return Err(InstructionError::JumpStackIsEmpty);
+            return Err(InstructionError::JumpStackIsEmpty.into());
         }
 
         let new_ip = if self.op_stack[5] == self.op_stack[6] {
@@ -869,141 +1166,119 @@ impl VMState {
 
         self.instruction_pointer = new_ip.value().try_into().unwrap();
 
-        Ok(vec![])
+        Ok(())
     }
 
-    fn assert(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn assert(&mut self) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(1)?;
         let actual = self.op_stack[0];
         let expected = BFieldElement::ONE;
         if actual != expected {
             let error = self.contextualized_assertion_error(expected, actual);
-            return Err(InstructionError::AssertionFailed(error));
+            return Err(InstructionError::AssertionFailed(error).into());
         }
-        let _ = self.op_stack.pop()?;
+        let _ = self.stack_pop()?;
 
         self.instruction_pointer += 1;
-        Ok(vec![])
+        Ok(())
     }
 
-    fn halt(&mut self) -> Vec<CoProcessorCall> {
+    #[inline]
+    fn halt(&mut self) {
         self.halting = true;
         self.instruction_pointer += 1;
-        vec![]
     }
 
-    fn read_mem(&mut self, n: NumberOfWords) -> InstructionResult<Vec<CoProcessorCall>> {
-        self.start_recording_ram_calls();
-        let mut ram_pointer = self.op_stack.pop()?;
+    #[inline]
+    fn read_mem<E: Environment>(
+        &mut self,
+        environment: &mut E,
+        n: NumberOfWords,
+    ) -> StepResult<()> {
+        let mut ram_pointer = self.stack_pop()?;
         for _ in 0..n.num_words() {
-            let ram_value = self.ram_read(ram_pointer);
-            self.op_stack.push(ram_value);
+            let ram_value = environment.read_ram(&self.ram, self.cycle_count, ram_pointer);
+            self.stack_push(ram_value);
             ram_pointer.decrement();
         }
-        self.op_stack.push(ram_pointer);
-        let ram_calls = self.stop_recording_ram_calls();
+        self.stack_push(ram_pointer);
 
         self.instruction_pointer += 2;
-        Ok(ram_calls)
+        Ok(())
     }
 
-    fn write_mem(&mut self, n: NumberOfWords) -> InstructionResult<Vec<CoProcessorCall>> {
-        self.start_recording_ram_calls();
-        let mut ram_pointer = self.op_stack.pop()?;
+    #[inline]
+    fn write_mem<E: Environment>(
+        &mut self,
+        environment: &mut E,
+        n: NumberOfWords,
+    ) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(n.num_words())?;
+        let mut ram_pointer = self.stack_pop()?;
         for _ in 0..n.num_words() {
-            let ram_value = self.op_stack.pop()?;
-            self.ram_write(ram_pointer, ram_value);
+            let ram_value = self.stack_pop()?;
+            environment.write_ram(&mut self.ram, self.cycle_count, ram_pointer, ram_value);
             ram_pointer.increment();
         }
-        self.op_stack.push(ram_pointer);
-        let ram_calls = self.stop_recording_ram_calls();
+        self.stack_push(ram_pointer);
 
         self.instruction_pointer += 2;
-        Ok(ram_calls)
+        Ok(())
     }
 
-    fn ram_read(&mut self, ram_pointer: BFieldElement) -> BFieldElement {
-        let ram_value = self
-            .ram
-            .get(&ram_pointer)
-            .copied()
-            .unwrap_or(BFieldElement::ZERO);
+    #[inline]
+    fn hash<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(Digest::LEN)?;
+        let to_hash = self.stack_pop_multiple::<{ tip5::RATE }>()?;
 
-        let ram_table_call = RamTableCall {
-            clk: self.cycle_count,
-            ram_pointer,
-            ram_value,
-            is_write: false,
-        };
-        self.ram_calls.push(ram_table_call);
-
-        ram_value
-    }
-
-    fn ram_write(&mut self, ram_pointer: BFieldElement, ram_value: BFieldElement) {
-        let ram_table_call = RamTableCall {
-            clk: self.cycle_count,
-            ram_pointer,
-            ram_value,
-            is_write: true,
-        };
-        self.ram_calls.push(ram_table_call);
-
-        self.ram.insert(ram_pointer, ram_value);
-    }
-
-    fn hash(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
-        let to_hash = self.op_stack.pop_multiple::<{ tip5::RATE }>()?;
-
-        let mut hash_input = Tip5::new(sponge::Domain::FixedLength);
-        hash_input.state[..tip5::RATE].copy_from_slice(&to_hash);
-        let tip5_trace = hash_input.trace();
-        let hash_output = &tip5_trace[tip5_trace.len() - 1][0..Digest::LEN];
+        let mut tip5 = Tip5::new(sponge::Domain::FixedLength);
+        tip5.state[..tip5::RATE].copy_from_slice(&to_hash);
+        environment.permute(Instruction::Hash, &mut tip5);
 
         for i in (0..Digest::LEN).rev() {
-            self.op_stack.push(hash_output[i]);
+            self.stack_push(tip5.state[i]);
         }
 
-        let co_processor_calls = vec![CoProcessorCall::Tip5Trace(
-            Instruction::Hash,
-            Box::new(tip5_trace),
-        )];
-
         self.instruction_pointer += 1;
-        Ok(co_processor_calls)
+        Ok(())
     }
 
-    fn sponge_init(&mut self) -> Vec<CoProcessorCall> {
+    #[inline]
+    fn sponge_init<E: Environment>(&mut self, environment: &mut E) {
         self.sponge = Some(Tip5::init());
+        environment.reset_sponge();
         self.instruction_pointer += 1;
-        vec![CoProcessorCall::SpongeStateReset]
     }
 
-    fn sponge_absorb(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn sponge_absorb<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(tip5::RATE)?;
+        if self.sponge.is_none() {
+            return Err(InstructionError::SpongeNotInitialized.into());
+        }
+        let to_absorb = self.stack_pop_multiple::<{ tip5::RATE }>()?;
         let Some(ref mut sponge) = self.sponge else {
-            return Err(InstructionError::SpongeNotInitialized);
+            unreachable!("the Sponge was just seen to be initialized");
         };
-        let to_absorb = self.op_stack.pop_multiple::<{ tip5::RATE }>()?;
         sponge.state[..tip5::RATE].copy_from_slice(&to_absorb);
-        let tip5_trace = sponge.trace();
-
-        let co_processor_calls = vec![CoProcessorCall::Tip5Trace(
-            Instruction::SpongeAbsorb,
-            Box::new(tip5_trace),
-        )];
+        environment.permute(Instruction::SpongeAbsorb, sponge);
 
         self.instruction_pointer += 1;
-        Ok(co_processor_calls)
+        Ok(())
     }
 
-    fn sponge_absorb_mem(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn sponge_absorb_mem<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
         let Some(mut sponge) = self.sponge.take() else {
-            return Err(InstructionError::SpongeNotInitialized);
+            return Err(InstructionError::SpongeNotInitialized.into());
         };
 
-        self.start_recording_ram_calls();
-        let mut mem_pointer = self.op_stack.pop()?;
+        // Recording the execution relies on the order of these words: the
+        // k-th helper variable is the (k+4)-th word read.
+        let mut mem_pointer = self.stack_pop()?;
         for i in 0..tip5::RATE {
-            let element = self.ram_read(mem_pointer);
+            let element = environment.read_ram(&self.ram, self.cycle_count, mem_pointer);
             mem_pointer.increment();
             sponge.state[i] = element;
 
@@ -1012,324 +1287,343 @@ impl VMState {
                 self.op_stack[i] = element;
             }
         }
-        self.op_stack.push(mem_pointer);
+        self.stack_push(mem_pointer);
 
-        let tip5_trace = sponge.trace();
+        environment.permute(Instruction::SpongeAbsorb, &mut sponge);
         self.sponge = Some(sponge);
 
-        let mut co_processor_calls = self.stop_recording_ram_calls();
-        co_processor_calls.push(CoProcessorCall::Tip5Trace(
-            Instruction::SpongeAbsorb,
-            Box::new(tip5_trace),
-        ));
-
         self.instruction_pointer += 1;
-        Ok(co_processor_calls)
+        Ok(())
     }
 
-    fn sponge_squeeze(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
-        let Some(ref mut sponge) = self.sponge else {
-            return Err(InstructionError::SpongeNotInitialized);
+    #[inline]
+    fn sponge_squeeze<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
+        let Some(mut sponge) = self.sponge.take() else {
+            return Err(InstructionError::SpongeNotInitialized.into());
         };
         for i in (0..tip5::RATE).rev() {
-            self.op_stack.push(sponge.state[i]);
+            self.stack_push(sponge.state[i]);
         }
-        let tip5_trace = sponge.trace();
-
-        let co_processor_calls = vec![CoProcessorCall::Tip5Trace(
-            Instruction::SpongeSqueeze,
-            Box::new(tip5_trace),
-        )];
+        environment.permute(Instruction::SpongeSqueeze, &mut sponge);
+        self.sponge = Some(sponge);
 
         self.instruction_pointer += 1;
-        Ok(co_processor_calls)
+        Ok(())
     }
 
-    fn assert_vector(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn assert_vector(&mut self) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(Digest::LEN)?;
         for i in 0..Digest::LEN {
             let expected = self.op_stack[i];
             let actual = self.op_stack[i + Digest::LEN];
             if expected != actual {
                 let error = self.contextualized_assertion_error(expected, actual);
-                return Err(InstructionError::VectorAssertionFailed(i, error));
+                return Err(InstructionError::VectorAssertionFailed(i, error).into());
             }
         }
-        self.op_stack.pop_multiple::<{ Digest::LEN }>()?;
+        self.stack_pop_multiple::<{ Digest::LEN }>()?;
         self.instruction_pointer += 1;
-        Ok(vec![])
+        Ok(())
     }
 
-    fn add(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
-        let lhs = self.op_stack.pop()?;
-        let rhs = self.op_stack.pop()?;
-        self.op_stack.push(lhs + rhs);
+    #[inline]
+    fn add(&mut self) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(1)?;
+        let lhs = self.stack_pop()?;
+        let rhs = self.stack_pop()?;
+        self.stack_push(lhs + rhs);
 
         self.instruction_pointer += 1;
-        Ok(vec![])
+        Ok(())
     }
 
-    fn addi(&mut self, i: BFieldElement) -> Vec<CoProcessorCall> {
+    #[inline]
+    fn addi(&mut self, i: BFieldElement) {
         self.op_stack[0] += i;
         self.instruction_pointer += 2;
-        vec![]
     }
 
-    fn mul(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
-        let lhs = self.op_stack.pop()?;
-        let rhs = self.op_stack.pop()?;
-        self.op_stack.push(lhs * rhs);
+    #[inline]
+    fn mul(&mut self) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(1)?;
+        let lhs = self.stack_pop()?;
+        let rhs = self.stack_pop()?;
+        self.stack_push(lhs * rhs);
 
         self.instruction_pointer += 1;
-        Ok(vec![])
+        Ok(())
     }
 
-    fn invert(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn invert(&mut self) -> StepResult<()> {
         let top_of_stack = self.op_stack[0];
         if top_of_stack.is_zero() {
-            return Err(InstructionError::InverseOfZero);
+            return Err(InstructionError::InverseOfZero.into());
         }
-        let _ = self.op_stack.pop()?;
-        self.op_stack.push(top_of_stack.inverse());
+        let _ = self.stack_pop()?;
+        self.stack_push(top_of_stack.inverse());
         self.instruction_pointer += 1;
-        Ok(vec![])
+        Ok(())
     }
 
-    fn eq(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
-        let lhs = self.op_stack.pop()?;
-        let rhs = self.op_stack.pop()?;
+    #[inline]
+    fn eq(&mut self) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(1)?;
+        let lhs = self.stack_pop()?;
+        let rhs = self.stack_pop()?;
         let eq: u32 = (lhs == rhs).into();
-        self.op_stack.push(eq.into());
+        self.stack_push(bfe_from_u32(eq));
 
         self.instruction_pointer += 1;
-        Ok(vec![])
+        Ok(())
     }
 
-    fn split(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
-        let top_of_stack = self.op_stack.pop()?;
-        let lo = bfe!(top_of_stack.value() & 0xffff_ffff);
-        let hi = bfe!(top_of_stack.value() >> 32);
-        self.op_stack.push(hi);
-        self.op_stack.push(lo);
+    #[inline]
+    fn split<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
+        let top_of_stack = self.stack_pop()?.value();
+        let lo = bfe_from_u32((top_of_stack & 0xffff_ffff) as u32);
+        let hi = bfe_from_u32((top_of_stack >> 32) as u32);
+        self.stack_push(hi);
+        self.stack_push(lo);
 
-        let u32_table_entry = U32TableEntry::new(Instruction::Split, lo, hi);
-        let co_processor_calls = vec![CoProcessorCall::U32(u32_table_entry)];
+        environment.call_u32(|| U32TableEntry::new(Instruction::Split, lo, hi));
 
         self.instruction_pointer += 1;
-        Ok(co_processor_calls)
+        Ok(())
     }
 
-    fn lt(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn lt<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(1)?;
         self.op_stack.is_u32(OpStackElement::ST0)?;
         self.op_stack.is_u32(OpStackElement::ST1)?;
-        let lhs = self.op_stack.pop_u32()?;
-        let rhs = self.op_stack.pop_u32()?;
+        let lhs = self.stack_pop_u32()?;
+        let rhs = self.stack_pop_u32()?;
         let lt: u32 = (lhs < rhs).into();
-        self.op_stack.push(lt.into());
+        self.stack_push(bfe_from_u32(lt));
 
-        let u32_table_entry = U32TableEntry::new(Instruction::Lt, lhs, rhs);
-        let co_processor_calls = vec![CoProcessorCall::U32(u32_table_entry)];
+        environment.call_u32(|| U32TableEntry::new(Instruction::Lt, lhs, rhs));
 
         self.instruction_pointer += 1;
-        Ok(co_processor_calls)
+        Ok(())
     }
 
-    fn and(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn and<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(1)?;
         self.op_stack.is_u32(OpStackElement::ST0)?;
         self.op_stack.is_u32(OpStackElement::ST1)?;
-        let lhs = self.op_stack.pop_u32()?;
-        let rhs = self.op_stack.pop_u32()?;
+        let lhs = self.stack_pop_u32()?;
+        let rhs = self.stack_pop_u32()?;
         let and = lhs & rhs;
-        self.op_stack.push(and.into());
+        self.stack_push(bfe_from_u32(and));
 
-        let u32_table_entry = U32TableEntry::new(Instruction::And, lhs, rhs);
-        let co_processor_calls = vec![CoProcessorCall::U32(u32_table_entry)];
+        environment.call_u32(|| U32TableEntry::new(Instruction::And, lhs, rhs));
 
         self.instruction_pointer += 1;
-        Ok(co_processor_calls)
+        Ok(())
     }
 
-    fn xor(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn xor<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(1)?;
         self.op_stack.is_u32(OpStackElement::ST0)?;
         self.op_stack.is_u32(OpStackElement::ST1)?;
-        let lhs = self.op_stack.pop_u32()?;
-        let rhs = self.op_stack.pop_u32()?;
+        let lhs = self.stack_pop_u32()?;
+        let rhs = self.stack_pop_u32()?;
         let xor = lhs ^ rhs;
-        self.op_stack.push(xor.into());
+        self.stack_push(bfe_from_u32(xor));
 
         // Triton VM uses the following equality to compute the results of both
         // the `and` and `xor` instruction using the u32 coprocessor's `and`
         // capability: a ^ b = a + b - 2 · (a & b)
-        let u32_table_entry = U32TableEntry::new(Instruction::And, lhs, rhs);
-        let co_processor_calls = vec![CoProcessorCall::U32(u32_table_entry)];
+        environment.call_u32(|| U32TableEntry::new(Instruction::And, lhs, rhs));
 
         self.instruction_pointer += 1;
-        Ok(co_processor_calls)
+        Ok(())
     }
 
-    fn log_2_floor(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn log_2_floor<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
         self.op_stack.is_u32(OpStackElement::ST0)?;
         let top_of_stack = self.op_stack[0];
         if top_of_stack.is_zero() {
-            return Err(InstructionError::LogarithmOfZero);
+            return Err(InstructionError::LogarithmOfZero.into());
         }
-        let top_of_stack = self.op_stack.pop_u32()?;
+        let top_of_stack = self.stack_pop_u32()?;
         let log_2_floor = top_of_stack.ilog2();
-        self.op_stack.push(log_2_floor.into());
+        self.stack_push(bfe_from_u32(log_2_floor));
 
-        let u32_table_entry = U32TableEntry::new(Instruction::Log2Floor, top_of_stack, 0);
-        let co_processor_calls = vec![CoProcessorCall::U32(u32_table_entry)];
+        environment.call_u32(|| U32TableEntry::new(Instruction::Log2Floor, top_of_stack, 0));
 
         self.instruction_pointer += 1;
-        Ok(co_processor_calls)
+        Ok(())
     }
 
-    fn pow(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn pow<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(1)?;
         self.op_stack.is_u32(OpStackElement::ST1)?;
-        let base = self.op_stack.pop()?;
-        let exponent = self.op_stack.pop_u32()?;
+        let base = self.stack_pop()?;
+        let exponent = self.stack_pop_u32()?;
         let base_pow_exponent = base.mod_pow(exponent.into());
-        self.op_stack.push(base_pow_exponent);
+        self.stack_push(base_pow_exponent);
 
-        let u32_table_entry = U32TableEntry::new(Instruction::Pow, base, exponent);
-        let co_processor_calls = vec![CoProcessorCall::U32(u32_table_entry)];
+        environment.call_u32(|| U32TableEntry::new(Instruction::Pow, base, exponent));
 
         self.instruction_pointer += 1;
-        Ok(co_processor_calls)
+        Ok(())
     }
 
-    fn div_mod(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn div_mod<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
         self.op_stack.is_u32(OpStackElement::ST0)?;
         self.op_stack.is_u32(OpStackElement::ST1)?;
         let denominator = self.op_stack[1];
         if denominator.is_zero() {
-            return Err(InstructionError::DivisionByZero);
+            return Err(InstructionError::DivisionByZero.into());
         }
 
-        let numerator = self.op_stack.pop_u32()?;
-        let denominator = self.op_stack.pop_u32()?;
+        let numerator = self.stack_pop_u32()?;
+        let denominator = self.stack_pop_u32()?;
         let quotient = numerator / denominator;
         let remainder = numerator % denominator;
 
-        self.op_stack.push(quotient.into());
-        self.op_stack.push(remainder.into());
+        self.stack_push(bfe_from_u32(quotient));
+        self.stack_push(bfe_from_u32(remainder));
 
-        let remainder_is_less_than_denominator =
-            U32TableEntry::new(Instruction::Lt, remainder, denominator);
-        let numerator_and_quotient_range_check =
-            U32TableEntry::new(Instruction::Split, numerator, quotient);
-        let co_processor_calls = vec![
-            CoProcessorCall::U32(remainder_is_less_than_denominator),
-            CoProcessorCall::U32(numerator_and_quotient_range_check),
-        ];
+        // remainder is less than denominator
+        environment.call_u32(|| U32TableEntry::new(Instruction::Lt, remainder, denominator));
+
+        // range check of numerator and quotient
+        environment.call_u32(|| U32TableEntry::new(Instruction::Split, numerator, quotient));
 
         self.instruction_pointer += 1;
-        Ok(co_processor_calls)
+        Ok(())
     }
 
-    fn pop_count(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn pop_count<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
         self.op_stack.is_u32(OpStackElement::ST0)?;
-        let top_of_stack = self.op_stack.pop_u32()?;
+        let top_of_stack = self.stack_pop_u32()?;
         let pop_count = top_of_stack.count_ones();
-        self.op_stack.push(pop_count.into());
+        self.stack_push(bfe_from_u32(pop_count));
 
-        let u32_table_entry = U32TableEntry::new(Instruction::PopCount, top_of_stack, 0);
-        let co_processor_calls = vec![CoProcessorCall::U32(u32_table_entry)];
+        environment.call_u32(|| U32TableEntry::new(Instruction::PopCount, top_of_stack, 0));
 
         self.instruction_pointer += 1;
-        Ok(co_processor_calls)
+        Ok(())
     }
 
-    fn xx_add(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
-        let lhs = self.op_stack.pop_extension_field_element()?;
-        let rhs = self.op_stack.pop_extension_field_element()?;
-        self.op_stack.push_extension_field_element(lhs + rhs);
+    #[inline]
+    fn xx_add(&mut self) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(EXTENSION_DEGREE)?;
+        let lhs = self.stack_pop_extension_field_element()?;
+        let rhs = self.stack_pop_extension_field_element()?;
+        self.stack_push_extension_field_element(lhs + rhs);
         self.instruction_pointer += 1;
-        Ok(vec![])
+        Ok(())
     }
 
-    fn xx_mul(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
-        let lhs = self.op_stack.pop_extension_field_element()?;
-        let rhs = self.op_stack.pop_extension_field_element()?;
-        self.op_stack.push_extension_field_element(lhs * rhs);
+    #[inline]
+    fn xx_mul(&mut self) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(EXTENSION_DEGREE)?;
+        let lhs = self.stack_pop_extension_field_element()?;
+        let rhs = self.stack_pop_extension_field_element()?;
+        self.stack_push_extension_field_element(lhs * rhs);
         self.instruction_pointer += 1;
-        Ok(vec![])
+        Ok(())
     }
 
-    fn x_invert(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn x_invert(&mut self) -> StepResult<()> {
         let top_of_stack = self.op_stack.peek_at_top_extension_field_element();
         if top_of_stack.is_zero() {
-            return Err(InstructionError::InverseOfZero);
+            return Err(InstructionError::InverseOfZero.into());
         }
         let inverse = top_of_stack.inverse();
-        let _ = self.op_stack.pop_extension_field_element()?;
-        self.op_stack.push_extension_field_element(inverse);
+        let _ = self.stack_pop_extension_field_element()?;
+        self.stack_push_extension_field_element(inverse);
         self.instruction_pointer += 1;
-        Ok(vec![])
+        Ok(())
     }
 
-    fn xb_mul(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
-        let lhs = self.op_stack.pop()?;
-        let rhs = self.op_stack.pop_extension_field_element()?;
-        self.op_stack.push_extension_field_element(lhs.lift() * rhs);
+    #[inline]
+    fn xb_mul(&mut self) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(1)?;
+        let lhs = self.stack_pop()?;
+        let rhs = self.stack_pop_extension_field_element()?;
+        self.stack_push_extension_field_element(lhs.lift() * rhs);
 
         self.instruction_pointer += 1;
-        Ok(vec![])
+        Ok(())
     }
 
-    fn write_io(&mut self, n: NumberOfWords) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn write_io(&mut self, n: NumberOfWords) -> StepResult<()> {
+        self.ensure_stack_can_shrink_by(n.num_words())?;
         for _ in 0..n.num_words() {
-            let top_of_stack = self.op_stack.pop()?;
+            let top_of_stack = self.stack_pop()?;
             self.public_output.push(top_of_stack);
         }
 
         self.instruction_pointer += 2;
-        Ok(vec![])
+        Ok(())
     }
 
-    fn read_io(&mut self, n: NumberOfWords) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn read_io(&mut self, n: NumberOfWords) -> StepResult<()> {
         let input_len = self.public_input.len();
         if input_len < n.num_words() {
-            return Err(InstructionError::EmptyPublicInput(input_len));
+            return Err(InstructionError::EmptyPublicInput(input_len).into());
         }
         for _ in 0..n.num_words() {
             let read_element = self.public_input.pop_front().unwrap();
-            self.op_stack.push(read_element);
+            self.stack_push(read_element);
         }
 
         self.instruction_pointer += 2;
-        Ok(vec![])
+        Ok(())
     }
 
-    fn merkle_step_non_determinism(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn merkle_step_non_determinism<E: Environment>(
+        &mut self,
+        environment: &mut E,
+    ) -> StepResult<()> {
         self.op_stack.is_u32(OpStackElement::ST5)?;
         let sibling_digest = self.pop_secret_digest()?;
-        self.merkle_step(sibling_digest)
+        self.merkle_step(environment, sibling_digest)
     }
 
-    fn merkle_step_mem(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+    #[inline]
+    fn merkle_step_mem<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
         self.op_stack.is_u32(OpStackElement::ST5)?;
-        self.start_recording_ram_calls();
+
+        // Recording the execution relies on the order of these words: the
+        // k-th helper variable is the k-th word read.
         let mut ram_pointer = self.op_stack[7];
         let Digest(mut sibling_digest) = Digest::default();
         for digest_element in &mut sibling_digest {
-            *digest_element = self.ram_read(ram_pointer);
+            *digest_element = environment.read_ram(&self.ram, self.cycle_count, ram_pointer);
             ram_pointer.increment();
         }
         self.op_stack[7] = ram_pointer;
 
-        let mut co_processor_calls = self.merkle_step(sibling_digest)?;
-        co_processor_calls.extend(self.stop_recording_ram_calls());
-        Ok(co_processor_calls)
+        self.merkle_step(environment, sibling_digest)
     }
 
-    fn merkle_step(
+    #[inline]
+    fn merkle_step<E: Environment>(
         &mut self,
+        environment: &mut E,
         sibling_digest: [BFieldElement; Digest::LEN],
-    ) -> InstructionResult<Vec<CoProcessorCall>> {
+    ) -> StepResult<()> {
         let node_index = self.op_stack.get_u32(OpStackElement::ST5)?;
         let parent_node_index = node_index / 2;
 
-        let accumulator_digest = self.op_stack.pop_multiple::<{ Digest::LEN }>()?;
+        let accumulator_digest = self.stack_pop_multiple::<{ Digest::LEN }>()?;
         let (left_sibling, right_sibling) = match node_index % 2 {
             0 => (accumulator_digest, sibling_digest),
             1 => (sibling_digest, accumulator_digest),
@@ -1339,66 +1633,64 @@ impl VMState {
         let mut tip5 = Tip5::new(sponge::Domain::FixedLength);
         tip5.state[..Digest::LEN].copy_from_slice(&left_sibling);
         tip5.state[Digest::LEN..2 * Digest::LEN].copy_from_slice(&right_sibling);
-        let tip5_trace = tip5.trace();
-        let accumulator_digest = &tip5_trace.last().unwrap()[0..Digest::LEN];
+        environment.permute(Instruction::Hash, &mut tip5);
 
-        for &digest_element in accumulator_digest.iter().rev() {
-            self.op_stack.push(digest_element);
+        for i in (0..Digest::LEN).rev() {
+            self.stack_push(tip5.state[i]);
         }
-        self.op_stack[5] = parent_node_index.into();
+        self.op_stack[5] = bfe_from_u32(parent_node_index);
+
+        // the indices are u32s
+        environment
+            .call_u32(|| U32TableEntry::new(Instruction::Split, node_index, parent_node_index));
 
         self.instruction_pointer += 1;
-
-        let hash_co_processor_call =
-            CoProcessorCall::Tip5Trace(Instruction::Hash, Box::new(tip5_trace));
-        let indices_are_u32 = CoProcessorCall::U32(U32TableEntry::new(
-            Instruction::Split,
-            node_index,
-            parent_node_index,
-        ));
-        let co_processor_calls = vec![hash_co_processor_call, indices_are_u32];
-        Ok(co_processor_calls)
+        Ok(())
     }
 
-    fn xx_dot_step(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
-        self.start_recording_ram_calls();
-        let mut rhs_address = self.op_stack.pop()?;
-        let mut lhs_address = self.op_stack.pop()?;
+    #[inline]
+    fn xx_dot_step<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
+        let mut rhs_address = self.stack_pop()?;
+        let mut lhs_address = self.stack_pop()?;
         let mut rhs = xfe!(0);
         let mut lhs = xfe!(0);
+
+        // Recording the execution relies on the order of these words: the
+        // helper variables are the 0th, 2nd, 4th, 1st, 3rd, and 5th word read.
         for i in 0..EXTENSION_DEGREE {
-            rhs.coefficients[i] = self.ram_read(rhs_address);
+            rhs.coefficients[i] = environment.read_ram(&self.ram, self.cycle_count, rhs_address);
             rhs_address.increment();
-            lhs.coefficients[i] = self.ram_read(lhs_address);
+            lhs.coefficients[i] = environment.read_ram(&self.ram, self.cycle_count, lhs_address);
             lhs_address.increment();
         }
-        let accumulator = self.op_stack.pop_extension_field_element()? + rhs * lhs;
-        self.op_stack.push_extension_field_element(accumulator);
-        self.op_stack.push(lhs_address);
-        self.op_stack.push(rhs_address);
+        let accumulator = self.stack_pop_extension_field_element()? + rhs * lhs;
+        self.stack_push_extension_field_element(accumulator);
+        self.stack_push(lhs_address);
+        self.stack_push(rhs_address);
         self.instruction_pointer += 1;
-        let ram_calls = self.stop_recording_ram_calls();
-        Ok(ram_calls)
+        Ok(())
     }
 
-    fn xb_dot_step(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
-        self.start_recording_ram_calls();
-        let mut rhs_address = self.op_stack.pop()?;
-        let mut lhs_address = self.op_stack.pop()?;
-        let rhs = self.ram_read(rhs_address);
+    #[inline]
+    fn xb_dot_step<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
+        let mut rhs_address = self.stack_pop()?;
+        let mut lhs_address = self.stack_pop()?;
+
+        // Recording the execution relies on the order of these words: the
+        // k-th helper variable is the k-th word read.
+        let rhs = environment.read_ram(&self.ram, self.cycle_count, rhs_address);
         rhs_address.increment();
         let mut lhs = xfe!(0);
         for i in 0..EXTENSION_DEGREE {
-            lhs.coefficients[i] = self.ram_read(lhs_address);
+            lhs.coefficients[i] = environment.read_ram(&self.ram, self.cycle_count, lhs_address);
             lhs_address.increment();
         }
-        let accumulator = self.op_stack.pop_extension_field_element()? + rhs * lhs;
-        self.op_stack.push_extension_field_element(accumulator);
-        self.op_stack.push(lhs_address);
-        self.op_stack.push(rhs_address);
+        let accumulator = self.stack_pop_extension_field_element()? + rhs * lhs;
+        self.stack_push_extension_field_element(accumulator);
+        self.stack_push(lhs_address);
+        self.stack_push(rhs_address);
         self.instruction_pointer += 1;
-        let ram_calls = self.stop_recording_ram_calls();
-        Ok(ram_calls)
+        Ok(())
     }
 
     pub fn to_processor_row(&self) -> Array1<BFieldElement> {
@@ -1407,6 +1699,18 @@ impl VMState {
 
     /// Like [`Self::to_processor_row`], without allocating memory.
     pub(crate) fn processor_row(&self) -> [BFieldElement; ProcessorMainColumn::COUNT] {
+        let ram_read = |address, _| self.ram.get(&address).copied().unwrap_or_else(|| bfe!(0));
+        self.processor_row_of(&self.program.instructions, ram_read)
+    }
+
+    /// Like [`Self::processor_row`], for a machine whose program and RAM are
+    /// kept somewhere else; see [`Self::derive_helper_variables_of`].
+    #[inline]
+    fn processor_row_of(
+        &self,
+        instructions: &[Instruction],
+        ram_read: impl Fn(BFieldElement, usize) -> BFieldElement,
+    ) -> [BFieldElement; ProcessorMainColumn::COUNT] {
         use ProcessorMainColumn as Col;
         use isa::instruction::InstructionBit;
 
@@ -1420,11 +1724,12 @@ impl VMState {
         row[Col::IP.main_index()] = bfe_from_u32(self.instruction_pointer as u32);
 
         // Like `Instruction::ib`, with the opcode at hand.
-        let current_instruction = self.current_instruction().unwrap_or(Instruction::Nop);
+        let current_instruction = instructions.get(self.instruction_pointer);
+        let current_instruction = current_instruction.copied().unwrap_or(Instruction::Nop);
         let opcode = current_instruction.opcode();
         let ib = |bit: InstructionBit| bfe_from_u32((opcode >> usize::from(bit)) & 1);
         row[Col::CI.main_index()] = bfe_from_u32(opcode);
-        row[Col::NIA.main_index()] = self.next_instruction_or_argument();
+        row[Col::NIA.main_index()] = self.next_instruction_or_argument(instructions);
         row[Col::IB0.main_index()] = ib(InstructionBit::IB0);
         row[Col::IB1.main_index()] = ib(InstructionBit::IB1);
         row[Col::IB2.main_index()] = ib(InstructionBit::IB2);
@@ -1452,9 +1757,9 @@ impl VMState {
         row[Col::ST13.main_index()] = self.op_stack[13];
         row[Col::ST14.main_index()] = self.op_stack[14];
         row[Col::ST15.main_index()] = self.op_stack[15];
-        row[Col::OpStackPointer.main_index()] = self.op_stack.pointer();
+        row[Col::OpStackPointer.main_index()] = bfe_from_len(self.op_stack.len());
 
-        let helper_variables = self.derive_helper_variables();
+        let helper_variables = self.derive_helper_variables_of(instructions, ram_read);
         row[Col::HV0.main_index()] = helper_variables[0];
         row[Col::HV1.main_index()] = helper_variables[1];
         row[Col::HV2.main_index()] = helper_variables[2];
@@ -1474,21 +1779,22 @@ impl VMState {
     /// separator of the program.
     ///
     /// If the instruction pointer is out of bounds, the returned NIA is 0.
-    fn next_instruction_or_argument(&self) -> BFieldElement {
-        let Ok(current_instruction) = self.current_instruction() else {
+    fn next_instruction_or_argument(&self, instructions: &[Instruction]) -> BFieldElement {
+        let Some(current_instruction) = instructions.get(self.instruction_pointer) else {
             return bfe!(0);
         };
         if let Some(argument) = current_instruction.arg() {
             return argument;
         }
-        match self.next_instruction() {
-            Ok(next_instruction) => next_instruction.opcode_b(),
-            Err(_) => bfe!(1),
+        let next_instruction_pointer = self.instruction_pointer + current_instruction.size();
+        match instructions.get(next_instruction_pointer) {
+            Some(next_instruction) => bfe_from_u32(next_instruction.opcode()),
+            None => bfe!(1),
         }
     }
 
     fn jump_stack_pointer(&self) -> BFieldElement {
-        (self.jump_stack.len() as u64).into()
+        bfe_from_len(self.jump_stack.len())
     }
 
     fn jump_stack_origin(&self) -> BFieldElement {
@@ -1521,35 +1827,43 @@ impl VMState {
         maybe_next_instruction.ok_or(InstructionError::InstructionPointerOverflow)
     }
 
-    fn jump_stack_pop(&mut self) -> InstructionResult<(BFieldElement, BFieldElement)> {
-        self.jump_stack
-            .pop()
-            .ok_or(InstructionError::JumpStackIsEmpty)
+    #[inline]
+    fn jump_stack_pop(&mut self) -> StepResult<(BFieldElement, BFieldElement)> {
+        let entry = self.jump_stack.pop();
+        entry.ok_or_else(|| InstructionError::JumpStackIsEmpty.into())
     }
 
-    fn jump_stack_peek(&mut self) -> InstructionResult<(BFieldElement, BFieldElement)> {
-        self.jump_stack
-            .last()
-            .copied()
-            .ok_or(InstructionError::JumpStackIsEmpty)
+    #[inline]
+    fn jump_stack_peek(&mut self) -> StepResult<(BFieldElement, BFieldElement)> {
+        let entry = self.jump_stack.last().copied();
+        entry.ok_or_else(|| InstructionError::JumpStackIsEmpty.into())
     }
 
-    fn pop_secret_digest(&mut self) -> InstructionResult<[BFieldElement; Digest::LEN]> {
-        let digest = self
-            .secret_digests
-            .pop_front()
-            .ok_or(InstructionError::EmptySecretDigestInput)?;
+    #[inline]
+    fn pop_secret_digest(&mut self) -> StepResult<[BFieldElement; Digest::LEN]> {
+        let Some(digest) = self.secret_digests.pop_front() else {
+            return Err(InstructionError::EmptySecretDigestInput.into());
+        };
         Ok(digest.values())
     }
 
     /// Run Triton VM on this state to completion, or until an error occurs.
     pub fn run(&mut self) -> InstructionResult<()> {
-        let mut co_processor_calls = vec![];
-        while !self.halting {
-            co_processor_calls.clear();
-            self.step_into(&mut co_processor_calls)?;
+        let mut fast_forward = FastForward::new(&self.ram);
+        let result = self.run_in(&mut fast_forward);
+        fast_forward.write_modified_ram_to(&mut self.ram);
+        Ok(result?)
+    }
+
+    /// Like [`Self::run`], in the given [`Environment`].
+    fn run_in<E: Environment>(&mut self, environment: &mut E) -> StepResult<()> {
+        let instructions = std::mem::take(&mut self.program.instructions);
+        let mut result = Ok(());
+        while !self.halting && result.is_ok() {
+            result = self.step_through(&instructions, environment);
         }
-        Ok(())
+        self.program.instructions = instructions;
+        result
     }
 
     fn contextualized_assertion_error(
@@ -1870,6 +2184,75 @@ pub(crate) mod tests {
                 test_instruction.op_stack_size_influence() == stack_size_difference,
                 "{test_instruction}"
             );
+        }
+    }
+
+    /// The only instructions for which the stack can be too shallow are those
+    /// that shrink it. They must not change anything if it is.
+    #[macro_rules_attr::apply(test)]
+    fn instructions_fail_on_too_shallow_stack_without_changing_the_state() {
+        // a call's destination cannot be written as an address
+        let is_no_call = |instruction: &Instruction| !matches!(instruction, Instruction::Call(_));
+        for test_instruction in ALL_INSTRUCTIONS.into_iter().filter(is_no_call) {
+            for num_push_instructions in 0..=tip5::RATE {
+                let push_instructions = triton_asm![push 1; num_push_instructions];
+                let program = triton_program!(sponge_init {&push_instructions} {test_instruction});
+                let public_input = PublicInput::from(bfe_array![0; 5]);
+                let non_determinism =
+                    NonDeterminism::from(bfe_array![0; 5]).with_digests([Digest::default()]);
+
+                let mut vm_state = VMState::new(program, public_input, non_determinism);
+                for _ in 0..=num_push_instructions {
+                    let_assert!(Ok(_) = vm_state.step());
+                }
+                let state_before_test_instruction = vm_state.clone();
+                let is_too_shallow = matches!(
+                    vm_state.step(),
+                    Err(InstructionError::OpStackError(OpStackError::TooShallow))
+                );
+
+                let stack_size_influence = test_instruction.op_stack_size_influence();
+                let must_be_too_shallow = num_push_instructions as i32 + stack_size_influence < 0;
+                assert!(
+                    must_be_too_shallow == is_too_shallow,
+                    "{test_instruction} after {num_push_instructions} push instructions"
+                );
+                if is_too_shallow {
+                    assert!(
+                        state_before_test_instruction == vm_state,
+                        "{test_instruction}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn co_processor_calls_of_merkle_step_mem_come_in_the_usual_order() {
+        let TestableProgram {
+            program,
+            public_input,
+            non_determinism,
+            ..
+        } = test_program_for_merkle_step_mem_right_sibling();
+        let mut vm_state = VMState::new(program, public_input, non_determinism);
+        while vm_state.current_instruction() != Ok(Instruction::MerkleStepMem) {
+            let_assert!(Ok(_) = vm_state.step());
+        }
+
+        let_assert!(Ok(co_processor_calls) = vm_state.step());
+        let_assert!(
+            [
+                CoProcessorCall::Tip5Trace(Instruction::Hash, _),
+                CoProcessorCall::U32(_),
+                ram_calls @ ..
+            ] = &co_processor_calls[..]
+        );
+        assert!(Digest::LEN == ram_calls.len());
+        for (i, ram_call) in ram_calls.iter().enumerate() {
+            let_assert!(CoProcessorCall::Ram(ram_call) = ram_call);
+            assert!(bfe!(1337 + i as u64) == ram_call.ram_pointer);
+            assert!(!ram_call.is_write);
         }
     }
 
@@ -3869,6 +4252,17 @@ pub(crate) mod tests {
         let state = VMState::new(program, public_input, non_determinism);
         let expected = VM::trace_execution_of_state_sequentially(state.clone());
 
+        // running the program changes the state in the same way
+        let mut run_state = state.clone();
+        match (&expected, run_state.run()) {
+            (Ok((_, expected_state)), Ok(())) => assert!(*expected_state == run_state),
+            (Err(expected_err), Err(actual_err)) => {
+                assert!(expected_err.source == actual_err);
+                assert!(*expected_err.vm_state == run_state);
+            }
+            (expected, actual) => panic!("results differ: {expected:?} vs {actual:?}"),
+        }
+
         let segmentations = [
             (1, 1),
             (1, 2),
@@ -3877,13 +4271,16 @@ pub(crate) mod tests {
             (2, 5),
             (3, 4),
             (5, 2),
+            (17, 1000),
             (64, 8),
         ];
-        for (min_steps_per_segment, max_num_segments) in segmentations {
+        for (segment_len, max_num_segments) in segmentations {
+            let restore_ram = true;
             let actual = VM::trace_execution_of_state_in_segments(
                 state.clone(),
-                min_steps_per_segment,
+                segment_len,
                 max_num_segments,
+                restore_ram,
             );
             match (&expected, actual) {
                 (Ok((expected_aet, expected_state)), Ok((actual_aet, actual_state))) => {

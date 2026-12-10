@@ -60,25 +60,19 @@ pub(crate) fn base_field_element_into_16_bit_limbs(x: BFieldElement) -> [u16; 4]
     [0, 16, 32, 48].map(|shift| ((r_times_x >> shift) & 0xffff) as u16)
 }
 
-/// Convert a permutation trace to a segment in the Hash Table.
+/// The number of elements of a permutation trace's segment in the Hash Table.
+pub(crate) const TRACE_TABLE_ROWS_LEN: usize = (tip5::NUM_ROUNDS + 1) * MainColumn::COUNT;
+
+/// Convert a permutation trace to a segment in the Hash Table: write the
+/// segment's rows, in row-major order, to the given slice, which must hold
+/// [`TRACE_TABLE_ROWS_LEN`] zeros.
+///
+/// Recording a trace does this for every permutation: no memory is allocated
+/// along the way.
 ///
 /// **Note**: The current instruction [`CI`][ci] is _not_ set.
 ///
 /// [ci]: air::table_column::HashMainColumn::CI
-pub(crate) fn trace_to_table_rows(trace: PermutationTrace) -> Array2<BFieldElement> {
-    let mut table_rows = vec![BFieldElement::ZERO; TRACE_TABLE_ROWS_LEN];
-    fill_table_rows_using_trace(&mut table_rows, trace);
-    Array2::from_shape_vec([trace.len(), MainColumn::COUNT], table_rows).unwrap()
-}
-
-/// The number of elements of a permutation trace's segment in the Hash Table.
-pub(crate) const TRACE_TABLE_ROWS_LEN: usize = (tip5::NUM_ROUNDS + 1) * MainColumn::COUNT;
-
-/// Like [`trace_to_table_rows`], but write the rows, in row-major order, to
-/// the given slice, which must hold [`TRACE_TABLE_ROWS_LEN`] zeros.
-///
-/// Recording a trace does this for every permutation: no memory is allocated
-/// along the way.
 pub(crate) fn fill_table_rows_using_trace(
     table_rows: &mut [BFieldElement],
     trace: PermutationTrace,
@@ -709,8 +703,8 @@ pub(crate) mod tests {
     }
 
     /// The two ways of filling rows of the Hash Table must not drift apart:
-    /// [`trace_to_table_rows`] handles whole permutation traces and inverts
-    /// in batches, [`trace_row_to_table_row`] handles single rows.
+    /// [`fill_table_rows_using_trace`] handles whole permutation traces and
+    /// inverts in batches, [`trace_row_to_table_row`] handles single rows.
     #[macro_rules_attr::apply(test)]
     fn converting_a_trace_agrees_with_converting_its_rows_one_by_one() {
         // The inverse-or-zero columns are zero only for state elements whose
@@ -726,10 +720,13 @@ pub(crate) mod tests {
 
         for state in states {
             let trace = Tip5 { state }.trace();
-            let rows = trace_to_table_rows(trace);
-            assert_eq!(trace.len(), rows.nrows());
-            for (round_number, (&trace_row, row)) in trace.iter().zip(rows.rows()).enumerate() {
-                assert_eq!(trace_row_to_table_row(trace_row, round_number), row);
+            let mut rows = vec![BFieldElement::ZERO; TRACE_TABLE_ROWS_LEN];
+            fill_table_rows_using_trace(&mut rows, trace);
+            let rows = rows.chunks_exact(MainColumn::COUNT);
+            assert_eq!(trace.len(), rows.len());
+            for (round_number, (&trace_row, row)) in trace.iter().zip(rows).enumerate() {
+                let expected_row = trace_row_to_table_row(trace_row, round_number);
+                assert_eq!(expected_row.as_slice().unwrap(), row);
             }
         }
     }

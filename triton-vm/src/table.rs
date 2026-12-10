@@ -25,6 +25,15 @@ pub(crate) const fn bfe_from_u32(value: u32) -> BFieldElement {
     BFieldElement::from_raw_u64((value << 32) - value)
 }
 
+/// The field element whose value is the given length, like that of a stack.
+#[inline]
+pub(crate) fn bfe_from_len(len: usize) -> BFieldElement {
+    match u32::try_from(len) {
+        Ok(len) => bfe_from_u32(len),
+        Err(_) => BFieldElement::new(u64::try_from(len).unwrap()),
+    }
+}
+
 pub mod auxiliary_table;
 pub mod cascade;
 pub mod degree_lowering;
