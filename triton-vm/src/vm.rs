@@ -4294,6 +4294,57 @@ pub(crate) mod tests {
     }
 
     #[macro_rules_attr::apply(test)]
+    fn tracing_the_execution_of_a_state_gives_the_terminal_state() {
+        let TestableProgram {
+            program,
+            public_input,
+            non_determinism,
+            ..
+        } = test_program_for_write_mem_read_mem();
+        let state = VMState::new(program, public_input, non_determinism);
+        let mut expected_state = state.clone();
+        let_assert!(Ok(()) = expected_state.run());
+        assert!(!expected_state.ram.is_empty());
+
+        let_assert!(
+            Ok((expected_aet, _)) = VM::trace_execution_of_state_sequentially(state.clone())
+        );
+        let_assert!(Ok((aet, terminal_state)) = VM::trace_execution_of_state(state));
+        assert!(expected_state == terminal_state);
+        assert!(expected_aet.processor_trace == aet.processor_trace);
+        assert!(expected_aet.ram_trace == aet.ram_trace);
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn halted_machine_takes_no_further_step() {
+        let mut state = VMState::new(triton_program!(halt), [].into(), [].into());
+        let_assert!(Ok(_) = state.step());
+        assert!(state.halting);
+
+        let halted_state = state.clone();
+        let_assert!(Err(InstructionError::MachineHalted) = state.step());
+        assert!(halted_state == state);
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn helper_variables_are_those_of_the_processor_row() {
+        let TestableProgram {
+            program,
+            public_input,
+            non_determinism,
+            ..
+        } = test_program_for_merkle_step_mem_right_sibling();
+        let mut state = VMState::new(program, public_input, non_determinism);
+        while !state.halting {
+            let row = state.processor_row();
+            let first_helper_variable = ProcessorMainColumn::HV0.main_index();
+            let helper_variables = state.derive_helper_variables();
+            assert!(row[first_helper_variable..][..helper_variables.len()] == helper_variables);
+            let_assert!(Ok(_) = state.step());
+        }
+    }
+
+    #[macro_rules_attr::apply(test)]
     fn tracing_in_segments_changes_nothing() {
         let programs = [
             test_program_for_halt(),

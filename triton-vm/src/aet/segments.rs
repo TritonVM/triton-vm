@@ -275,16 +275,6 @@ impl Hasher for CheapHasher {
     }
 
     #[inline]
-    fn write_u8(&mut self, i: u8) {
-        self.write_u64(i.into());
-    }
-
-    #[inline]
-    fn write_u32(&mut self, i: u32) {
-        self.write_u64(i.into());
-    }
-
-    #[inline]
     fn write_u64(&mut self, i: u64) {
         const MULTIPLIER: u64 = 0xf135_7aea_2e62_a9c5;
 
@@ -495,5 +485,33 @@ impl Environment for SegmentRecorder<'_> {
         OpStackTableEntry::for_height_change(clk, stack, previous_len, |entry| {
             self.rows.rows[Self::OP_STACK].write(&entry.main_table_row());
         });
+    }
+}
+
+#[cfg(test)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+mod tests {
+    use super::*;
+    use crate::tests::test;
+
+    #[macro_rules_attr::apply(test)]
+    fn cheap_hasher_hashes_bytes_like_the_words_they_spell() {
+        let words = [1_u64, 2, u64::MAX];
+        let bytes = words.map(u64::to_le_bytes).concat();
+
+        let mut word_hasher = CheapHasher::default();
+        for word in words {
+            word_hasher.write_u64(word);
+        }
+        let mut byte_hasher = CheapHasher::default();
+        byte_hasher.write(&bytes);
+        assert_eq!(word_hasher.finish(), byte_hasher.finish());
+
+        // an incomplete last word is padded with zeros
+        let mut short_hasher = CheapHasher::default();
+        short_hasher.write(&[1, 0, 0]);
+        let mut word_hasher = CheapHasher::default();
+        word_hasher.write_u64(1);
+        assert_eq!(word_hasher.finish(), short_hasher.finish());
     }
 }

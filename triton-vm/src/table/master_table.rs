@@ -3866,6 +3866,29 @@ pub(crate) mod tests {
         }
     }
 
+    #[macro_rules_attr::apply(test)]
+    fn main_table_without_trace_table_knows_everything_but_the_trace() {
+        let program = triton_program!(halt);
+        let artifacts = TestableProgram::new(program.clone()).generate_proof_artifacts();
+        let table = artifacts.master_main_table;
+        let (aet, _) = crate::vm::VM::trace_execution(program, [].into(), [].into()).unwrap();
+        let without_trace = MasterMainTable::new_without_trace_table(
+            &aet,
+            table.domains,
+            table.num_trace_randomizers,
+            table.trace_randomizer_seed,
+        );
+
+        assert_eq!(0, without_trace.trace_table.ncols());
+        assert_eq!(table.trace_table.nrows(), without_trace.trace_table.nrows());
+        for i in 0..MasterMainTable::NUM_COLUMNS {
+            assert_eq!(
+                table.trace_randomizer_for_column(i),
+                without_trace.trace_randomizer_for_column(i),
+            );
+        }
+    }
+
     /// Verify for a dummy trace table that the trace randomizer for every pair
     /// of columns have large Hamming distances. If this test fails, then the
     /// random number generator is not cryptographically secure or is misused
