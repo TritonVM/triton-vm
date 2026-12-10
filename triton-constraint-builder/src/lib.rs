@@ -25,7 +25,7 @@ use crate::substitutions::AllSubstitutions;
 use crate::substitutions::Substitutions;
 
 pub mod codegen;
-mod substitutions;
+pub mod substitutions;
 
 #[derive(Debug, Clone)]
 pub struct Constraints {

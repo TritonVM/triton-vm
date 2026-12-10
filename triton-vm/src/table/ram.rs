@@ -34,6 +34,7 @@ use crate::ndarray_helper::par_fill_rows;
 use crate::ndarray_helper::par_sort_rows_into;
 use crate::profiler::profiler;
 use crate::table::TraceTable;
+use crate::table::bfe_from_u32;
 
 type MainColumn = <RamTable as air::AIR>::MainColumn;
 type AuxColumn = <RamTable as air::AIR>::AuxColumn;
@@ -48,14 +49,19 @@ pub struct RamTableCall {
 
 impl RamTableCall {
     pub fn to_table_row(self) -> Array1<BFieldElement> {
+        Array1::from(self.table_row().to_vec())
+    }
+
+    /// Like [`Self::to_table_row`], without allocating memory.
+    pub(crate) fn table_row(self) -> [BFieldElement; MainColumn::COUNT] {
         let instruction_type = if self.is_write {
             air::table::ram::INSTRUCTION_TYPE_WRITE
         } else {
             air::table::ram::INSTRUCTION_TYPE_READ
         };
 
-        let mut row = Array1::zeros(MainColumn::COUNT);
-        row[MainColumn::CLK.main_index()] = self.clk.into();
+        let mut row = [bfe!(0); MainColumn::COUNT];
+        row[MainColumn::CLK.main_index()] = bfe_from_u32(self.clk);
         row[MainColumn::InstructionType.main_index()] = instruction_type;
         row[MainColumn::RamPointer.main_index()] = self.ram_pointer;
         row[MainColumn::RamValue.main_index()] = self.ram_value;

@@ -19,6 +19,7 @@ use crate::challenges::Challenges;
 use crate::ndarray_helper::ROW_AXIS;
 use crate::profiler::profiler;
 use crate::table::TraceTable;
+use crate::table::bfe_from_u32;
 use crate::table::running_arguments::par_log_derivative_into;
 use crate::table::running_arguments::with_contiguous_column;
 
@@ -35,7 +36,7 @@ pub(crate) fn lookup_16_bit_limb(to_look_up: u16) -> BFieldElement {
     let [to_look_up_lo, to_look_up_hi] = to_look_up.to_le_bytes();
     let looked_up_lo = tip5::LOOKUP_TABLE[usize::from(to_look_up_lo)];
     let looked_up_hi = tip5::LOOKUP_TABLE[usize::from(to_look_up_hi)];
-    BFieldElement::new(u64::from(u16::from_le_bytes([looked_up_lo, looked_up_hi])))
+    bfe_from_u32(u16::from_le_bytes([looked_up_lo, looked_up_hi]).into())
 }
 
 impl TraceTable for CascadeTable {

@@ -159,7 +159,7 @@ use crate::table::processor::ClkJumpDiffs;
 /// In particular, this is helpful when writing code that is generic over the
 /// two fields but should also perform well, i.e., where calling
 /// [`BFieldCodec::encode`] (which performs allocations) is not a good idea.
-pub(crate) trait BfeSlice: FiniteField {
+pub trait BfeSlice: FiniteField {
     fn bfe_slice(slice: &[Self]) -> &[BFieldElement];
 }
 
@@ -197,12 +197,12 @@ impl BfeSlice for XFieldElement {
 /// While any background thread is running, the reserved memory is accessed
 /// by the background threads only, and is neither moved out of this struct,
 /// nor reallocated, nor freed. Any method that uses the reserved memory in
-/// any way must first [stop](Self::stop_background_threads) the background
+/// any way must first stop the background
 /// threads. The soundness of the background threads' writes depends on this.
 ///
 /// [lde]: MasterTable::maybe_low_degree_extend_all_columns_into
 #[derive(Debug)]
-pub(crate) struct LdeMemory<FF> {
+pub struct LdeMemory<FF> {
     /// Off limits while any of the `threads` is running; see the
     /// [invariant](Self#invariant).
     memory: Vec<MaybeUninit<FF>>,
@@ -328,7 +328,7 @@ impl<FF> Drop for LdeMemory<FF> {
     }
 }
 
-pub(crate) trait MasterTable: Sync
+pub trait MasterTable: Sync
 where
     StandardUniform: Distribution<Self::Field>,
     XFieldElement: Add<Self::Field, Output = XFieldElement>
@@ -765,10 +765,8 @@ where
     /// The largest degree of the trace polynomial of any column the AIR
     /// constrains, derived from the actual number of trace randomizers of
     /// every such column. Checks the premise of
-    /// [`Stark::max_constrained_trace_polynomial_degree`][bound], which
+    /// `Stark::max_constrained_trace_polynomial_degree`, which
     /// determines the length of the prover's quotient domain.
-    ///
-    /// [bound]: crate::stark::Stark::max_constrained_trace_polynomial_degree
     fn max_constrained_trace_polynomial_degree(&self) -> usize {
         let max_num_trace_randomizers = (0..Self::NUM_CONSTRAINED_COLUMNS)
             .map(|idx| self.num_trace_randomizers_for_column(idx))
@@ -1297,11 +1295,15 @@ impl MasterTable for MasterAuxTable {
     }
 
     fn trace_table(&self) -> ArrayView2<'_, XFieldElement> {
-        self.trace_table.slice(s![.., ..Self::NUM_COLUMNS])
+        // A table that only has the batch randomizers is narrower; see
+        // `MasterMainTable::prepare_batch_randomizers`.
+        let num_columns = Self::NUM_COLUMNS.min(self.trace_table.ncols());
+        self.trace_table.slice(s![.., ..num_columns])
     }
 
     fn trace_table_mut(&mut self) -> ArrayViewMut2<'_, XFieldElement> {
-        self.trace_table.slice_mut(s![.., ..Self::NUM_COLUMNS])
+        let num_columns = Self::NUM_COLUMNS.min(self.trace_table.ncols());
+        self.trace_table.slice_mut(s![.., ..num_columns])
     }
 
     fn trace_is_interpolated(&self) -> bool {
@@ -1404,7 +1406,7 @@ where
 /// The working memory of the code paths that do not cache the low-degree
 /// extended trace. See [`MasterTable::take_working_table`].
 #[derive(Debug)]
-pub(crate) struct WorkingTable<FF> {
+pub struct WorkingTable<FF> {
     /// A column-major table of the trace table's dimensions.
     pub table: Array2<MaybeUninit<FF>>,
 
@@ -1473,7 +1475,34 @@ impl MasterMainTable {
     // Repeated to make the constant public despite the trait being private.
     pub const NUM_COLUMNS: usize = <Self as MasterTable>::NUM_COLUMNS;
 
-    pub(crate) fn new(
+    /// A main table without a trace table: for provers that build the trace
+    /// table elsewhere and only need what else the main table knows, like its
+    /// domains and its randomizers.
+    pub fn new_without_trace_table(
+        aet: &AlgebraicExecutionTrace,
+        domains: ProverDomains,
+        num_trace_randomizers: usize,
+        trace_randomizer_seed: <StdRng as SeedableRng>::Seed,
+    ) -> Self {
+        Self {
+            num_trace_randomizers,
+            program_table_len: aet.height_of_table(TableId::Program),
+            main_execution_len: aet.height_of_table(TableId::Processor),
+            op_stack_table_len: aet.height_of_table(TableId::OpStack),
+            ram_table_len: aet.height_of_table(TableId::Ram),
+            hash_coprocessor_execution_len: aet.height_of_table(TableId::Hash),
+            cascade_table_len: aet.height_of_table(TableId::Cascade),
+            u32_coprocessor_execution_len: aet.height_of_table(TableId::U32),
+            domains,
+            trace_table: Array2::zeros((domains.trace.len(), 0).f()),
+            trace_randomizer_seed,
+            low_degree_extended_table: None,
+            working_table: None,
+            trace_is_interpolated: false,
+        }
+    }
+
+    pub fn new(
         aet: &AlgebraicExecutionTrace,
         domains: ProverDomains,
         num_trace_randomizers: usize,
@@ -1625,15 +1654,46 @@ impl MasterMainTable {
             "trace must not be interpolated"
         );
 
+        let mut master_aux_table =
+            self.aux_table_with_num_columns(MasterAuxTable::NUM_COLUMNS, Some(challenges));
+
+        profiler!(start "fill degree lowering table");
+        DegreeLoweringTable::fill_derived_aux_columns(
+            self.trace_table(),
+            master_aux_table.trace_table_mut(),
+            challenges,
+        );
+        profiler!(stop "fill degree lowering table");
+
+        master_aux_table
+    }
+
+    /// A [`MasterAuxTable`] whose trace table only has the columns of the
+    /// batch randomizers: for when all other columns are computed elsewhere.
+    /// Such a table gives access to the batch randomizers and to all columns'
+    /// trace randomizers, but not much else.
+    pub fn prepare_batch_randomizers(&self) -> MasterAuxTable {
+        self.aux_table_with_num_columns(NUM_BATCH_RANDOMIZERS, None)
+    }
+
+    /// The batch randomizers are the trace table's last columns. The columns
+    /// before them, which must be all others or none, are filled if and only
+    /// if challenges are given.
+    fn aux_table_with_num_columns(
+        &self,
+        num_columns: usize,
+        challenges: Option<&Challenges>,
+    ) -> MasterAuxTable {
         // a seed that hasn't been used for any main table trace randomizer
         let aux_table_trace_randomizer_seed =
             offset_rng_seed(self.trace_randomizer_seed(), Self::NUM_COLUMNS);
 
         profiler!(start "initialize master table");
         // column majority (“`F`”) for contiguous column slices
-        let aux_trace_table_shape = (self.trace_table().nrows(), MasterAuxTable::NUM_COLUMNS).f();
+        let aux_trace_table_shape = (self.trace_table().nrows(), num_columns).f();
         let aux_trace_table = ndarray_helper::par_zeros(aux_trace_table_shape);
-        let randomizers_start = MasterAuxTable::NUM_COLUMNS - NUM_BATCH_RANDOMIZERS;
+        let randomizers_start = num_columns - NUM_BATCH_RANDOMIZERS;
+        let first_randomizer_column = MasterAuxTable::NUM_COLUMNS - NUM_BATCH_RANDOMIZERS;
         profiler!(stop "initialize master table");
 
         let mut master_aux_table = MasterAuxTable {
@@ -1652,8 +1712,11 @@ impl MasterMainTable {
             .trace_table
             .view_mut()
             .split_at(COL_AXIS, randomizers_start);
-        let auxiliary_tables =
-            split_into_tables(aux_trace_table, MasterAuxTable::column_indices_for_table);
+        let auxiliary_tables = challenges.map(|challenges| {
+            let tables =
+                split_into_tables(aux_trace_table, MasterAuxTable::column_indices_for_table);
+            (tables, challenges)
+        });
         profiler!(stop "slice master table");
 
         // Both the batch randomizers and their trace randomizers are long
@@ -1672,13 +1735,16 @@ impl MasterMainTable {
                 let mut rng = StdRng::from_seed(batch_randomizer_seed);
                 batch_randomizers.mapv_inplace(|_| rng.random());
             });
-            for (idx, cell) in (randomizers_start..).zip(batch_randomizer_trace_randomizers) {
+            for (idx, cell) in (first_randomizer_column..).zip(batch_randomizer_trace_randomizers) {
                 scope.spawn(move |_| {
                     let seed = aux_table_trace_randomizer_seed;
                     cell.get_or_init(|| trace_randomizer(seed, idx, trace_len));
                 });
             }
 
+            let Some((auxiliary_tables, challenges)) = auxiliary_tables else {
+                return;
+            };
             Self::all_extend_functions()
                 .into_par_iter()
                 .zip_eq(self.main_tables_for_extending())
@@ -1688,14 +1754,6 @@ impl MasterMainTable {
                 });
         });
         profiler!(stop "all tables");
-
-        profiler!(start "fill degree lowering table");
-        DegreeLoweringTable::fill_derived_aux_columns(
-            self.trace_table(),
-            master_aux_table.trace_table_mut(),
-            challenges,
-        );
-        profiler!(stop "fill degree lowering table");
 
         master_aux_table
     }
@@ -1762,9 +1820,7 @@ impl MasterMainTable {
         self.trace_table.slice_mut(s![.., column_indices])
     }
 
-    pub(crate) fn try_to_main_row<T: FiniteField>(
-        row: Array1<T>,
-    ) -> Result<MainRow<T>, ProvingError> {
+    pub fn try_to_main_row<T: FiniteField>(row: Array1<T>) -> Result<MainRow<T>, ProvingError> {
         let err = || ProvingError::TableRowConversionError {
             expected_len: Self::NUM_COLUMNS,
             actual_len: row.len(),
@@ -1814,7 +1870,7 @@ impl MasterAuxTable {
         self.trace_table.slice_mut(s![.., column_indices])
     }
 
-    pub(crate) fn try_to_aux_row(row: Array1<XFieldElement>) -> Result<AuxiliaryRow, ProvingError> {
+    pub fn try_to_aux_row(row: Array1<XFieldElement>) -> Result<AuxiliaryRow, ProvingError> {
         let err = || ProvingError::TableRowConversionError {
             expected_len: Self::NUM_COLUMNS,
             actual_len: row.len(),
@@ -2073,7 +2129,7 @@ fn combined_quotient_value(
 /// auxiliary columns in point `i`, and row `i` of the “next” tables their
 /// values in the successor of point `i`, that is, in point `i` times the trace
 /// domain's generator. For contiguous rows, the tables should be row-major.
-pub(crate) fn all_quotients_combined_in_points(
+pub fn all_quotients_combined_in_points(
     points: &[BFieldElement],
     [current_rows_main, next_rows_main]: [ArrayView2<BFieldElement>; 2],
     [current_rows_aux, next_rows_aux]: [ArrayView2<XFieldElement>; 2],
@@ -2143,8 +2199,8 @@ pub(crate) fn all_quotients_combined_in_points(
 /// multiplication per coefficient. The remainder is then evaluated as usual.
 ///
 /// The trace zerofier must be constant on the domain, and `zerofier` must be
-/// that constant; compare [`evaluate_randomized_interpolant_into`].
-pub(crate) fn evaluate_randomized_interpolant_on_short_domain<FF>(
+/// that constant; compare `evaluate_randomized_interpolant_into`.
+pub fn evaluate_randomized_interpolant_on_short_domain<FF>(
     interpolant: &[FF],
     randomizer: &Polynomial<FF>,
     zerofier: BFieldElement,
@@ -3789,6 +3845,48 @@ pub(crate) mod tests {
         let expected = offset_rng_seed(seed, total);
         let offset_seed = offset_rng_seed(offset_rng_seed(seed, partial), total - partial);
         prop_assert_eq!(expected, offset_seed);
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn batch_randomizers_can_be_prepared_without_the_other_columns() {
+        let artifacts = TestableProgram::new(triton_program!(halt)).generate_proof_artifacts();
+        let aux_table = artifacts.master_aux_table;
+        let only_randomizers = artifacts.master_main_table.prepare_batch_randomizers();
+
+        let randomizers_start = MasterAuxTable::NUM_COLUMNS - NUM_BATCH_RANDOMIZERS;
+        assert_eq!(
+            aux_table.trace_table.slice(s![.., randomizers_start..]),
+            only_randomizers.trace_table,
+        );
+        for i in 0..MasterAuxTable::NUM_COLUMNS {
+            assert_eq!(
+                aux_table.trace_randomizer_for_column(i),
+                only_randomizers.trace_randomizer_for_column(i),
+            );
+        }
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn main_table_without_trace_table_knows_everything_but_the_trace() {
+        let program = triton_program!(halt);
+        let artifacts = TestableProgram::new(program.clone()).generate_proof_artifacts();
+        let table = artifacts.master_main_table;
+        let (aet, _) = crate::vm::VM::trace_execution(program, [].into(), [].into()).unwrap();
+        let without_trace = MasterMainTable::new_without_trace_table(
+            &aet,
+            table.domains,
+            table.num_trace_randomizers,
+            table.trace_randomizer_seed,
+        );
+
+        assert_eq!(0, without_trace.trace_table.ncols());
+        assert_eq!(table.trace_table.nrows(), without_trace.trace_table.nrows());
+        for i in 0..MasterMainTable::NUM_COLUMNS {
+            assert_eq!(
+                table.trace_randomizer_for_column(i),
+                without_trace.trace_randomizer_for_column(i),
+            );
+        }
     }
 
     /// Verify for a dummy trace table that the trace randomizer for every pair

@@ -30,6 +30,8 @@ use crate::ndarray_helper::par_fill_rows;
 use crate::ndarray_helper::par_sort_rows_into;
 use crate::profiler::profiler;
 use crate::table::TraceTable;
+use crate::table::bfe_from_len;
+use crate::table::bfe_from_u32;
 use crate::table::running_arguments::par_log_derivative_into;
 use crate::table::running_arguments::par_running_product_into;
 use crate::table::running_arguments::with_contiguous_column;
@@ -89,15 +91,61 @@ impl OpStackTableEntry {
         op_stack_table_entries
     }
 
+    /// The entries for an instruction that the processor executed in the
+    /// given cycle, in the order in which they go into the Op Stack Table.
+    /// The stack is the one after the instruction, and `previous_len` is the
+    /// length of the stack before it.
+    ///
+    /// Whatever an instruction does, in the end, the stack has either grown
+    /// by some elements, which then are the topmost ones of the underflow
+    /// memory, or it has shrunk by some elements, which then are the lowest
+    /// ones of the stack's registers: no instruction removes more elements
+    /// than the stack has registers.
+    #[inline]
+    pub(crate) fn for_height_change(
+        clk: u32,
+        stack: &[BFieldElement],
+        previous_len: usize,
+        mut entry: impl FnMut(Self),
+    ) {
+        const NUM_REGISTERS: usize = OpStackElement::COUNT;
+
+        let len = stack.len();
+        let mut op_stack_pointer = bfe_from_len(previous_len);
+        if len > previous_len {
+            for &element in &stack[previous_len - NUM_REGISTERS..len - NUM_REGISTERS] {
+                entry(Self::new(
+                    clk,
+                    op_stack_pointer,
+                    UnderflowIO::Write(element),
+                ));
+                op_stack_pointer.increment();
+            }
+        } else {
+            for &element in stack[len - NUM_REGISTERS..previous_len - NUM_REGISTERS]
+                .iter()
+                .rev()
+            {
+                op_stack_pointer.decrement();
+                entry(Self::new(clk, op_stack_pointer, UnderflowIO::Read(element)));
+            }
+        }
+    }
+
     pub fn to_main_table_row(self) -> Array1<BFieldElement> {
+        Array1::from(self.main_table_row().to_vec())
+    }
+
+    /// Like [`Self::to_main_table_row`], without allocating memory.
+    pub(crate) fn main_table_row(self) -> [BFieldElement; MainColumn::COUNT] {
         let shrink_stack_indicator = if self.shrinks_stack() {
             bfe!(1)
         } else {
             bfe!(0)
         };
 
-        let mut row = Array1::zeros(MainColumn::COUNT);
-        row[MainColumn::CLK.main_index()] = self.clk.into();
+        let mut row = [bfe!(0); MainColumn::COUNT];
+        row[MainColumn::CLK.main_index()] = bfe_from_u32(self.clk);
         row[MainColumn::IB1ShrinkStack.main_index()] = shrink_stack_indicator;
         row[MainColumn::StackPointer.main_index()] = self.op_stack_pointer;
         row[MainColumn::FirstUnderflowElement.main_index()] = self.underflow_io.payload();
@@ -285,6 +333,43 @@ pub(crate) mod tests {
         let shrinks_stack = entry.shrinks_stack();
         let grows_stack = entry.grows_stack();
         assert!(shrinks_stack ^ grows_stack);
+    }
+
+    /// What an instruction does to the underflow memory can be recorded as
+    /// it happens, or be told from how the instruction has changed the
+    /// height of the stack. Both must give the same entries.
+    #[macro_rules_attr::apply(proptest)]
+    fn entries_for_height_change_are_those_of_the_recorded_underflow_io(
+        clk: u32,
+        #[strategy(vec(arb(), 0..40))] initial_elements: Vec<BFieldElement>,
+        #[strategy(vec(arb(), 0..=OpStackElement::COUNT))] pushed_elements: Vec<BFieldElement>,
+        #[strategy(0..=#initial_elements.len().min(OpStackElement::COUNT))] num_pops: usize,
+    ) {
+        let mut op_stack = isa::op_stack::OpStack::new(Digest::default());
+        for element in initial_elements {
+            op_stack.push(element);
+        }
+
+        // An instruction's net effect is to either shrink or grow the stack.
+        let previous_len = op_stack.len();
+        op_stack.start_recording_underflow_io_sequence();
+        if num_pops > 0 {
+            for _ in 0..num_pops {
+                op_stack.pop().unwrap();
+            }
+        } else {
+            for element in pushed_elements {
+                op_stack.push(element);
+            }
+        }
+        let underflow_io = op_stack.stop_recording_underflow_io_sequence();
+        let expected_entries =
+            OpStackTableEntry::from_underflow_io_sequence(clk, op_stack.pointer(), underflow_io);
+
+        let mut entries = vec![];
+        let entry = |entry| entries.push(entry);
+        OpStackTableEntry::for_height_change(clk, &op_stack.stack, previous_len, entry);
+        prop_assert_eq!(expected_entries, entries);
     }
 
     #[macro_rules_attr::apply(proptest)]
