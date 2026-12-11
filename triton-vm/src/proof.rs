@@ -30,7 +30,7 @@ use crate::proof_stream::ProofStream;
 ///
 /// This version is separate from the crate's semantic version to allow software
 /// upgrades with no semantic changes to both, the ISA and the proof system.
-pub const CURRENT_VERSION: u32 = 8;
+pub const CURRENT_VERSION: u32 = 9;
 
 /// Contains the necessary cryptographic information to verify a computation.
 /// Should be used together with a [`Claim`].
@@ -41,7 +41,7 @@ impl Proof {
     /// Get the height of the trace used during proof generation.
     /// This is an upper bound on the length of the computation this proof is
     /// for. It is one of the main contributing factors to the length of the
-    /// FRI domain.
+    /// low-degree test domain.
     pub fn padded_height(&self) -> Result<usize, ProofStreamError> {
         let mut log_2_padded_heights = ProofStream::try_from(self)?
             .items
@@ -217,11 +217,11 @@ mod tests {
 
         insta::assert_snapshot!(
             Tip5::hash(&proof),
-            @"10153228327874688589,\
-            08336735630715303608,\
-            07062305330213891827,\
-            12492154100900068185,\
-            10160476143112140411",
+            @"09470566319082644654,\
+            14085977679850387533,\
+            10770947533046381347,\
+            03133975796171694585,\
+            00400084911844233885",
         );
     }
 }

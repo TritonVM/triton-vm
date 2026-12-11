@@ -20,6 +20,8 @@ use crate::vm::VMState;
 
 pub(crate) const USIZE_TO_U64_ERR: &str =
     "internal error: type `usize` should have at most 64 bits";
+pub(crate) const U32_TO_USIZE_ERR: &str =
+    "internal error: type `usize` should have at least 32 bits";
 
 /// Indicates a runtime error that resulted in a crash of Triton VM.
 #[derive(Debug, Clone, Eq, PartialEq, Error)]
@@ -78,37 +80,59 @@ pub enum ProofStreamError {
     DecodingError(#[from] <ProofStream as BFieldCodec>::Error),
 }
 
+/// Indicates the choice of an invalid combination of initial parameters for
+/// the [low-degree test](crate::low_degree_test::LowDegreeTest).
 #[non_exhaustive]
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Error)]
-pub enum FriSetupError {
-    #[error("the expansion factor must be greater than 1")]
-    ExpansionFactorTooSmall,
+pub enum LdtParameterError {
+    #[error("the log₂ of the folding factor must be greater than or equal to 2, but is {0}")]
+    TooSmallLog2FoldingFactor(usize),
 
-    #[error("the expansion factor must be a power of 2")]
-    ExpansionFactorUnsupported,
+    #[error("the log₂ of the folding factor must be less than 32, but is {0}")]
+    TooBigLog2FoldingFactor(usize),
 
-    #[error("the expansion factor must be smaller than the domain length")]
-    ExpansionFactorMismatch,
+    #[error("the log₂ of the initial expansion factor must be greater than 0")]
+    TooSmallInitialExpansionFactor,
 
-    #[error(transparent)]
-    ArithmeticDomainError(#[from] ArithmeticDomainError),
+    #[error("the log₂ of the initial expansion factor must be less than 32")]
+    TooBigInitialExpansionFactor,
+
+    #[error("the “high degree” threshold must be greater than or equal to the folding factor")]
+    TooLowDegreeOfHighDegreePolynomials,
+
+    #[error("the initial domain must be shorter than 2^32, but was 2^{0}")]
+    InitialDomainTooBig(u64),
 }
 
+/// Indicates an error that occurred during
+/// [proving](crate::low_degree_test::LowDegreeTest::prove) of the
+/// [low-degree test](crate::low_degree_test::LowDegreeTest).
 #[non_exhaustive]
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Error)]
-pub enum FriProvingError {
-    #[error(transparent)]
-    MerkleTreeError(#[from] MerkleTreeError),
-
-    #[error(transparent)]
-    ArithmeticDomainError(#[from] ArithmeticDomainError),
+pub enum LdtProvingError {
+    #[error("initial domain len ({domain_len}) must equal first codeword len ({codeword_len})")]
+    InitialCodewordMismatch {
+        domain_len: usize,
+        codeword_len: usize,
+    },
 }
 
+/// Indicates an error that occurred during
+/// [verification](crate::low_degree_test::LowDegreeTest::verify) of the
+/// [low-degree test](crate::low_degree_test::LowDegreeTest).
 #[non_exhaustive]
 #[derive(Debug, Error)]
-pub enum FriValidationError {
-    #[error("the number of revealed leaves does not match the number of collinearity checks")]
+pub enum LdtVerificationError {
+    #[error("the number of revealed leaves does not match the number of (in-domain) queries")]
     IncorrectNumberOfRevealedLeaves,
+
+    #[error("a revealed leaf does not hold exactly one value per k-th root of its query")]
+    IncorrectRevealedLeafLength,
+
+    #[error(
+        "the number of out-of-domain values does not match the number of out-of-domain queries"
+    )]
+    IncorrectNumberOfOutOfDomainValues,
 
     #[error("Merkle tree authentication failed")]
     BadMerkleAuthenticationPath,
@@ -130,9 +154,6 @@ pub enum FriValidationError {
 
     #[error(transparent)]
     MerkleTreeError(#[from] MerkleTreeError),
-
-    #[error(transparent)]
-    ArithmeticDomainError(#[from] ArithmeticDomainError),
 }
 
 #[non_exhaustive]
@@ -153,6 +174,9 @@ pub enum ProvingError {
     #[error("the verifier-supplied randomness causes a violation of the Zero-Knowledge property")]
     ZeroKnowledgeViolation,
 
+    #[error("padded height 2^{log2_padded_height} exceeds the verifier's maximum of 2^28")]
+    PaddedHeightTooLarge { log2_padded_height: u32 },
+
     #[error(transparent)]
     MerkleTreeError(#[from] MerkleTreeError),
 
@@ -160,10 +184,10 @@ pub enum ProvingError {
     ArithmeticDomainError(#[from] ArithmeticDomainError),
 
     #[error(transparent)]
-    FriSetupError(#[from] FriSetupError),
+    LdtParameterError(#[from] LdtParameterError),
 
     #[error(transparent)]
-    FriProvingError(#[from] FriProvingError),
+    LdtProvingError(#[from] LdtProvingError),
 
     #[error(transparent)]
     VMError(#[from] VMError),
@@ -172,7 +196,7 @@ pub enum ProvingError {
 #[non_exhaustive]
 #[derive(Debug, Error)]
 pub enum VerificationError {
-    #[error("received a log₂ padded height larger than (or equal to) 30")]
+    #[error("received a log₂ padded height larger than 28")]
     Log2PaddedHeightTooLarge,
 
     #[error("received and computed out-of-domain quotient values don't match")]
@@ -193,8 +217,8 @@ pub enum VerificationError {
     #[error("the number of received combination codeword indices does not match the parameters")]
     IncorrectNumberOfRowIndices,
 
-    #[error("the number of received FRI codeword values does not match the parameters")]
-    IncorrectNumberOfFRIValues,
+    #[error("the number of received low-degree test codeword values does not match the parameters")]
+    IncorrectNumberOfLowDegTestValues,
 
     #[error("the number of received quotient segment elements does not match the parameters")]
     IncorrectNumberOfQuotientSegmentElements,
@@ -215,10 +239,10 @@ pub enum VerificationError {
     ArithmeticDomainError(#[from] ArithmeticDomainError),
 
     #[error(transparent)]
-    FriSetupError(#[from] FriSetupError),
+    LdtParameterError(#[from] LdtParameterError),
 
     #[error(transparent)]
-    FriValidationError(#[from] FriValidationError),
+    LdtVerificationError(#[from] LdtVerificationError),
 }
 
 #[cfg(test)]
