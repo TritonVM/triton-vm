@@ -54,6 +54,15 @@ pub struct VMState {
     /// the program currently being executed by Triton VM. It is read-only.
     pub program: Program,
 
+    /// The words of the [program](Self::program), as the program table holds
+    /// them. Instructions are decoded from these words, so that the VM and
+    /// the AIR agree on the instruction at every address, including the
+    /// address of an argument.
+    ///
+    /// Computed in [`VMState::new`]. Like the program digest at the bottom of
+    /// the op stack, it does not follow later changes to `program`.
+    program_words: Vec<BFieldElement>,
+
     /// A list of [`BFieldElement`]s the program can read from using instruction
     /// `read_io`.
     pub public_input: VecDeque<BFieldElement>,
@@ -252,10 +261,12 @@ impl VMState {
         public_input: PublicInput,
         non_determinism: NonDeterminism,
     ) -> Self {
-        let program_digest = program.hash();
+        let program_words = program.to_bwords();
+        let program_digest = Tip5::hash_varlen(&program_words);
 
         Self {
             program,
+            program_words,
             public_input: public_input.individual_tokens.into(),
             public_output: vec![],
             secret_individual_tokens: non_determinism.individual_tokens.into(),
@@ -1168,26 +1179,26 @@ impl VMState {
         row
     }
 
-    /// The “next instruction or argument” (NIA) is
-    /// - the argument of the current instruction if it has one, or
-    /// - the opcode of the next instruction otherwise.
+    /// The “next instruction or argument” (NIA) is the word after the current
+    /// instruction's opcode: the argument of the current instruction if it has
+    /// one, or the opcode of the next instruction otherwise.
     ///
-    /// If the current instruction has no argument and there is no next
-    /// instruction, the NIA is 1 to account for the hash-input padding
-    /// separator of the program.
+    /// After the program's last word, the NIA is 1 to account for the
+    /// hash-input padding separator of the program.
     ///
-    /// If the instruction pointer is out of bounds, the returned NIA is 0.
+    /// If the current instruction cannot be decoded, the returned NIA is 0.
     fn next_instruction_or_argument(&self) -> BFieldElement {
-        let Ok(current_instruction) = self.current_instruction() else {
+        if self.current_instruction().is_err() {
             return bfe!(0);
-        };
-        if let Some(argument) = current_instruction.arg() {
-            return argument;
         }
-        match self.next_instruction() {
-            Ok(next_instruction) => next_instruction.opcode_b(),
-            Err(_) => bfe!(1),
-        }
+        self.program_word_or_padding(self.instruction_pointer + 1)
+    }
+
+    /// The program's word at the given address, or 1, the first word of the
+    /// hash-input padding, if the address is past the end of the program.
+    fn program_word_or_padding(&self, address: usize) -> BFieldElement {
+        let maybe_word = self.program_words.get(address).copied();
+        maybe_word.unwrap_or_else(|| bfe!(1))
     }
 
     fn jump_stack_pointer(&self) -> BFieldElement {
@@ -1204,24 +1215,42 @@ impl VMState {
         maybe_destination.unwrap_or_else(BFieldElement::zero)
     }
 
+    /// The instruction at the instruction pointer.
+    ///
+    /// The instruction is decoded from the program's words, like the AIR
+    /// decodes it: the word at the instruction pointer is the opcode, and if
+    /// the instruction takes an argument, the next word is the argument. This
+    /// holds even if the instruction pointer is the address of another
+    /// instruction's argument, which a `call` can jump to.
     pub fn current_instruction(&self) -> InstructionResult<Instruction> {
-        let instructions = &self.program.instructions;
-        let maybe_current_instruction = instructions.get(self.instruction_pointer).copied();
-        maybe_current_instruction.ok_or(InstructionError::InstructionPointerOverflow)
+        self.instruction_at(self.instruction_pointer)
     }
 
     /// Return the next instruction on the tape, skipping arguments.
     ///
     /// Note that this is not necessarily the next instruction to execute, since
-    /// the current instruction could be a jump, but it is either
-    /// `program.instructions[ip + 1]` or `program.instructions[ip + 2]`,
-    /// depending on whether the current instruction takes an argument.
+    /// the current instruction could be a jump, but it is the instruction at
+    /// address `ip + 1` or `ip + 2`, depending on whether the current
+    /// instruction takes an argument.
     pub fn next_instruction(&self) -> InstructionResult<Instruction> {
         let current_instruction = self.current_instruction()?;
-        let next_instruction_pointer = self.instruction_pointer + current_instruction.size();
-        let instructions = &self.program.instructions;
-        let maybe_next_instruction = instructions.get(next_instruction_pointer).copied();
-        maybe_next_instruction.ok_or(InstructionError::InstructionPointerOverflow)
+        self.instruction_at(self.instruction_pointer + current_instruction.size())
+    }
+
+    /// The instruction at the given address, decoded as
+    /// [`current_instruction`](Self::current_instruction) describes. An
+    /// argument past the end of the program is 1, the first word of the
+    /// hash-input padding.
+    fn instruction_at(&self, address: usize) -> InstructionResult<Instruction> {
+        let opcode = self
+            .program_words
+            .get(address)
+            .ok_or(InstructionError::InstructionPointerOverflow)?;
+        let instruction = Instruction::try_from(*opcode)?;
+        if instruction.arg().is_none() {
+            return Ok(instruction);
+        }
+        instruction.change_arg(self.program_word_or_padding(address + 1))
     }
 
     fn jump_stack_pop(&mut self) -> InstructionResult<(BFieldElement, BFieldElement)> {
@@ -1551,6 +1580,51 @@ pub(crate) mod tests {
     use crate::stark::tests::program_executing_every_instruction;
     use crate::tests::proptest;
     use crate::tests::test;
+
+    fn program_from_words(words: &[u64]) -> Program {
+        let mut sequence = vec![bfe!(words.len() as u64)];
+        sequence.extend(words.iter().map(|&w| bfe!(w)));
+        *Program::decode(&sequence).unwrap()
+    }
+
+    /// A `call` can jump to the address of an argument. The VM executes the
+    /// word there as an opcode, as the AIR does. Before, the VM executed the
+    /// instruction that the argument belongs to.
+    #[macro_rules_attr::apply(test)]
+    fn call_into_argument_executes_argument_as_instruction() {
+        // call 3; push 0; halt – address 3 holds 0, the opcode of `halt`
+        let program = program_from_words(&[49, 3, 1, 0, 0]);
+        let_assert!(Ok(output) = VM::run(program.clone(), [].into(), [].into()));
+        assert!(output.is_empty());
+        TestableProgram::new(program).prove_and_verify();
+    }
+
+    /// Like [`call_into_argument_executes_argument_as_instruction`], with
+    /// instructions that take arguments. The program is
+    /// `call 3; push 1; write_io 1; push 0; halt`. Execution runs `push 19` at
+    /// address 3, `push 1` at address 5, and `halt` at address 7.
+    #[macro_rules_attr::apply(test)]
+    fn call_into_argument_takes_next_word_as_argument() {
+        let program = program_from_words(&[49, 3, 1, 1, 19, 1, 1, 0, 0]);
+        let mut vm_state = VMState::new(program.clone(), [].into(), [].into());
+        let_assert!(Ok(()) = vm_state.run());
+        assert!(bfe!(1) == vm_state.op_stack[0]);
+        assert!(bfe!(19) == vm_state.op_stack[1]);
+        TestableProgram::new(program).prove_and_verify();
+    }
+
+    /// An argument past the end of the program is 1, the first word of the
+    /// hash-input padding, as in the AIR.
+    #[macro_rules_attr::apply(test)]
+    fn argument_past_end_of_program_is_1() {
+        // call 3; push 1; push 0 – address 3 holds 1, the opcode of `push`,
+        // whose argument is word 4, which does not exist
+        let program = program_from_words(&[49, 3, 1, 1]);
+        let mut vm_state = VMState::new(program, [].into(), [].into());
+        vm_state.step().unwrap();
+        let_assert!(Ok(Instruction::Push(arg)) = vm_state.current_instruction());
+        assert!(bfe!(1) == arg);
+    }
 
     #[macro_rules_attr::apply(test)]
     fn instructions_act_on_op_stack_as_indicated() {

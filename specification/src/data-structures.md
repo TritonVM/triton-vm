@@ -17,6 +17,23 @@ Program memory holds the [instructions](instructions.md) of the program currentl
 Triton VM.
 It is immutable.
 
+Program memory holds one word per address: the opcode of every instruction, followed by the instruction's argument if it has one.
+The instruction at address `ip` is decoded from these words.
+Word `ip` is its opcode.
+If the instruction takes an argument, word `ip + 1` is the argument.
+If `ip + 1` is past the end of the program, the argument is 1, the first word of the program's [padding](program-attestation.md).
+
+The VM crashes in three cases: if `ip` is at or past the end of the program, if no instruction has the opcode, and if the argument lies outside the range that the [instruction's description](instructions.md) allows, such as 9 for `pop`.
+
+The decoding rule holds at every address, including the address of another instruction's argument, which a `call` can jump to.
+There, the argument is decoded as an opcode.
+For example, the opcodes of `call`, `push` and `halt` are 49, 1 and 0, so the program `call 3 push 0 halt` has the words 49, 3, 1, 0, 0.
+Address 3 holds the argument of `push 0`.
+Execution of `call 3` continues at address 3 with word 0, which is the opcode of `halt`.
+
+The [Program Table](program-table.md) and the [Processor Table](processor-table.md) decode instructions in the same way.
+The instruction Lookup Argument relates the [registers](registers.md) `ci` and `nia` to words `ip` and `ip + 1`.
+
 ## Operational Stack
 
 The stack is a last-in;first-out data structure that allows the program to store intermediate variables, pass arguments, and keep pointers to objects held in RAM.
