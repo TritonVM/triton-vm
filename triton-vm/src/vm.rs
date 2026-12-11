@@ -282,6 +282,10 @@ impl VMState {
         }
     }
 
+    fn jump_stack_len_inverse_or_zero(&self) -> BFieldElement {
+        bfe!(self.jump_stack.len() as u64).inverse_or_zero()
+    }
+
     pub fn derive_helper_variables(&self) -> [BFieldElement; NUM_HELPER_VARIABLE_REGISTERS] {
         let mut hvs = bfe_array![0; NUM_HELPER_VARIABLE_REGISTERS];
         let Ok(current_instruction) = self.current_instruction() else {
@@ -312,8 +316,10 @@ impl VMState {
                 let decomposition = Self::decompose_opcode_for_instruction_skiz(next_opcode);
                 hvs[1..6].copy_from_slice(&decomposition);
             }
+            Instruction::Recurse => hvs[0] = self.jump_stack_len_inverse_or_zero(),
             Instruction::RecurseOrReturn => {
-                hvs[0] = (self.op_stack[6] - self.op_stack[5]).inverse_or_zero()
+                hvs[0] = (self.op_stack[6] - self.op_stack[5]).inverse_or_zero();
+                hvs[1] = self.jump_stack_len_inverse_or_zero();
             }
             Instruction::SpongeAbsorbMem => {
                 hvs[0] = ram_read(self.op_stack[0] + bfe!(4));

@@ -1231,9 +1231,13 @@ fn instruction_recurse(
         |col: MainColumn| circuit_builder.input(CurrentMain(col.master_main_index()));
     let next_main_row = |col: MainColumn| circuit_builder.input(NextMain(col.master_main_index()));
 
+    // The jump stack is not empty: hv0 is the inverse of jsp.
+    let jsp_is_not_zero = curr_main_row(MainColumn::JSP) * curr_main_row(MainColumn::HV0)
+        - circuit_builder.b_constant(1);
+
     // The instruction pointer ip is set to the last jump's destination jsd.
     let ip_becomes_jsd = next_main_row(MainColumn::IP) - curr_main_row(MainColumn::JSD);
-    let specific_constraints = vec![ip_becomes_jsd];
+    let specific_constraints = vec![jsp_is_not_zero, ip_becomes_jsd];
     [
         specific_constraints,
         instruction_group_keep_jump_stack(circuit_builder),
@@ -1263,7 +1267,12 @@ fn instruction_recurse_or_return(
     let hv0_is_inverse_of_st6_minus_st5_or_st6_minus_st5_is_zero =
         st5_neq_st6() * (curr_row(MainColumn::ST6) - curr_row(MainColumn::ST5));
 
+    // The jump stack is not empty, in both branches: hv1 is the inverse of
+    // jsp.
+    let jsp_is_not_zero = curr_row(MainColumn::JSP) * curr_row(MainColumn::HV1) - one();
+
     let mut specific_constraints = vec![
+        jsp_is_not_zero,
         hv0_is_inverse_of_st6_minus_st5_or_hv0_is_zero,
         hv0_is_inverse_of_st6_minus_st5_or_st6_minus_st5_is_zero,
     ];

@@ -1123,6 +1123,57 @@ pub(crate) mod tests {
         assert_constraints_for_rows_with_debug_info(&test_rows, debug_info);
     }
 
+    /// Assert that some transition constraint of the instruction fails on the
+    /// given rows once the current row's jump stack pointer is set to 0.
+    fn assert_empty_jump_stack_violates_constraints(mut rows: TestRows, instruction: Instruction) {
+        let circuit_builder = ConstraintCircuitBuilder::new();
+        let constraints = air::table::processor::transition_constraints_for_instruction(
+            &circuit_builder,
+            instruction,
+        );
+        let jsp = MainColumn::JSP.master_main_index();
+        rows.consecutive_master_main_table_rows[[0, jsp]] = bfe!(0);
+
+        let some_constraint_fails = constraints.into_iter().any(|constraint| {
+            let evaluation = constraint.consume().evaluate(
+                rows.consecutive_master_main_table_rows.view(),
+                rows.consecutive_master_aux_table_rows.view(),
+                &rows.challenges.challenges,
+            );
+            !evaluation.is_zero()
+        });
+        assert!(some_constraint_fails);
+    }
+
+    /// Instruction `recurse` crashes the VM on an empty jump stack. Before the
+    /// constraint `jsp·hv0 = 1`, the AIR let it jump to address 0 instead.
+    /// Reported by tcp-raw.
+    #[macro_rules_attr::apply(test)]
+    fn recurse_on_empty_jump_stack_violates_transition_constraints() {
+        let program =
+            triton_program!(push 2 call label halt label: push -1 add dup 0 skiz recurse return);
+        let rows = test_row_from_program(program, 6);
+        assert_empty_jump_stack_violates_constraints(rows, Instruction::Recurse);
+    }
+
+    /// Instruction `recurse_or_return` crashes the VM on an empty jump stack,
+    /// in both branches. Before the constraint `jsp·hv1 = 1`, the AIR let the
+    /// recursing branch jump to address 0 instead. Reported by tcp-raw.
+    #[macro_rules_attr::apply(test)]
+    fn recurse_or_return_on_empty_jump_stack_violates_transition_constraints() {
+        let program = triton_program! {
+            push 2 swap 6
+            call loop halt
+            loop:
+                swap 5 push 1 add swap 5
+                recurse_or_return
+        };
+        let recurse = test_row_from_program(program.clone(), 7);
+        let return_ = test_row_from_program(program, 12);
+        assert_empty_jump_stack_violates_constraints(recurse, Instruction::RecurseOrReturn);
+        assert_empty_jump_stack_violates_constraints(return_, Instruction::RecurseOrReturn);
+    }
+
     #[macro_rules_attr::apply(test)]
     fn transition_constraints_for_instruction_read_mem() {
         let programs = [

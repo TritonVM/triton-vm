@@ -204,6 +204,7 @@ In addition to its [instruction groups](instruction-groups.md), this instruction
 
 ### Description
 
+1. The jump stack is not empty: `hv0` is the inverse of the jump stack pointer `jsp`.
 1. The jump stack pointer `jsp` does not change.
 1. The last jump's origin `jso` does not change.
 1. The last jump's destination `jsd` does not change.
@@ -211,10 +212,34 @@ In addition to its [instruction groups](instruction-groups.md), this instruction
 
 ### Polynomials
 
+1. `jsp·hv0 - 1`
 1. `jsp' - jsp`
 1. `jso' - jso`
 1. `jsd' - jsd`
 1. `ip' - jsd`
+
+### Helper variable definitions for `recurse`
+
+1. `hv0 = inverse(jsp)`
+
+### Soundness of the jump stack check for `recurse`
+
+Polynomial `jsp·hv0 - 1` vanishes if and only if `jsp ≠ 0` and `hv0` is the inverse of `jsp`.
+So a row that executes `recurse` satisfies it exactly if `jsp ≠ 0`, and then `hv0` is determined.
+
+It remains to show that `jsp ≠ 0` holds in the field exactly if the VM's jump stack is not empty.
+By the Permutation Argument of [Processor Table](processor-table.md) transition constraint 5, the values of `jsp` in the Processor Table are values of `jsp` in the [Jump Stack Table](jump-stack-table.md).
+There, `jsp` is 0 in the first row (initial constraint 2), and it increases by 0 or 1 from each row to the next (transition constraint 1).
+So every value of `jsp` is an integer in $[0, H)$, where $H$ is the height of the table, and $H < p$.
+
+In the Processor Table, `jsp` is 0 in the first row (initial constraint 3).
+The instruction-specific constraints increase it by 1 on `call`, decrease it by 1 on `return` and in the returning branch of `recurse_or_return`, and keep it otherwise.
+A decrease from 0 would give $p - 1$, which is not in $[0, H)$.
+So no step wraps around modulo $p$, and `jsp` equals the number of `call`s minus the number of returns so far.
+This is the length of the VM's jump stack.
+
+Without this constraint, `recurse` on an empty jump stack set `ip` to `jsd` instead of crashing.
+Version 9.1.0 had this defect; GitHub user tcp-raw reported it.
 
 ## Instruction `recurse_or_return`
 
@@ -222,6 +247,7 @@ In addition to its [instruction groups](instruction-groups.md), this instruction
 
 ### Description
 
+1. The jump stack is not empty: `hv1` is the inverse of the jump stack pointer `jsp`, that is, `jsp·hv1 - 1` is 0.
 1. If `ST5` equals `ST6`, then `ip` in the next row equals `jso` in the current row.
 1. If `ST5` equals `ST6`, then `jsp` decrements by one.
 1. If `ST5` equals `ST6`, then `hv0` in the current row is 0.
@@ -234,6 +260,17 @@ In addition to its [instruction groups](instruction-groups.md), this instruction
 ### Helper variable definitions for `recurse_or_return`
 
 To help arithmetizing the equality check between `ST5` and `ST6`, helper variable `hv0` is the inverse-or-zero of `(ST6 - ST5)`.
+To prove that the jump stack is not empty, helper variable `hv1` is the inverse of `jsp`.
+
+### Soundness of the jump stack check for `recurse_or_return`
+
+The VM crashes on `recurse_or_return` if the jump stack is empty, whatever the values of `ST5` and `ST6`.
+The polynomial `jsp·hv1 - 1` applies in both branches.
+By the argument [for `recurse`](#soundness-of-the-jump-stack-check-for-recurse), it vanishes exactly if the jump stack is not empty, and then `hv1` is determined.
+
+Without this constraint, the returning branch was rejected on an empty jump stack: it sets `jsp` to $0 - 1 = p - 1$, which no row of the Jump Stack Table holds.
+The recursing branch does not change `jsp`, and it set `ip` to `jsd` instead of crashing.
+Version 9.1.0 had this defect; GitHub user tcp-raw reported it.
 
 ## Instruction `assert`
 
