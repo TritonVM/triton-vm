@@ -128,7 +128,7 @@ Otherwise, it remains unchanged.
 1. `IsTablePadding · (IsTablePadding' - IsTablePadding)`
 1. `(IsHashInputPadding - 1) · IsHashInputPadding' · (Instruction' - 1)`
 1. `IsHashInputPadding · Instruction'`
-1. `IsHashInputPadding · (1 - MaxMinusIndexInChunkInv · (rate - 1 - IndexInChunk)) · IsTablePadding'`
+1. `IsHashInputPadding · (1 - MaxMinusIndexInChunkInv · (rate - 1 - IndexInChunk)) · (IsTablePadding' - 1)`
 1. `(IsTablePadding' - IsTablePadding) · IndexInChunk'`
 1. `(1 - IsHashInputPadding) · IsTablePadding'`
 1. `(1 - IsHashInputPadding) · ((InstructionLookupServerLogDerivative' - InstructionLookupServerLogDerivative) · (🪥 - 🥝·Address - 🥥·Instruction - 🫐·Instruction') - LookupMultiplicity)`<br />
@@ -141,47 +141,65 @@ Otherwise, it remains unchanged.
 
 ### Soundness of the Padding Indicators
 
-In this section, the *word* in a row is the value of its column `Instruction`, $H$ is the height of the table, and $r$ ranges over its rows.
+In this section, the *word* in a row is the value of its column `Instruction`, $N$ is the height of the table, and $r$ ranges over its rows.
 Let $n$ be the number of rows in which `IsHashInputPadding` is 0, and let $P$ be the words in these rows.
 The section shows two facts.
 
 1. The instruction [Lookup Argument](lookup-argument.md) offers the [Processor Table](processor-table.md) only the rows $0, \ldots, n - 1$, so the processor executes only words of $P$.
-2. `SendChunkRunningEvaluation` absorbs exactly the padding of $P$: the words of $P$, then 1, then the fewest 0's that make the length a multiple of 10. This is how [Tip5][tip5] pads variable-length input.
+2. `SendChunkRunningEvaluation` absorbs exactly the padding of $P$: the words of $P$, then 1, then the fewest 0's that make the length a multiple of 10. This is how [Tip5][tip5] pads variable-length input (section 2.5).
 
-The Hash Table hashes what `SendChunkRunningEvaluation` absorbs, and the claim states the resulting digest; see [program attestation](program-attestation.md).
+The Hash Table hashes what `SendChunkRunningEvaluation` absorbs, and the claim, the public statement that a proof is about, states the resulting digest; see [program attestation](program-attestation.md).
 So the program that the processor executes is the program whose digest the claim states.
-The proof takes seven steps.
+This holds except with the soundness errors of the Lookup and Evaluation Arguments, and assuming that Tip5 is collision resistant.
+The proof takes nine steps.
 
-1. `IsHashInputPadding` is a bit in every row (consistency constraint 3), is 0 in row 0 (initial constraint 3), never changes from 1 to 0 (transition constraint 3), and is 1 in row $H - 1$ (terminal constraint 1).
-   So it is 0 in rows $0, \ldots, n - 1$ and 1 in rows $n, \ldots, H - 1$, and $1 \leqslant n \leqslant H - 1$.
+1. `IsHashInputPadding` is a bit in every row (consistency constraint 3), is 0 in row 0 (initial constraint 3), never changes from 1 to 0 (transition constraint 3), and is 1 in row $N - 1$ (terminal constraint 1).
+   So it is 0 in rows $0, \ldots, n - 1$ and 1 in rows $n, \ldots, N - 1$, and $1 \leqslant n \leqslant N - 1$.
 1. The word in row $n$ is 1 (transition constraint 5), and the word in every later row is 0 (transition constraint 6).
 1. `MaxMinusIndexInChunkInv` is the inverse-or-zero of $9 - {}$`IndexInChunk` (consistency constraints 1 and 2).
    So transition constraint 2 increases `IndexInChunk` by 1 if it is not 9, and sets it to 0 if it is 9.
    With initial constraints 1 and 2 and transition constraint 1, `Address` is $r$ and `IndexInChunk` is $r \bmod 10$ in row $r$.
 1. `IsTablePadding` is a bit (consistency constraint 4) that never changes from 1 to 0 (transition constraint 4).
-   Let $m$ be the first row in which it is 1, or $m = H$ if there is none.
+   Let $m$ be the first row in which it is 1, or $m = N$ if there is none.
    By consistency constraint 5, $m \geqslant n$.
-   If $m < H$, transition constraint 9 gives `IsHashInputPadding` 1 in row $m - 1$, so $m \geqslant n + 1$.
-   If $m = H$, step 1 gives $m \geqslant n + 1$ as well.
+   If $m < N$, transition constraint 9 gives `IsHashInputPadding` 1 in row $m - 1$, so $m \geqslant n + 1$.
+   If $m = N$, step 1 gives $m \geqslant n + 1$ as well.
 1. Let $r_9$ be the first row $r \geqslant n$ with `IndexInChunk` 9.
-   If $m < H$, transition constraint 8 gives `IndexInChunk` 0 in row $m$, so `IndexInChunk` is 9 in row $m - 1 \geqslant n$: $r_9$ exists, and $r_9 \leqslant m - 1$.
-   If $m = H$, `IsTablePadding` is 0 in row $H - 1$, and terminal constraint 2 gives `IndexInChunk` 9 there: $r_9$ exists, and $r_9 \leqslant m - 1$.
-   If $r_9 + 1 < H$, transition constraint 7 gives `IsTablePadding` 1 in row $r_9 + 1$, so $m \leqslant r_9 + 1$; otherwise $m \leqslant H = r_9 + 1$.
-   So $m = r_9 + 1$.
+   It exists, and $r_9 \leqslant m - 1$.
+   If $m < N$, transition constraint 8 gives `IndexInChunk` 0 in row $m$, so `IndexInChunk` is 9 in row $m - 1$ by step 3, and $m - 1 \geqslant n$ by step 4.
+   If $m = N$, `IsTablePadding` is 0 in row $N - 1$, and terminal constraint 2 gives `IndexInChunk` 9 there; $N - 1 \geqslant n$ by step 1.
+1. Conversely, $m \leqslant r_9 + 1$.
+   If $r_9 + 1 < N$, transition constraint 7 gives `IsTablePadding` 1 in row $r_9 + 1$.
+   Otherwise, $m \leqslant N = r_9 + 1$.
+1. So $m = r_9 + 1$.
    By step 3, $m$ is the least multiple of 10 that is greater than $n$.
    By step 2, rows $n, \ldots, m - 1$ hold the words 1, 0, …, 0.
 1. So rows $0, \ldots, m - 1$ hold the padding of $P$.
    By initial constraint 5 and transition constraint 11, `PrepareChunkRunningEvaluation` in a row with `IndexInChunk` 9 has absorbed the words of the 10 rows that end there, and nothing else.
-   By initial constraint 6 and transition constraint 12, `SendChunkRunningEvaluation` absorbs `PrepareChunkRunningEvaluation` of row $r + 1$ exactly if `IndexInChunk` is 9 and `IsTablePadding` is 0 in row $r + 1$, that is, for the rows $r + 1 < m$ with `IndexInChunk` 9.
+   By consistency constraints 1 and 2, `1 - MaxMinusIndexInChunkInv'·(rate - 1 - IndexInChunk')` is 1 if `IndexInChunk'` is 9 and 0 otherwise.
+   If `IsTablePadding'` is 1, the last two terms of the polynomial of transition constraint 12 sum to `(SendChunkRunningEvaluation' - SendChunkRunningEvaluation)·(10 - IndexInChunk')`, and `10 - IndexInChunk'` is not 0 by step 3.
+   So, by initial constraint 6 and transition constraint 12, `SendChunkRunningEvaluation` absorbs `PrepareChunkRunningEvaluation` of row $r + 1$ exactly if `IndexInChunk` is 9 and `IsTablePadding` is 0 in row $r + 1$.
+   By step 4, these are the rows $r + 1 < m$ with `IndexInChunk` 9.
    So it absorbs the chunks of rows $0, \ldots, m - 1$, in order, and nothing after row $m - 1$.
 1. By initial constraint 4 and transition constraint 10, `InstructionLookupServerLogDerivative` accumulates exactly the rows $r < n$, each with its address $r$, its word, and the word in row $r + 1$.
    For row $n - 1$, that next word is 1, which is also what the VM uses as the argument past the end of the program (see [program memory](data-structures.md#program-memory)).
 
-Version 9.1.0 lacked transition constraint 9, so `IsHashInputPadding` and `IsTablePadding` could both become 1 in the same row, at a multiple of 10.
-A prover could then put the padding $P' = P \Vert 1 \Vert 0^j$ of a program $P$ into the rows with `IsHashInputPadding` 0.
-The chunks absorbed were those of $P'$, which are those of the padding of $P$, so $P'$ had the digest of $P$.
-For $j \geqslant 2$, the processor could execute the words 1, 0, 0 of $P'$ as `push 0` followed by `halt`, since the opcodes of `push` and `halt` are 1 and 0.
+Version 9.1.0 lacked transition constraint 9, so `IsHashInputPadding` and `IsTablePadding` could both become 1 in row $m = n$.
+Transition constraint 8 gives `IndexInChunk` 0 in row $m$, so $m$ is a multiple of 10 by step 3.
+
+Let $Q$ be a program and $\bar Q$ its padding, that is, $Q$ followed by 1 and $j$ zeros, with $j \in [0, 9]$ such that the length of $\bar Q$ is a multiple of 10.
+A prover could put $\bar Q$ into the rows with `IsHashInputPadding` 0, so that $P = \bar Q$ and $m = n$.
+
+By the second to seventh sentences of step 8 and the first two sentences of step 4, none of which uses transition constraint 9, `SendChunkRunningEvaluation` then absorbs the chunks of $\bar Q$ and stops at row $n - 1$.
+The chunk 1, 0, …, 0 that would pad $\bar Q$ itself is never absorbed, so the claim could state the digest of $Q$ while the processor executed the words of $\bar Q$.
+
+For $j \geqslant 2$, the processor could execute the words 1, 0, 0 of $\bar Q$ as `push 0` followed by `halt`, since the opcodes of `push` and `halt` are 1 and 0.
+An execution reaches these words by running past the last instruction of $Q$, or by a jump to an address of at least the length of $Q$.
+The VM crashes there, as [program memory](data-structures.md#program-memory) describes, but the proof showed the program halting.
 GitHub user tcp-raw reported this defect.
+
+The specification of version 9.1.0 misprinted the polynomial of transition constraint 7, with factor `IsTablePadding'` in place of `IsTablePadding' - 1`.
+The code had the correct factor.
 
 ## Terminal Constraints
 

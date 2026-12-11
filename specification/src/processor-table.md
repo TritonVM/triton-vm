@@ -108,7 +108,7 @@ See [program attestation](program-attestation.md) for more details.
 1. `RunningProductOpStackTable` is 1.
 1. `RunningProductRamTable` has absorbed the first row with respect to challenges 🍍, 🍈, 🍎, and 🌽 and indeterminate 🛋.
 1. `RunningProductJumpStackTable` has absorbed the first row with respect to challenges 🍇, 🍅, 🍌, 🍏, and 🍐 and indeterminate 🧴.
-1. `RunningEvaluationHashInput` has absorbed the first row with respect to challenges 🧄₀ through 🧄₉ and indeterminate 🚪 if the current instruction is `hash`, `merkle_step`, or `merkle_step_mem`. Otherwise, it is 1.
+1. `RunningEvaluationHashInput` has absorbed the input of the current instruction with respect to challenges 🧄₀ through 🧄₉ and indeterminate 🚪 if the current instruction is `hash`, `merkle_step`, or `merkle_step_mem`; see [below](#the-first-row-of-runningevaluationhashinput). Otherwise, it is 1.
 1. `RunningEvaluationHashDigest` is 1.
 1. `RunningEvaluationSponge` is 1.
 1. `U32LookupClientLogDerivative` is 0.
@@ -116,29 +116,59 @@ See [program attestation](program-attestation.md) for more details.
 
 ### The First Row of `RunningEvaluationHashInput`
 
-The *deselector* of an instruction is the product, over $i = 0, \ldots, 6$, of `ib_i` if bit $i$ of the instruction's opcode is 1, and of `1 - ib_i` otherwise.
+Write $\mathtt{ib}_i$ for the instruction bits `ib0` through `ib6`.
+The *deselector* of an instruction is the product, over $i = 0, \ldots, 6$, of $\mathtt{ib}_i$ if bit $i$ of the instruction's opcode is 1, and of $1 - \mathtt{ib}_i$ otherwise.
 Consistency constraints 1 to 8 make `ib0` through `ib6` the bits of `ci`.
 Then the deselector of an instruction is 1 if `ci` is its opcode, and 0 otherwise.
 Let `hash_deselector` be the deselector of `hash`, whose opcode is 18.
 
 The opcodes of `merkle_step` and `merkle_step_mem`, 36 and 44, differ only in bit 3.
-Let `merkle_step_deselector₆` be the product of the six factors of their deselectors that do not involve `ib3`.
+Let `merkle_step_deselector₆` be the product of the six factors, common to both deselectors, that do not involve `ib3`.
 It is 1 if `ci` is 36 or 44, and 0 otherwise.
 
-Transition constraint 6 absorbs the input of the instruction in the next row.
-So this initial constraint must absorb the input of the instruction in the first row.
+Transition constraint 6 absorbs the input of the instruction in the next row of a pair.
+No pair has row 0 as its next row.
+But the [Hash Table](hash-table.md) holds one input for every executed `hash`, `merkle_step` and `merkle_step_mem`, including one in Processor Table row 0.
+Its transition constraint 13 absorbs these inputs into its side of the [Evaluation Argument](evaluation-argument.md).
+So this initial constraint must absorb that input.
+
 The input of `hash` is `st0` through `st9`.
 The input of `merkle_step` and `merkle_step_mem` is `st0` through `st4` and `hv0` through `hv4`, in the order that `hv5` selects, as transition constraint 6 describes.
 
-In the first row, initial constraints 6 to 15 set `st0` through `st9` to 0.
+In row 0, initial constraints 6 to 15 set `st0` through `st9` to 0.
 So the input of `hash` is 0.
-For `merkle_step` and `merkle_step_mem`, `hv5` is 0 too, by the following argument.
-Row 1 is not a padding row.
-A padding row keeps `ci` of the row before it, and padding continues to the last row, where the terminal constraint requires `halt`.
-So if row 1 were a padding row, row 0 would hold `halt`.
-So the [instruction-specific constraints](instruction-specific-transition-constraints.md) of the instruction in row 0 apply, and they require `hv5·(hv5 - 1) = 0` and `st5 = 2·st5' + hv5`.
-Transition constraint 9 looks up `st5` and `st5'` in the [U32 Table](u32-table.md) as the operands of `split`, and the U32 Table range-checks both operands of `split` to be u32, that is, integers in $[0, 2^{32})$.
-With `st5 = 0`, `hv5 = 1` would give `st5' = -1/2 = (p - 1)/2`, where $p = 2^{64} - 2^{32} + 1$.
+
+Suppose that row 0 holds `merkle_step` or `merkle_step_mem`.
+Then the table has a row 1, since terminal constraint 1 requires `halt` in the last row.
+Row 1 is not a padding row, so the [instruction-specific constraints](instruction-specific-transition-constraints.md) of the instruction in row 0 apply.
+
+To see that row 1 is not a padding row, suppose that it were.
+Then the padding constraints would keep `ci` from row 0 on, and transition constraint 2 would keep `IsPadding` 1 up to the last row.
+The last row would then hold the instruction of row 0 instead of `halt`.
+
+The instruction-specific constraints of `merkle_step` and `merkle_step_mem` require `hv5·(hv5 - 1) = 0` and `st5 = 2·st5' + hv5`.
+Transition constraint 9 looks up `st5` and `st5'` in the [U32 Table](u32-table.md) as `LHS` and `RHS` of a `split`.
+
+The [U32 Table](u32-table.md) range-checks them as follows.
+A *section* of the U32 Table is a row with `CopyFlag` 1 and the rows after it, up to but not including the next row with `CopyFlag` 1, or up to the last row of the table.
+The U32 Table's side of the [Lookup Argument](lookup-argument.md) accumulates only rows with `CopyFlag` 1, with their `LookupMultiplicity` (U32 Table initial constraint 1 and transition constraints 21 and 22).
+So, except with the soundness error of the Lookup Argument, some row with `CopyFlag` 1 has `LHS` = `st5`, `RHS` = `st5'` and `CI` = `opcode(split)`.
+This row begins a section.
+Write $s_0, s_1, \ldots$ for the rows of this section, and $\mathtt{LHS}_i$ for `LHS` in row $s_i$.
+`CI` stays `opcode(split)` within the section (transition constraint 3).
+
+In $s_0$, `Bits` is 0 (consistency constraint 2).
+In every row $s_i$ of the section but the last, `LhsLsb`, written $\mathtt{LhsLsb}_i = \mathtt{LHS}_i - 2 \cdot \mathtt{LHS}_{i+1}$, is 0 or 1 (transition constraint 6).
+In the last row of the section, `LHS` is 0 (transition constraint 1, or terminal constraint 1 for the last section of the table).
+So there is a first row $s_k$ with $\mathtt{LHS}_k = 0$.
+
+In rows $s_0, \ldots, s_{k-1}$, `LHS` is not 0, so `Bits` increases by 1 from each of these rows to the next (transition constraint 4).
+So `Bits` takes the values $0, 1, \ldots, k$ in rows $s_0, \ldots, s_k$.
+Since `Bits` is never 33 (consistency constraint 3), $k \leqslant 32$.
+Unrolling `LhsLsb` over rows $s_0, \ldots, s_{k-1}$ gives $\mathtt{LHS}_0 = \sum_{i < k} \mathtt{LhsLsb}_i \cdot 2^i$, an integer in $[0, 2^k)$.
+The argument for `RHS` is the same, with transition constraints 2, 5 and 7 in place of 1, 4 and 6, and terminal constraint 2 in place of 1.
+So `st5` and `st5'` are integers in $[0, 2^{32})$.
+With `st5 = 0` in Processor Table row 0 (initial constraint 11), `hv5 = 1` would give `st5' = -1/2 = (p - 1)/2`, where $p = 2^{64} - 2^{32} + 1$.
 This is not a u32.
 Hence `hv5 = 0`, and the input is `(0, 0, 0, 0, 0, hv0, hv1, hv2, hv3, hv4)`.
 
@@ -150,17 +180,17 @@ With $e_0 = 1$, the initial value of an [Evaluation Argument](evaluation-argumen
 + merkle_step_deselector₆·(RunningEvaluationHashInput - 🚪·e₀ - 🧄₅·hv0 - 🧄₆·hv1 - 🧄₇·hv2 - 🧄₈·hv3 - 🧄₉·hv4)
 ```
 
-It determines `RunningEvaluationHashInput` in the first row from the main row and the challenges.
+It determines `RunningEvaluationHashInput` in row 0 from the main row and the challenges.
 There are three cases.
 
-- `ci` is none of 18, 36 and 44. Then both deselectors are 0, and the product `(ci - 18)·(ci - 36)·(ci - 44)` is not 0. So the value is $e_0$.
+- `ci` is none of 18, 36 and 44. Then `hash_deselector` and `merkle_step_deselector₆` are 0, and the product `(ci - 18)·(ci - 36)·(ci - 44)` is not 0. So the value is $e_0$.
 - `ci` is 18. Then the product is 0, `hash_deselector` is 1, and `merkle_step_deselector₆` is 0. So the value is $🚪·e_0$, which has absorbed the input 0.
 - `ci` is 36 or 44. Then the product is 0, `hash_deselector` is 0, and `merkle_step_deselector₆` is 1. So the value has absorbed the input above.
 
-In each case, the absorbed input is the one that the instruction sends to the [Hash Table](hash-table.md).
+In each case, the absorbed input is the one that the instruction sends to the Hash Table.
 
 Version 9.1.0 absorbed an input only for `hash`.
-The Hash Table received the input of a `merkle_step` or `merkle_step_mem` in the first row nonetheless, so the two sides of the Evaluation Argument differed.
+The Hash Table received the input of a `merkle_step` or `merkle_step_mem` in row 0 nonetheless, so the two sides of the Evaluation Argument differed.
 No program beginning with either instruction could be proven.
 GitHub user tcp-raw reported this defect.
 
@@ -180,6 +210,11 @@ GitHub user tcp-raw reported this defect.
 ## Transition Constraints
 
 Due to their complexity, instruction-specific constraints are defined [in their own section](instruction-specific-transition-constraints.md).
+The instruction-specific constraints of a pair of rows apply if the next row is not a padding row.
+If it is a padding row, the padding constraints apply instead: `ip`, `ci`, `nia`, the jump stack and the op stack do not change, and the pair of rows accesses neither RAM nor input or output.
+As polynomials, every instruction-specific constraint, including the constraints of the instruction's [groups](instruction-groups.md), is multiplied by the deselector of its instruction, so that it applies exactly in rows whose `ci` is that instruction; see section [The First Row of `RunningEvaluationHashInput`](#the-first-row-of-runningevaluationhashinput) for deselectors.
+Every instruction-specific constraint is also multiplied by `1 - IsPadding'`, and every padding constraint by `IsPadding'`.
+The padding constraints are `ip' - ip`, `ci' - ci`, `nia' - nia`, and the constraints of the [instruction groups](instruction-groups.md) `keep_jump_stack`, `keep_op_stack`, `no_ram`, and `no_io`.
 The following additional constraints also apply to every pair of rows.
 
 1. The cycle counter `clk` increases by 1.
@@ -208,6 +243,7 @@ The following additional constraints also apply to every pair of rows.
     1. If the current instruction is `merkle_step` or `merkle_step_mem`, then the logarithmic derivative for the Lookup Argument with the U32 Table accumulates `st5` from the current and next rows as well as `opcode(split)` with respect to challenges 🥜, 🌰, and 🥑, and indeterminate 🧷.
     1. If the current instruction is `pop_count`, then the logarithmic derivative for the Lookup Argument with the U32 Table accumulates `st0` and `ci` in the current row and `st0` in the next row with respect to challenges 🥜, 🥑, and 🥕, and indeterminate 🧷.
     1. Else, _i.e._, if the current instruction is not a u32 instruction, the logarithmic derivative for the Lookup Argument with the U32 Table remains unchanged.
+1. Exactly one instruction's deselector is 1 in the current row, that is, the sum of the deselectors of all instructions is 1. (Deselectors are defined in section [The First Row of `RunningEvaluationHashInput`](#the-first-row-of-runningevaluationhashinput).)
 
 ## Terminal Constraints
 
