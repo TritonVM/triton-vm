@@ -90,7 +90,7 @@ strum = { version = "0.27", features = ["derive"] }
 syn = "2.0"
 test-strategy = "0.4.2"
 thiserror = "2.0"
-twenty-first = "3.2.0"
+twenty-first = "4.0.0"
 unicode-width = "0.2"
 web-time = "1.1"
 
@@ -162,9 +162,3 @@ unused_async = "warn"
 used_underscore_binding = "warn"
 verbose_bit_mask = "warn"
 wildcard_imports = "warn"
-
-# Temporary: `par_clean_divide` for extension field polynomials needs the
-# twenty-first branch `audit-fixes`. Replace with a released version of
-# twenty-first before merging.
-[patch.crates-io]
-twenty-first = { git = "https://github.com/Neptune-Crypto/twenty-first", branch = "audit-fixes" }
