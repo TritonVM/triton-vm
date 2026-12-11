@@ -703,7 +703,7 @@ impl StirParameters {
 }
 
 /// The least number of in-domain queries of any round; see
-/// [`Stir::num_in_domain_queries`].
+/// [`StirParameters::num_in_domain_queries`].
 const MIN_IN_DOMAIN_QUERIES: usize = 13;
 
 impl super::private::Seal for Stir {}

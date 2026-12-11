@@ -2769,7 +2769,7 @@ pub(crate) mod tests {
     use proptest::prelude::*;
     use proptest_arbitrary_adapter::arb;
     use rand::RngExt;
-    use rand::prelude::*;
+
     use strum::EnumCount;
     use strum::IntoEnumIterator;
     use thiserror::Error;
@@ -3261,7 +3261,7 @@ pub(crate) mod tests {
             let interesting_cols = [clk, ci, nia, st0, st1, st2, st3, st4, st5];
             let interesting_cols = interesting_cols
                 .iter()
-                .map(|ff| format!("{:>10}", format!("{ff}")))
+                .map(|ff| format!("{ff:>10}"))
                 .join(" | ");
             println!("| {interesting_cols} |");
         }
@@ -3291,7 +3291,7 @@ pub(crate) mod tests {
             let interesting_cols = [clk, instruction_type, ramp, ramv, iord];
             let interesting_cols = interesting_cols
                 .iter()
-                .map(|ff| format!("{:>10}", format!("{ff}")))
+                .map(|ff| format!("{ff:>10}"))
                 .join(" | ");
             println!("| {interesting_cols} |");
         }
@@ -3344,16 +3344,14 @@ pub(crate) mod tests {
             let underflow = underflow_candidates
                 .into_iter()
                 .take(underflow_size as usize);
-            let underflow = underflow.map(|ff| format!("{:>2}", format!("{ff}")));
+            let underflow = underflow.map(|ff| format!("{ff:>2}"));
             let underflow = format!("[{}]", underflow.collect_vec().join(", "));
 
             let osp = osp.to_string();
             let (ci, nia) = ci_and_nia_from_master_table_row(row);
 
             let interesting_cols = [clk, ci, nia, st0, st1, st2, st3, underflow, osp];
-            let interesting_cols = interesting_cols
-                .map(|ff| format!("{:>10}", format!("{ff}")))
-                .join(" | ");
+            let interesting_cols = interesting_cols.map(|ff| format!("{ff:>10}")).join(" | ");
             println!("| {interesting_cols} |");
         }
 
@@ -3378,9 +3376,7 @@ pub(crate) mod tests {
             let value = row[OpStackMainColumn::FirstUnderflowElement.main_index()].to_string();
 
             let interesting_cols = [clk, ib1, osp, value];
-            let interesting_cols = interesting_cols
-                .map(|ff| format!("{:>10}", format!("{ff}")))
-                .join(" | ");
+            let interesting_cols = interesting_cols.map(|ff| format!("{ff:>10}")).join(" | ");
             println!("| {interesting_cols} |");
         }
     }

@@ -1099,8 +1099,8 @@ impl VMState {
         let rhs = self.ram_read(rhs_address);
         rhs_address.increment();
         let mut lhs = xfe!(0);
-        for i in 0..EXTENSION_DEGREE {
-            lhs.coefficients[i] = self.ram_read(lhs_address);
+        for coefficient in &mut lhs.coefficients {
+            *coefficient = self.ram_read(lhs_address);
             lhs_address.increment();
         }
         let accumulator = self.op_stack.pop_extension_field_element()? + rhs * lhs;
