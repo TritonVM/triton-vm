@@ -108,11 +108,61 @@ See [program attestation](program-attestation.md) for more details.
 1. `RunningProductOpStackTable` is 1.
 1. `RunningProductRamTable` has absorbed the first row with respect to challenges 🍍, 🍈, 🍎, and 🌽 and indeterminate 🛋.
 1. `RunningProductJumpStackTable` has absorbed the first row with respect to challenges 🍇, 🍅, 🍌, 🍏, and 🍐 and indeterminate 🧴.
-1. `RunningEvaluationHashInput` has absorbed the first row with respect to challenges 🧄₀ through 🧄₉ and indeterminate 🚪 if the current instruction is `hash`. Otherwise, it is 1.
+1. `RunningEvaluationHashInput` has absorbed the first row with respect to challenges 🧄₀ through 🧄₉ and indeterminate 🚪 if the current instruction is `hash`, `merkle_step`, or `merkle_step_mem`. Otherwise, it is 1.
 1. `RunningEvaluationHashDigest` is 1.
 1. `RunningEvaluationSponge` is 1.
 1. `U32LookupClientLogDerivative` is 0.
 1. `ClockJumpDifferenceLookupServerLogDerivative` starts having accumulated the first contribution.
+
+### The First Row of `RunningEvaluationHashInput`
+
+The *deselector* of an instruction is the product, over $i = 0, \ldots, 6$, of `ib_i` if bit $i$ of the instruction's opcode is 1, and of `1 - ib_i` otherwise.
+Consistency constraints 1 to 8 make `ib0` through `ib6` the bits of `ci`.
+Then the deselector of an instruction is 1 if `ci` is its opcode, and 0 otherwise.
+Let `hash_deselector` be the deselector of `hash`, whose opcode is 18.
+
+The opcodes of `merkle_step` and `merkle_step_mem`, 36 and 44, differ only in bit 3.
+Let `merkle_step_deselector₆` be the product of the six factors of their deselectors that do not involve `ib3`.
+It is 1 if `ci` is 36 or 44, and 0 otherwise.
+
+Transition constraint 6 absorbs the input of the instruction in the next row.
+So this initial constraint must absorb the input of the instruction in the first row.
+The input of `hash` is `st0` through `st9`.
+The input of `merkle_step` and `merkle_step_mem` is `st0` through `st4` and `hv0` through `hv4`, in the order that `hv5` selects, as transition constraint 6 describes.
+
+In the first row, initial constraints 6 to 15 set `st0` through `st9` to 0.
+So the input of `hash` is 0.
+For `merkle_step` and `merkle_step_mem`, `hv5` is 0 too, by the following argument.
+Row 1 is not a padding row.
+A padding row keeps `ci` of the row before it, and padding continues to the last row, where the terminal constraint requires `halt`.
+So if row 1 were a padding row, row 0 would hold `halt`.
+So the [instruction-specific constraints](instruction-specific-transition-constraints.md) of the instruction in row 0 apply, and they require `hv5·(hv5 - 1) = 0` and `st5 = 2·st5' + hv5`.
+Transition constraint 9 looks up `st5` and `st5'` in the [U32 Table](u32-table.md) as the operands of `split`, and the U32 Table range-checks both operands of `split` to be u32, that is, integers in $[0, 2^{32})$.
+With `st5 = 0`, `hv5 = 1` would give `st5' = -1/2 = (p - 1)/2`, where $p = 2^{64} - 2^{32} + 1$.
+This is not a u32.
+Hence `hv5 = 0`, and the input is `(0, 0, 0, 0, 0, hv0, hv1, hv2, hv3, hv4)`.
+
+With $e_0 = 1$, the initial value of an [Evaluation Argument](evaluation-argument.md), the constraint is
+
+```text
+  (ci - 18)·(ci - 36)·(ci - 44)·(RunningEvaluationHashInput - e₀)
++ hash_deselector·(RunningEvaluationHashInput - 🚪·e₀)
++ merkle_step_deselector₆·(RunningEvaluationHashInput - 🚪·e₀ - 🧄₅·hv0 - 🧄₆·hv1 - 🧄₇·hv2 - 🧄₈·hv3 - 🧄₉·hv4)
+```
+
+It determines `RunningEvaluationHashInput` in the first row from the main row and the challenges.
+There are three cases.
+
+- `ci` is none of 18, 36 and 44. Then both deselectors are 0, and the product `(ci - 18)·(ci - 36)·(ci - 44)` is not 0. So the value is $e_0$.
+- `ci` is 18. Then the product is 0, `hash_deselector` is 1, and `merkle_step_deselector₆` is 0. So the value is $🚪·e_0$, which has absorbed the input 0.
+- `ci` is 36 or 44. Then the product is 0, `hash_deselector` is 0, and `merkle_step_deselector₆` is 1. So the value has absorbed the input above.
+
+In each case, the absorbed input is the one that the instruction sends to the [Hash Table](hash-table.md).
+
+Version 9.1.0 absorbed an input only for `hash`.
+The Hash Table received the input of a `merkle_step` or `merkle_step_mem` in the first row nonetheless, so the two sides of the Evaluation Argument differed.
+No program beginning with either instruction could be proven.
+GitHub user tcp-raw reported this defect.
 
 ## Consistency Constraints
 

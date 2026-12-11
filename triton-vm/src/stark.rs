@@ -3784,6 +3784,30 @@ pub(crate) mod tests {
         }
     }
 
+    /// The initial constraint on the Processor Table's `HashInputEvalArg`
+    /// absorbed the first row's input only for instruction `hash`, so programs
+    /// that begin with `merkle_step` or `merkle_step_mem` could not be proven.
+    /// Reported by tcp-raw.
+    #[macro_rules_attr::apply(test)]
+    fn program_beginning_with_merkle_step_can_be_proven() -> ConstraintResult {
+        let sibling = Digest::new(bfe_array![1, 2, 3, 4, 5]);
+        let non_determinism = NonDeterminism::default().with_digests(vec![sibling]);
+        let program = TestableProgram::new(triton_program!(merkle_step halt))
+            .with_non_determinism(non_determinism);
+        triton_constraints_evaluate_to_zero(program.clone())?;
+        program.prove_and_verify();
+        Ok(())
+    }
+
+    /// See [`program_beginning_with_merkle_step_can_be_proven`].
+    #[macro_rules_attr::apply(test)]
+    fn program_beginning_with_merkle_step_mem_can_be_proven() -> ConstraintResult {
+        let program = TestableProgram::new(triton_program!(merkle_step_mem halt));
+        triton_constraints_evaluate_to_zero(program.clone())?;
+        program.prove_and_verify();
+        Ok(())
+    }
+
     #[macro_rules_attr::apply(test)]
     fn constraints_evaluate_to_zero_on_fibonacci() -> ConstraintResult {
         let program = TestableProgram::new(crate::example_programs::FIBONACCI_SEQUENCE.clone())
