@@ -171,7 +171,8 @@ mod ldt_choice {
 
     /// The choice of a supported [low-degree tests](crate::low_degree_test::LowDegreeTest).
     ///
-    /// Supported are [STIR](crate::low_degree_test::stir::Stir) and [FRI](crate::low_degree_test::fri::Fri). FRI is deprecated.
+    /// Supported are [STIR](crate::low_degree_test::stir::Stir) and
+    /// [FRI](crate::low_degree_test::fri::Fri). FRI is deprecated.
     ///
     /// The default is [STIR](Self::Stir). With the default parameters, its
     /// proofs are smaller than those of FRI at every padded height, and
@@ -180,12 +181,15 @@ mod ldt_choice {
         Debug, Display, Copy, Clone, Eq, PartialEq, Hash, Serialize, Deserialize, Arbitrary,
     )]
     pub enum LdtChoice {
-        /// Use [STIR](crate::low_degree_test::stir::Stir) as the [low-degree test](crate::low_degree_test::LowDegreeTest).
+        /// Use [STIR](crate::low_degree_test::stir::Stir) as the
+        /// [low-degree test](crate::low_degree_test::LowDegreeTest).
         Stir,
 
-        /// Use [FRI](crate::low_degree_test::fri::Fri) as the [low-degree test](crate::low_degree_test::LowDegreeTest).
+        /// Use [FRI](crate::low_degree_test::fri::Fri) as the
+        /// [low-degree test](crate::low_degree_test::LowDegreeTest).
         #[deprecated(
-            note = "STIR replaces FRI: its proofs are smaller at every padded height, and tasm-lib verifies only STIR"
+            note = "STIR replaces FRI: its proofs are smaller at every padded height, \
+                    and tasm-lib verifies only STIR"
         )]
         Fri,
     }
@@ -1465,12 +1469,13 @@ impl Prover {
     ///
     /// The overflow domain is `{γ·η^j}` for an element `η` of order `E` and
     /// an offset `γ` with `γ^N = -c`. Such an offset exists whenever the
-    /// length of the low-degree test domain is a multiple of `2·N`: then the low-degree test domain's
-    /// generator, raised to the appropriate power, is an element `ω` of order
-    /// `2·N`. Because `ω^N` is a square root of 1 other than 1, `ω^N = -1`,
-    /// and `γ = ψ·ω` satisfies `γ^N = ψ^N·ω^N = -c`. The divisibility is
-    /// checked where the [domains] are chosen; if it does not hold, the
-    /// quotient domain is not shortened, and there is no overflow domain.
+    /// length of the low-degree test domain is a multiple of `2·N`: then the
+    /// low-degree test domain's generator, raised to the appropriate power,
+    /// is an element `ω` of order `2·N`. Because `ω^N` is a square root of 1
+    /// other than 1, `ω^N = -1`, and `γ = ψ·ω` satisfies
+    /// `γ^N = ψ^N·ω^N = -c`. The divisibility is checked where the [domains]
+    /// are chosen; if it does not hold, the quotient domain is not shortened,
+    /// and there is no overflow domain.
     ///
     /// `E` is a power of two no greater than `N`, hence `E` divides `N`, and
     /// `η^N = 1`. Therefore, every point `x` of the overflow domain satisfies
@@ -2476,7 +2481,8 @@ impl Stark {
     //
     // This method is similar to [Stark::stir]; see there for further comments.
     #[deprecated(
-        note = "STIR replaces FRI: its proofs are smaller at every padded height, and tasm-lib verifies only STIR"
+        note = "STIR replaces FRI: its proofs are smaller at every padded height, \
+                and tasm-lib verifies only STIR"
     )]
     #[allow(deprecated)]
     pub fn fri(&self, padded_height: usize) -> Result<Fri, LdtParameterError> {

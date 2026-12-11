@@ -33,7 +33,8 @@ use crate::proof_stream::ProofStream;
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 #[cfg_attr(test, derive(test_strategy::Arbitrary))]
 #[deprecated(
-    note = "STIR replaces FRI: its proofs are smaller at every padded height, and tasm-lib verifies only STIR"
+    note = "STIR replaces FRI: its proofs are smaller at every padded height, \
+            and tasm-lib verifies only STIR"
 )]
 pub struct FriParameters {
     /// The desired security level in bits.
@@ -78,7 +79,8 @@ pub struct FriParameters {
 /// [fri]: https://doi.org/10.4230/LIPIcs.ICALP.2018.14
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 #[deprecated(
-    note = "STIR replaces FRI: its proofs are smaller at every padded height, and tasm-lib verifies only STIR"
+    note = "STIR replaces FRI: its proofs are smaller at every padded height, \
+            and tasm-lib verifies only STIR"
 )]
 pub struct Fri {
     expansion_factor: usize,
@@ -107,7 +109,8 @@ struct ProverRound {
 /// structure.
 #[derive(Debug, Clone, Eq, PartialEq, Hash, BFieldCodec, Arbitrary)]
 #[deprecated(
-    note = "STIR replaces FRI: its proofs are smaller at every padded height, and tasm-lib verifies only STIR"
+    note = "STIR replaces FRI: its proofs are smaller at every padded height, \
+            and tasm-lib verifies only STIR"
 )]
 pub struct FriResponse {
     /// The values of the queried leaves of the Merkle tree.
@@ -130,7 +133,8 @@ pub struct FriResponse {
 #[non_exhaustive]
 #[derive(Debug, Clone, Eq, PartialEq)]
 #[deprecated(
-    note = "STIR replaces FRI: its proofs are smaller at every padded height, and tasm-lib verifies only STIR"
+    note = "STIR replaces FRI: its proofs are smaller at every padded height, \
+            and tasm-lib verifies only STIR"
 )]
 pub struct Postscript {
     /// The postscript of the initial round of FRI.
@@ -159,7 +163,8 @@ pub struct Postscript {
 #[non_exhaustive]
 #[derive(Debug, Clone, Eq, PartialEq)]
 #[deprecated(
-    note = "STIR replaces FRI: its proofs are smaller at every padded height, and tasm-lib verifies only STIR"
+    note = "STIR replaces FRI: its proofs are smaller at every padded height, \
+            and tasm-lib verifies only STIR"
 )]
 pub struct InitialRoundPostscript {
     /// The (unfolded) domain used in this round.
@@ -191,7 +196,8 @@ pub struct InitialRoundPostscript {
 #[non_exhaustive]
 #[derive(Debug, Clone, Eq, PartialEq)]
 #[deprecated(
-    note = "STIR replaces FRI: its proofs are smaller at every padded height, and tasm-lib verifies only STIR"
+    note = "STIR replaces FRI: its proofs are smaller at every padded height, \
+            and tasm-lib verifies only STIR"
 )]
 pub struct RoundPostscript {
     /// The (unfolded) domain used in this round.

@@ -2657,7 +2657,7 @@ pub(crate) mod tests {
     // wasm cannot spawn threads, so building a dedicated thread pool fails there
     #[cfg(not(target_arch = "wasm32"))]
     #[macro_rules_attr::apply(test)]
-    fn low_degree_test_domain_table_row_hashing_is_independent_of_caching_with_more_threads_than_columns() {
+    fn lde_table_row_hashing_is_independent_of_caching_with_more_threads_than_columns() {
         crate::config::overwrite_lde_trace_caching_to(CacheDecision::Cache);
         let artifacts = TestableProgram::new(triton_program!(halt)).generate_proof_artifacts();
 

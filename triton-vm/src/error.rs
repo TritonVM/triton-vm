@@ -129,7 +129,9 @@ pub enum LdtVerificationError {
     #[error("a revealed leaf does not hold exactly one value per k-th root of its query")]
     IncorrectRevealedLeafLength,
 
-    #[error("the number of out-of-domain values does not match the number of out-of-domain queries")]
+    #[error(
+        "the number of out-of-domain values does not match the number of out-of-domain queries"
+    )]
     IncorrectNumberOfOutOfDomainValues,
 
     #[error("Merkle tree authentication failed")]

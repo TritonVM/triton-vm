@@ -203,7 +203,8 @@ pub enum ProximityRegime {
 pub enum VerifierPostscript {
     Stir(stir::Postscript),
     #[deprecated(
-        note = "STIR replaces FRI: its proofs are smaller at every padded height, and tasm-lib verifies only STIR"
+        note = "STIR replaces FRI: its proofs are smaller at every padded height, \
+                and tasm-lib verifies only STIR"
     )]
     Fri(fri::Postscript),
 }
