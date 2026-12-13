@@ -543,8 +543,8 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::MerkleStepMem => 0,
             AnInstruction::XxDotStep => 0,
             AnInstruction::XbDotStep => 0,
-            AnInstruction::BHorner3 => 96,
-            AnInstruction::XHorner3 => 120,
+            AnInstruction::BHorner3 => 0,
+            AnInstruction::XHorner3 => 0,
         }
     }
 

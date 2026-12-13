@@ -4309,6 +4309,24 @@ pub(crate) mod tests {
     }
 
     #[macro_rules_attr::apply(test)]
+    fn prove_verify_horner_steps() {
+        // Writes 9 words at 1..=9, then reads them back with Horner steps.
+        // The stack holds α³ α² α (all arbitrary), an accumulator, a pointer.
+        let program = triton_program! {
+            push 9 push 8 push 7 push 6 push 5 push 4 push 3 push 2 push 1
+            push 1 write_mem 5 write_mem 4 pop 1
+            push 13 push 12 push 11 push 10 push 9 push 8 push 7 push 6 push 5
+            push 0 push 0 push 0 push 9
+            b_horner3 x_horner3 b_horner3
+            write_io 4 pop 5 pop 4
+            halt
+        };
+        let program = TestableProgram::new(program);
+        triton_constraints_evaluate_to_zero(program.clone()).unwrap();
+        program.prove_and_verify();
+    }
+
+    #[macro_rules_attr::apply(test)]
     fn constraints_evaluate_to_zero_on_many_u32_operations() -> ConstraintResult {
         let many_u32_instructions = TestableProgram::new(
             crate::example_programs::PROGRAM_WITH_MANY_U32_INSTRUCTIONS.clone(),

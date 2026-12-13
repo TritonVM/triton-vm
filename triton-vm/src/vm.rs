@@ -1177,11 +1177,20 @@ impl VMState {
                 xfe!(words[j])
             }
         });
-        let alpha = xfe_at(self, 4);
-        let mut acc = xfe_at(self, 1);
-        for c in coefficients {
-            acc = acc * alpha + c;
-        }
+        // Same formula as the AIR: the powers α, α², α³ are those on the
+        // stack, whether or not they are powers of each other.
+        let alpha = [xfe_at(self, 4), xfe_at(self, 7), xfe_at(self, 10)];
+        let power = |e: usize| match e {
+            0 => XFieldElement::ONE,
+            1..=3 => alpha[e - 1],
+            _ => alpha[e - 4] * alpha[2],
+        };
+        let k = num_coefficients;
+        let acc = coefficients
+            .enumerate()
+            .fold(xfe_at(self, 1) * power(k), |acc, (j, c)| {
+                acc + c * power(k - 1 - j)
+            });
         self.op_stack[0] = ptr - bfe!(num_words as u64);
         for (i, &c) in acc.coefficients.iter().enumerate() {
             self.op_stack[1 + i] = c;
