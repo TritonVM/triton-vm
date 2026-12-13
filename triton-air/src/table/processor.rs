@@ -2271,15 +2271,30 @@ fn instruction_horner_step(
     } else {
         accumulator
     };
-    [
-        ram,
+    let ram_at = diag
+        .split(',')
+        .find_map(|d| d.strip_prefix("ramat="))
+        .map_or(1, |n| n.parse::<usize>().unwrap());
+    let mut rest = [
         vec![pointer_update],
-        accumulator,
         instruction_group_step_1(circuit_builder),
         instruction_group_no_io(circuit_builder),
         keep,
     ]
-    .concat()
+    .concat();
+    // Last, where few instructions have constraints: the combined
+    // constraints then need no extra degree-lowering columns. The RAM
+    // constraint anywhere but first saves 2 aux columns.
+    let acc_at = diag
+        .split(',')
+        .find_map(|d| d.strip_prefix("accat="))
+        .map_or(usize::MAX, |n| n.parse::<usize>().unwrap())
+        .min(rest.len());
+    let tail = rest.split_off(acc_at);
+    let mut all = [rest, accumulator, tail].concat();
+    let ram_at = ram_at.min(all.len());
+    let tail = all.split_off(ram_at);
+    [all, ram, tail].concat()
 }
 
 fn instruction_xx_dot_step(
