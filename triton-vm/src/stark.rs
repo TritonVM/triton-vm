@@ -44,6 +44,7 @@ use crate::ndarray_helper::ROW_AXIS;
 use crate::profiler::profiler;
 use crate::proof::Claim;
 use crate::proof::Proof;
+use crate::proof_item::PaddedRows;
 use crate::proof_item::ProofItem;
 use crate::proof_stream::ProofStream;
 use crate::table::RandQuotientSegments;
@@ -883,7 +884,9 @@ impl Prover {
             .try_collect()?;
         let base_authentication_structure =
             main_merkle_tree.authentication_structure(&revealed_current_row_indices)?;
-        proof_stream.enqueue(ProofItem::MasterMainTableRows(revealed_main_elems));
+        proof_stream.enqueue(ProofItem::MasterMainTableRows(PaddedRows(
+            revealed_main_elems,
+        )));
         proof_stream.enqueue(ProofItem::AuthenticationStructure(
             base_authentication_structure,
         ));
@@ -899,7 +902,9 @@ impl Prover {
             .try_collect()?;
         let aux_authentication_structure =
             aux_merkle_tree.authentication_structure(&revealed_current_row_indices)?;
-        proof_stream.enqueue(ProofItem::MasterAuxTableRows(revealed_aux_elems));
+        proof_stream.enqueue(ProofItem::MasterAuxTableRows(PaddedRows(
+            revealed_aux_elems,
+        )));
         proof_stream.enqueue(ProofItem::AuthenticationStructure(
             aux_authentication_structure,
         ));
@@ -915,9 +920,9 @@ impl Prover {
             .collect_vec();
         let revealed_quotient_authentication_structure =
             quot_merkle_tree.authentication_structure(&revealed_current_row_indices)?;
-        proof_stream.enqueue(ProofItem::QuotientSegmentsElements(
+        proof_stream.enqueue(ProofItem::QuotientSegmentsElements(PaddedRows(
             revealed_quotient_segments_rows,
-        ));
+        )));
         proof_stream.enqueue(ProofItem::AuthenticationStructure(
             revealed_quotient_authentication_structure,
         ));
@@ -2035,7 +2040,7 @@ impl Verifier {
 
         profiler!(start "check leafs");
         profiler!(start "dequeue main elements");
-        let main_table_rows = proof_stream.dequeue()?.try_into_master_main_table_rows()?;
+        let main_table_rows = proof_stream.dequeue()?.try_into_master_main_table_rows()?.0;
         if num_revealed_elements != main_table_rows.len() {
             return Err(VerificationError::IncorrectNumberOfMainTableRows);
         }
@@ -2064,7 +2069,7 @@ impl Verifier {
         profiler!(stop "Merkle verify (main tree)");
 
         profiler!(start "dequeue auxiliary elements");
-        let aux_table_rows = proof_stream.dequeue()?.try_into_master_aux_table_rows()?;
+        let aux_table_rows = proof_stream.dequeue()?.try_into_master_aux_table_rows()?.0;
         if num_revealed_elements != aux_table_rows.len() {
             return Err(VerificationError::IncorrectNumberOfAuxTableRows);
         }
@@ -2092,7 +2097,7 @@ impl Verifier {
 
         profiler!(start "dequeue quotient segments' elements");
         let revealed_quotient_segments_elements =
-            proof_stream.dequeue()?.try_into_quot_segments_elements()?;
+            proof_stream.dequeue()?.try_into_quot_segments_elements()?.0;
         if num_revealed_elements != revealed_quotient_segments_elements.len() {
             return Err(VerificationError::IncorrectNumberOfQuotientSegmentElements);
         }
@@ -3153,7 +3158,7 @@ pub(crate) mod tests {
         let ProofItem::MasterMainTableRows(main_rows) = main_rows else {
             unreachable!()
         };
-        main_rows.pop();
+        main_rows.0.pop();
         let proof = Proof::from(proof_stream);
 
         let verdict = stark.verify(&claim, &proof);
@@ -3179,7 +3184,7 @@ pub(crate) mod tests {
         let ProofItem::MasterAuxTableRows(aux_rows) = aux_rows else {
             unreachable!()
         };
-        aux_rows.pop();
+        aux_rows.0.pop();
         let proof = Proof::from(proof_stream);
 
         let verdict = stark.verify(&claim, &proof);
@@ -3205,7 +3210,7 @@ pub(crate) mod tests {
         let ProofItem::QuotientSegmentsElements(quot_seg_elems) = quot_seg_elems else {
             unreachable!()
         };
-        quot_seg_elems.pop();
+        quot_seg_elems.0.pop();
         let proof = Proof::from(proof_stream);
 
         let verdict = stark.verify(&claim, &proof);

@@ -6,6 +6,7 @@ use strum::Display;
 use strum::EnumCount;
 use strum::EnumDiscriminants;
 use strum::EnumIter;
+use twenty_first::math::bfield_codec::BFieldCodecError;
 use twenty_first::prelude::*;
 
 use crate::error::ProofStreamError;
@@ -18,6 +19,73 @@ use crate::table::OodQuotientSegments;
 use crate::table::RandQuotientSegments;
 
 pub type AuthenticationStructure = Vec<Digest>;
+
+/// Rows of a table, each encoded followed by the padding that
+/// [`Tip5::hash_varlen`] appends: a one, then zeros up to a multiple of
+/// [`tip5::RATE`]. A recursive verifier can then hash a row by absorbing
+/// it from memory as it is. The padding carries no information, and decoding
+/// rejects any other padding.
+#[derive(Debug, Clone, Eq, PartialEq, Hash, Arbitrary)]
+pub struct PaddedRows<R>(pub Vec<R>);
+
+impl<R> PaddedRows<R> {
+    /// The length of an encoded row with its padding.
+    pub fn padded_row_length(row_length: usize) -> usize {
+        (row_length / tip5::RATE + 1) * tip5::RATE
+    }
+}
+
+impl<R: BFieldCodec> BFieldCodec for PaddedRows<R> {
+    type Error = BFieldCodecError;
+
+    fn decode(sequence: &[BFieldElement]) -> Result<Box<Self>, Self::Error> {
+        let row_length = R::static_length().ok_or(BFieldCodecError::InvalidLengthIndicator)?;
+        let padded_length = Self::padded_row_length(row_length);
+        let (num_rows, rows) = sequence
+            .split_first()
+            .ok_or(BFieldCodecError::EmptySequence)?;
+        let num_rows = usize::try_from(num_rows.value())?;
+        let expected_length = num_rows
+            .checked_mul(padded_length)
+            .ok_or(BFieldCodecError::InvalidLengthIndicator)?;
+        if rows.len() < expected_length {
+            return Err(BFieldCodecError::SequenceTooShort);
+        }
+        if rows.len() > expected_length {
+            return Err(BFieldCodecError::SequenceTooLong);
+        }
+        let rows = rows
+            .chunks_exact(padded_length)
+            .map(|padded_row| {
+                let (row, padding) = padded_row.split_at(row_length);
+                let (one, zeros) = padding.split_first().unwrap();
+                if *one != bfe!(1) || zeros.iter().any(|&z| z != bfe!(0)) {
+                    return Err(BFieldCodecError::ElementOutOfRange);
+                }
+                R::decode(row)
+                    .map(|row| *row)
+                    .map_err(|e| BFieldCodecError::InnerDecodingFailure(e.into()))
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Box::new(Self(rows)))
+    }
+
+    fn encode(&self) -> Vec<BFieldElement> {
+        let mut sequence = vec![bfe!(self.0.len() as u64)];
+        for row in &self.0 {
+            let row = row.encode();
+            let num_zeros = Self::padded_row_length(row.len()) - row.len() - 1;
+            sequence.extend(row);
+            sequence.push(bfe!(1));
+            sequence.extend(vec![bfe!(0); num_zeros]);
+        }
+        sequence
+    }
+
+    fn static_length() -> Option<usize> {
+        None
+    }
+}
 
 macro_rules! proof_items {
     ($($variant:ident($payload:ty) => $in_fiat_shamir_heuristic:literal, $try_into_fn:ident,)+) => {
@@ -134,9 +202,9 @@ proof_items!(
     // 3. The root of that tree is integrated into the proof stream before
     //    any row is revealed.
     // 4. The verifier dictates which rows to reveal.
-    MasterMainTableRows(Vec<MainRow<BFieldElement>>) => false, try_into_master_main_table_rows,
-    MasterAuxTableRows(Vec<AuxiliaryRow>) => false, try_into_master_aux_table_rows,
-    QuotientSegmentsElements(Vec<RandQuotientSegments>) => false, try_into_quot_segments_elements,
+    MasterMainTableRows(PaddedRows<MainRow<BFieldElement>>) => false, try_into_master_main_table_rows,
+    MasterAuxTableRows(PaddedRows<AuxiliaryRow>) => false, try_into_master_aux_table_rows,
+    QuotientSegmentsElements(PaddedRows<RandQuotientSegments>) => false, try_into_quot_segments_elements,
 
     // 1. The Merkle root of the tree of the codeword is integrated into the
     //    proof stream before the codeword is sent.

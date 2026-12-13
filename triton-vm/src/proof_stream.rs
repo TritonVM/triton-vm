@@ -139,6 +139,7 @@ mod tests {
     use twenty_first::math::other::random_elements;
 
     use crate::low_degree_test::stir::StirResponse;
+    use crate::proof_item::PaddedRows;
     use crate::proof_item::ProofItem;
     use crate::shared_tests::LeavedMerkleTreeTestData;
     use crate::table::AuxiliaryRow;
@@ -192,9 +193,11 @@ mod tests {
         sponge_states.push_back(proof_stream.sponge.state);
         proof_stream.enqueue(ProofItem::AuthenticationStructure(auth_structure.clone()));
         sponge_states.push_back(proof_stream.sponge.state);
-        proof_stream.enqueue(ProofItem::MasterMainTableRows(main_rows.clone()));
+        proof_stream.enqueue(ProofItem::MasterMainTableRows(PaddedRows(
+            main_rows.clone(),
+        )));
         sponge_states.push_back(proof_stream.sponge.state);
-        proof_stream.enqueue(ProofItem::MasterAuxTableRows(aux_rows.clone()));
+        proof_stream.enqueue(ProofItem::MasterAuxTableRows(PaddedRows(aux_rows.clone())));
         sponge_states.push_back(proof_stream.sponge.state);
         proof_stream.enqueue(ProofItem::OutOfDomainMainRow(ood_main_row.clone()));
         sponge_states.push_back(proof_stream.sponge.state);
@@ -202,7 +205,9 @@ mod tests {
         sponge_states.push_back(proof_stream.sponge.state);
         proof_stream.enqueue(ProofItem::MerkleRoot(root));
         sponge_states.push_back(proof_stream.sponge.state);
-        proof_stream.enqueue(ProofItem::QuotientSegmentsElements(quot_elements.clone()));
+        proof_stream.enqueue(ProofItem::QuotientSegmentsElements(PaddedRows(
+            quot_elements.clone(),
+        )));
         sponge_states.push_back(proof_stream.sponge.state);
         proof_stream.enqueue(ProofItem::StirResponse(response.clone()));
         sponge_states.push_back(proof_stream.sponge.state);
@@ -219,11 +224,11 @@ mod tests {
 
         assert!(sponge_states.pop_front() == Some(proof_stream.sponge.state));
         let_assert!(Ok(ProofItem::MasterMainTableRows(main_rows_)) = proof_stream.dequeue());
-        assert!(main_rows == main_rows_);
+        assert!(main_rows == main_rows_.0);
 
         assert!(sponge_states.pop_front() == Some(proof_stream.sponge.state));
         let_assert!(Ok(ProofItem::MasterAuxTableRows(aux_rows_)) = proof_stream.dequeue());
-        assert!(aux_rows == aux_rows_);
+        assert!(aux_rows == aux_rows_.0);
 
         assert!(sponge_states.pop_front() == Some(proof_stream.sponge.state));
         let_assert!(Ok(ProofItem::OutOfDomainMainRow(ood_main_row_)) = proof_stream.dequeue());
@@ -240,7 +245,7 @@ mod tests {
         assert!(sponge_states.pop_front() == Some(proof_stream.sponge.state));
         let_assert!(Ok(proof_item) = proof_stream.dequeue());
         let_assert!(ProofItem::QuotientSegmentsElements(quot_elements_) = proof_item);
-        assert!(quot_elements == quot_elements_);
+        assert!(quot_elements == quot_elements_.0);
 
         assert!(sponge_states.pop_front() == Some(proof_stream.sponge.state));
         let_assert!(Ok(ProofItem::StirResponse(response_)) = proof_stream.dequeue());
