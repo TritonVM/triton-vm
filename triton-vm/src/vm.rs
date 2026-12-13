@@ -369,6 +369,15 @@ impl VMState {
                 hvs[2] = ram_read(self.op_stack[1] + bfe!(1));
                 hvs[3] = ram_read(self.op_stack[1] + bfe!(2));
             }
+            Instruction::BHorner3
+            | Instruction::BHorner6
+            | Instruction::XHorner2
+            | Instruction::XHorner3 => {
+                let num_words = Self::horner_num_words(current_instruction);
+                for (i, hv) in hvs.iter_mut().enumerate().take(num_words) {
+                    *hv = ram_read(self.op_stack[0] - bfe!(i as u64));
+                }
+            }
             _ => (),
         }
 
@@ -445,6 +454,10 @@ impl VMState {
             Instruction::MerkleStepMem => self.merkle_step_mem()?,
             Instruction::XxDotStep => self.xx_dot_step()?,
             Instruction::XbDotStep => self.xb_dot_step()?,
+            Instruction::BHorner3 => self.horner_step(3, false)?,
+            Instruction::BHorner6 => self.horner_step(6, false)?,
+            Instruction::XHorner2 => self.horner_step(2, true)?,
+            Instruction::XHorner3 => self.horner_step(3, true)?,
         };
         let op_stack_calls = self.stop_recording_op_stack_calls();
         co_processor_calls.extend(op_stack_calls);
@@ -1127,6 +1140,61 @@ impl VMState {
         self.instruction_pointer += 1;
         let ram_calls = self.stop_recording_ram_calls();
         Ok(ram_calls)
+    }
+
+    /// Number of RAM words a Horner step reads.
+    fn horner_num_words(instruction: Instruction) -> usize {
+        match instruction {
+            Instruction::BHorner3 => 3,
+            Instruction::BHorner6 => 6,
+            Instruction::XHorner2 => 6,
+            Instruction::XHorner3 => 9,
+            _ => 0,
+        }
+    }
+
+    /// Prototype of idea I14. Stack: `st0` pointer, `st1..=3` accumulator,
+    /// `st4..=6` α, `st7..=9` α², `st10..=12` α³. Reads `k` coefficients at
+    /// descending addresses, the first being the highest, and sets
+    /// `acc ← acc·α^k + Σ_j c_j·α^(k-1-j)`, `ptr ← ptr - num_words`. An
+    /// extension-field coefficient occupies three consecutive addresses,
+    /// coefficient 0 at the lowest. Words beyond the six helper variables are
+    /// left in `st13..=15`.
+    fn horner_step(
+        &mut self,
+        num_coefficients: usize,
+        extension: bool,
+    ) -> InstructionResult<Vec<CoProcessorCall>> {
+        self.start_recording_ram_calls();
+        let xfe_at = |s: &Self, i: usize| {
+            xfe!([s.op_stack[i], s.op_stack[i + 1], s.op_stack[i + 2]])
+        };
+        let ptr = self.op_stack[0];
+        let num_words = if extension { 3 * num_coefficients } else { num_coefficients };
+        let words = (0..num_words)
+            .map(|t| self.ram_read(ptr - bfe!(t as u64)))
+            .collect::<Vec<_>>();
+        let coefficients = (0..num_coefficients).map(|j| {
+            if extension {
+                xfe!([words[3 * j + 2], words[3 * j + 1], words[3 * j]])
+            } else {
+                xfe!(words[j])
+            }
+        });
+        let alpha = xfe_at(self, 4);
+        let mut acc = xfe_at(self, 1);
+        for c in coefficients {
+            acc = acc * alpha + c;
+        }
+        self.op_stack[0] = ptr - bfe!(num_words as u64);
+        for (i, &c) in acc.coefficients.iter().enumerate() {
+            self.op_stack[1 + i] = c;
+        }
+        for (i, &w) in words.iter().skip(6).enumerate() {
+            self.op_stack[13 + i] = w;
+        }
+        self.instruction_pointer += 1;
+        Ok(self.stop_recording_ram_calls())
     }
 
     pub fn to_processor_row(&self) -> Array1<BFieldElement> {

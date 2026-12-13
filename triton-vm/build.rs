@@ -8,6 +8,7 @@ use proc_macro2::TokenStream;
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-env-changed=I14_SET");
 
     let mut constraints = Constraints::all();
     let degree_lowering_info = Constraints::default_degree_lowering_info();

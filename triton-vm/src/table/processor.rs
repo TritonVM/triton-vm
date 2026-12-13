@@ -652,6 +652,10 @@ fn factor_for_ram_table_running_product(
         Instruction::MerkleStepMem => ram::INSTRUCTION_TYPE_READ,
         Instruction::XxDotStep => ram::INSTRUCTION_TYPE_READ,
         Instruction::XbDotStep => ram::INSTRUCTION_TYPE_READ,
+        Instruction::BHorner3
+        | Instruction::BHorner6
+        | Instruction::XHorner2
+        | Instruction::XHorner3 => ram::INSTRUCTION_TYPE_READ,
         _ => return None,
     };
     let mut accesses = vec![];
@@ -723,6 +727,37 @@ fn factor_for_ram_table_running_product(
                 (lhs_ptr + bfe!(1), prev_row[MainColumn::HV2.main_index()]),
                 (lhs_ptr + bfe!(2), prev_row[MainColumn::HV3.main_index()]),
             ];
+        }
+        Instruction::BHorner3
+        | Instruction::BHorner6
+        | Instruction::XHorner2
+        | Instruction::XHorner3 => {
+            // prototype: values from the helper variables and st13..=15
+            let ptr = prev_row[MainColumn::ST0.main_index()];
+            let num_words = match instruction {
+                Instruction::BHorner3 => 3,
+                Instruction::XHorner3 => 9,
+                _ => 6,
+            };
+            let hvs = [
+                MainColumn::HV0,
+                MainColumn::HV1,
+                MainColumn::HV2,
+                MainColumn::HV3,
+                MainColumn::HV4,
+                MainColumn::HV5,
+            ];
+            let sts = [MainColumn::ST13, MainColumn::ST14, MainColumn::ST15];
+            accesses = (0..num_words)
+                .map(|t| {
+                    let value = if t < 6 {
+                        prev_row[hvs[t].main_index()]
+                    } else {
+                        curr_row[sts[t - 6].main_index()]
+                    };
+                    (ptr - bfe!(t as u64), value)
+                })
+                .collect();
         }
         _ => unreachable!(),
     };

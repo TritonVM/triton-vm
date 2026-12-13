@@ -2143,6 +2143,109 @@ fn update_dotstep_accumulator(
         .collect()
 }
 
+/// Prototype of idea I14: whether the AIR constrains the named instruction.
+/// The environment variable `I14_SET` lists the active ones, comma-separated;
+/// all are active if it is unset. An inactive one gets the constraints of `nop`.
+fn i14_active(name: &str) -> bool {
+    std::env::var("I14_SET").map_or(true, |set| set.split(',').any(|n| n == name))
+}
+
+/// Prototype of idea I14: a Horner step over `num_coefficients` coefficients
+/// read from RAM at descending addresses. Stack: `st0` pointer, `st1..=3`
+/// accumulator, `st4..=6` α, `st7..=9` α², `st10..=12` α³.
+fn instruction_horner_step(
+    circuit_builder: &ConstraintCircuitBuilder<DualRowIndicator>,
+    num_coefficients: usize,
+    extension: bool,
+) -> Vec<ConstraintCircuitMonad<DualRowIndicator>> {
+    use crate::table_column::ProcessorMainColumn::*;
+    let curr = |col: MainColumn| circuit_builder.input(CurrentMain(col.master_main_index()));
+    let next = |col: MainColumn| circuit_builder.input(NextMain(col.master_main_index()));
+    let constant = |c: u64| circuit_builder.b_constant(bfe!(c));
+    let xfe = |f: &dyn Fn(MainColumn) -> ConstraintCircuitMonad<DualRowIndicator>,
+               [a, b, c]: [MainColumn; 3]| [f(a), f(b), f(c)];
+
+    let num_words = if extension { 3 * num_coefficients } else { num_coefficients };
+    let hvs = [HV0, HV1, HV2, HV3, HV4, HV5];
+    let word = |t: usize| {
+        if t < 6 { curr(hvs[t]) } else { next([ST13, ST14, ST15][t - 6]) }
+    };
+    let ptr = curr(ST0);
+    let ram_constraint = match num_words {
+        3 => read_from_ram_to(
+            circuit_builder,
+            std::array::from_fn::<_, 3, _>(|t| ptr.clone() - constant(t as u64)),
+            std::array::from_fn(word),
+        ),
+        6 => read_from_ram_to(
+            circuit_builder,
+            std::array::from_fn::<_, 6, _>(|t| ptr.clone() - constant(t as u64)),
+            std::array::from_fn(word),
+        ),
+        9 => read_from_ram_to(
+            circuit_builder,
+            std::array::from_fn::<_, 9, _>(|t| ptr.clone() - constant(t as u64)),
+            std::array::from_fn(word),
+        ),
+        _ => unreachable!(),
+    };
+    let pointer_update = next(ST0) - curr(ST0) + constant(num_words as u64);
+
+    let alpha = [xfe(&curr, [ST4, ST5, ST6]), xfe(&curr, [ST7, ST8, ST9]), xfe(&curr, [ST10, ST11, ST12])];
+    // α^e from the stored powers α, α², α³ with as few factors as possible
+    let power = |e: usize| -> Option<[ConstraintCircuitMonad<DualRowIndicator>; 3]> {
+        match e {
+            0 => None,
+            1..=3 => Some(alpha[e - 1].clone()),
+            _ => Some(xx_product(alpha[e - 4].clone(), alpha[2].clone())),
+        }
+    };
+    let times_power = |x: [ConstraintCircuitMonad<DualRowIndicator>; 3], e: usize| match power(e) {
+        None => x,
+        Some(p) => xx_product(x, p),
+    };
+    let k = num_coefficients;
+    let acc = xfe(&curr, [ST1, ST2, ST3]);
+    let mut rhs = times_power(acc, k);
+    for j in 0..k {
+        let e = k - 1 - j;
+        let term = if extension {
+            let c = [word(3 * j + 2), word(3 * j + 1), word(3 * j)];
+            times_power(c, e)
+        } else {
+            match power(e) {
+                None => [word(j), constant(0), constant(0)],
+                Some(p) => xb_product(p, word(j)),
+            }
+        };
+        rhs = [rhs[0].clone() + term[0].clone(), rhs[1].clone() + term[1].clone(), rhs[2].clone() + term[2].clone()];
+    }
+    let [r0, r1, r2] = rhs;
+    let accumulator = vec![next(ST1) - r0, next(ST2) - r1, next(ST3) - r2];
+
+    let keep = if num_words > 6 {
+        let mut keep = (4..13)
+            .map(|i| {
+                let col = ProcessorTable::op_stack_column_by_index(i);
+                next(col) - curr(col)
+            })
+            .collect::<Vec<_>>();
+        keep.extend(instruction_group_keep_op_stack_height(circuit_builder));
+        keep
+    } else {
+        instruction_group_op_stack_remains_except_top_n(circuit_builder, 4)
+    };
+
+    [
+        vec![ram_constraint, pointer_update],
+        accumulator,
+        instruction_group_step_1(circuit_builder),
+        instruction_group_no_io(circuit_builder),
+        keep,
+    ]
+    .concat()
+}
+
 fn instruction_xx_dot_step(
     circuit_builder: &ConstraintCircuitBuilder<DualRowIndicator>,
 ) -> Vec<ConstraintCircuitMonad<DualRowIndicator>> {
@@ -2315,6 +2418,22 @@ pub fn transition_constraints_for_instruction(
         Instruction::MerkleStepMem => instruction_merkle_step_mem(circuit_builder),
         Instruction::XxDotStep => instruction_xx_dot_step(circuit_builder),
         Instruction::XbDotStep => instruction_xb_dot_step(circuit_builder),
+        Instruction::BHorner3 if i14_active("b_horner3") => {
+            instruction_horner_step(circuit_builder, 3, false)
+        }
+        Instruction::BHorner3 => instruction_nop(circuit_builder),
+        Instruction::BHorner6 if i14_active("b_horner6") => {
+            instruction_horner_step(circuit_builder, 6, false)
+        }
+        Instruction::BHorner6 => instruction_nop(circuit_builder),
+        Instruction::XHorner2 if i14_active("x_horner2") => {
+            instruction_horner_step(circuit_builder, 2, true)
+        }
+        Instruction::XHorner2 => instruction_nop(circuit_builder),
+        Instruction::XHorner3 if i14_active("x_horner3") => {
+            instruction_horner_step(circuit_builder, 3, true)
+        }
+        Instruction::XHorner3 => instruction_nop(circuit_builder),
     }
 }
 
