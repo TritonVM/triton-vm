@@ -563,9 +563,10 @@ impl Prover {
         profiler!(start "Fiat-Shamir" ("hash"));
         proof_stream.enqueue(ProofItem::MerkleRoot(aux_merkle_tree.root()));
 
-        // Get the weights with which to compress the many quotients into one.
+        // Get the weights with which to compress the many quotients into one:
+        // the powers of one sampled indeterminate.
         let quotient_combination_weights =
-            proof_stream.sample_scalars(MasterAuxTable::NUM_CONSTRAINTS);
+            powers_of(proof_stream.sample_scalars(1)[0], MasterAuxTable::NUM_CONSTRAINTS);
         profiler!(stop "Fiat-Shamir");
         profiler!(stop "aux tables");
 
@@ -1866,7 +1867,8 @@ impl Verifier {
         // Sample weights for quotient codeword, which is a part of the
         // combination codeword. See corresponding part in the prover for a more
         // detailed explanation.
-        let quot_codeword_weights = proof_stream.sample_scalars(MasterAuxTable::NUM_CONSTRAINTS);
+        let quot_codeword_weights =
+            powers_of(proof_stream.sample_scalars(1)[0], MasterAuxTable::NUM_CONSTRAINTS);
         let quot_codeword_weights = Array1::from(quot_codeword_weights);
         let quotient_codeword_merkle_root = proof_stream.dequeue()?.try_into_merkle_root()?;
         profiler!(stop "Fiat-Shamir 1");
@@ -2677,8 +2679,19 @@ impl<'a> Arbitrary<'a> for Stark {
     }
 }
 
+/// The powers `x^0, x^1, …, x^(n-1)`.
+fn powers_of(x: XFieldElement, n: usize) -> Vec<XFieldElement> {
+    std::iter::successors(Some(XFieldElement::ONE), |&p| Some(p * x))
+        .take(n)
+        .collect()
+}
+
 /// Fiat-Shamir-sampled challenges to compress a row into a single
 /// [extension field element][XFieldElement].
+///
+/// Univariate batching: one indeterminate per category, and the weights are
+/// its powers. Main and auxiliary columns form one category: main column `i`
+/// has weight `α^i`, auxiliary column `j` has weight `α^(NUM_MAIN + j)`.
 struct LinearCombinationWeights {
     /// of length [`MasterMainTable::NUM_COLUMNS`]
     main: Array1<XFieldElement>,
@@ -2694,23 +2707,17 @@ struct LinearCombinationWeights {
 }
 
 impl LinearCombinationWeights {
-    const NUM: usize = MasterMainTable::NUM_COLUMNS
-        + MasterAuxTable::NUM_COLUMNS
-        + NUM_RANDOMIZED_QUOTIENT_SEGMENTS
-        + NUM_DEEP_CODEWORD_COMPONENTS;
-
     fn sample(proof_stream: &mut ProofStream) -> Self {
-        const MAIN_END: usize = MasterMainTable::NUM_COLUMNS;
-        const AUX_END: usize = MAIN_END + MasterAuxTable::NUM_COLUMNS;
-        const QUOT_END: usize = AUX_END + NUM_RANDOMIZED_QUOTIENT_SEGMENTS;
-
-        let weights = proof_stream.sample_scalars(Self::NUM);
+        const NUM_MAIN: usize = MasterMainTable::NUM_COLUMNS;
+        let [alpha, beta, gamma] = proof_stream.sample_scalars(3).try_into().unwrap();
+        let mut main_and_aux = powers_of(alpha, NUM_MAIN + MasterAuxTable::NUM_COLUMNS);
+        let aux = main_and_aux.split_off(NUM_MAIN);
 
         Self {
-            main: weights[..MAIN_END].to_vec().into(),
-            aux: weights[MAIN_END..AUX_END].to_vec().into(),
-            quot_segments: weights[AUX_END..QUOT_END].to_vec().into(),
-            deep: weights[QUOT_END..].to_vec().into(),
+            main: main_and_aux.into(),
+            aux: aux.into(),
+            quot_segments: powers_of(beta, NUM_RANDOMIZED_QUOTIENT_SEGMENTS).into(),
+            deep: powers_of(gamma, NUM_DEEP_CODEWORD_COMPONENTS).into(),
         }
     }
 
