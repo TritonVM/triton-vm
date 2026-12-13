@@ -652,10 +652,7 @@ fn factor_for_ram_table_running_product(
         Instruction::MerkleStepMem => ram::INSTRUCTION_TYPE_READ,
         Instruction::XxDotStep => ram::INSTRUCTION_TYPE_READ,
         Instruction::XbDotStep => ram::INSTRUCTION_TYPE_READ,
-        Instruction::BHorner3
-        | Instruction::BHorner6
-        | Instruction::XHorner2
-        | Instruction::XHorner3 => ram::INSTRUCTION_TYPE_READ,
+        Instruction::BHorner3 | Instruction::XHorner3 => ram::INSTRUCTION_TYPE_READ,
         _ => return None,
     };
     let mut accesses = vec![];
@@ -728,10 +725,7 @@ fn factor_for_ram_table_running_product(
                 (lhs_ptr + bfe!(2), prev_row[MainColumn::HV3.main_index()]),
             ];
         }
-        Instruction::BHorner3
-        | Instruction::BHorner6
-        | Instruction::XHorner2
-        | Instruction::XHorner3 => {
+        Instruction::BHorner3 | Instruction::XHorner3 => {
             // prototype: values from the helper variables and st13..=15
             let ptr = prev_row[MainColumn::ST0.main_index()];
             let num_words = match instruction {

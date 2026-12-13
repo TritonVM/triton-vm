@@ -76,8 +76,6 @@ pub const ALL_INSTRUCTIONS: [Instruction; Instruction::COUNT] = [
     Instruction::XxDotStep,
     Instruction::XbDotStep,
     Instruction::BHorner3,
-    Instruction::BHorner6,
-    Instruction::XHorner2,
     Instruction::XHorner3,
 ];
 
@@ -305,8 +303,6 @@ pub enum AnInstruction<Dest: PartialEq + Default> {
 
     // Horner steps; prototypes of idea I14
     BHorner3,
-    BHorner6,
-    XHorner2,
     XHorner3,
 }
 
@@ -361,8 +357,6 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::XxDotStep => 80,
             AnInstruction::XbDotStep => 88,
             AnInstruction::BHorner3 => 96,
-            AnInstruction::BHorner6 => 104,
-            AnInstruction::XHorner2 => 112,
             AnInstruction::XHorner3 => 120,
         }
     }
@@ -416,8 +410,6 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::XxDotStep => "xx_dot_step",
             AnInstruction::XbDotStep => "xb_dot_step",
             AnInstruction::BHorner3 => "b_horner3",
-            AnInstruction::BHorner6 => "b_horner6",
-            AnInstruction::XHorner2 => "x_horner2",
             AnInstruction::XHorner3 => "x_horner3",
         }
     }
@@ -499,8 +491,6 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::XxDotStep => AnInstruction::XxDotStep,
             AnInstruction::XbDotStep => AnInstruction::XbDotStep,
             AnInstruction::BHorner3 => AnInstruction::BHorner3,
-            AnInstruction::BHorner6 => AnInstruction::BHorner6,
-            AnInstruction::XHorner2 => AnInstruction::XHorner2,
             AnInstruction::XHorner3 => AnInstruction::XHorner3,
         }
     }
@@ -553,10 +543,8 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::MerkleStepMem => 0,
             AnInstruction::XxDotStep => 0,
             AnInstruction::XbDotStep => 0,
-            AnInstruction::BHorner3 => 0,
-            AnInstruction::BHorner6 => 0,
-            AnInstruction::XHorner2 => 0,
-            AnInstruction::XHorner3 => 0,
+            AnInstruction::BHorner3 => 96,
+            AnInstruction::XHorner3 => 120,
         }
     }
 

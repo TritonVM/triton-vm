@@ -565,8 +565,10 @@ impl Prover {
 
         // Get the weights with which to compress the many quotients into one:
         // the powers of one sampled indeterminate.
-        let quotient_combination_weights =
-            powers_of(proof_stream.sample_scalars(1)[0], MasterAuxTable::NUM_CONSTRAINTS);
+        let quotient_combination_weights = powers_of(
+            proof_stream.sample_scalars(1)[0],
+            MasterAuxTable::NUM_CONSTRAINTS,
+        );
         profiler!(stop "Fiat-Shamir");
         profiler!(stop "aux tables");
 
@@ -1867,8 +1869,10 @@ impl Verifier {
         // Sample weights for quotient codeword, which is a part of the
         // combination codeword. See corresponding part in the prover for a more
         // detailed explanation.
-        let quot_codeword_weights =
-            powers_of(proof_stream.sample_scalars(1)[0], MasterAuxTable::NUM_CONSTRAINTS);
+        let quot_codeword_weights = powers_of(
+            proof_stream.sample_scalars(1)[0],
+            MasterAuxTable::NUM_CONSTRAINTS,
+        );
         let quot_codeword_weights = Array1::from(quot_codeword_weights);
         let quotient_codeword_merkle_root = proof_stream.dequeue()?.try_into_merkle_root()?;
         profiler!(stop "Fiat-Shamir 1");

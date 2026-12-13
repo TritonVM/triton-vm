@@ -369,10 +369,7 @@ impl VMState {
                 hvs[2] = ram_read(self.op_stack[1] + bfe!(1));
                 hvs[3] = ram_read(self.op_stack[1] + bfe!(2));
             }
-            Instruction::BHorner3
-            | Instruction::BHorner6
-            | Instruction::XHorner2
-            | Instruction::XHorner3 => {
+            Instruction::BHorner3 | Instruction::XHorner3 => {
                 let num_words = Self::horner_num_words(current_instruction);
                 for (i, hv) in hvs.iter_mut().enumerate().take(num_words) {
                     *hv = ram_read(self.op_stack[0] - bfe!(i as u64));
@@ -455,8 +452,6 @@ impl VMState {
             Instruction::XxDotStep => self.xx_dot_step()?,
             Instruction::XbDotStep => self.xb_dot_step()?,
             Instruction::BHorner3 => self.horner_step(3, false)?,
-            Instruction::BHorner6 => self.horner_step(6, false)?,
-            Instruction::XHorner2 => self.horner_step(2, true)?,
             Instruction::XHorner3 => self.horner_step(3, true)?,
         };
         let op_stack_calls = self.stop_recording_op_stack_calls();
@@ -1146,8 +1141,6 @@ impl VMState {
     fn horner_num_words(instruction: Instruction) -> usize {
         match instruction {
             Instruction::BHorner3 => 3,
-            Instruction::BHorner6 => 6,
-            Instruction::XHorner2 => 6,
             Instruction::XHorner3 => 9,
             _ => 0,
         }
@@ -1166,11 +1159,14 @@ impl VMState {
         extension: bool,
     ) -> InstructionResult<Vec<CoProcessorCall>> {
         self.start_recording_ram_calls();
-        let xfe_at = |s: &Self, i: usize| {
-            xfe!([s.op_stack[i], s.op_stack[i + 1], s.op_stack[i + 2]])
-        };
+        let xfe_at =
+            |s: &Self, i: usize| xfe!([s.op_stack[i], s.op_stack[i + 1], s.op_stack[i + 2]]);
         let ptr = self.op_stack[0];
-        let num_words = if extension { 3 * num_coefficients } else { num_coefficients };
+        let num_words = if extension {
+            3 * num_coefficients
+        } else {
+            num_coefficients
+        };
         let words = (0..num_words)
             .map(|t| self.ram_read(ptr - bfe!(t as u64)))
             .collect::<Vec<_>>();

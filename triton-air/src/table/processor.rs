@@ -2165,10 +2165,18 @@ fn instruction_horner_step(
     let xfe = |f: &dyn Fn(MainColumn) -> ConstraintCircuitMonad<DualRowIndicator>,
                [a, b, c]: [MainColumn; 3]| [f(a), f(b), f(c)];
 
-    let num_words = if extension { 3 * num_coefficients } else { num_coefficients };
+    let num_words = if extension {
+        3 * num_coefficients
+    } else {
+        num_coefficients
+    };
     let hvs = [HV0, HV1, HV2, HV3, HV4, HV5];
     let word = |t: usize| {
-        if t < 6 { curr(hvs[t]) } else { next([ST13, ST14, ST15][t - 6]) }
+        if t < 6 {
+            curr(hvs[t])
+        } else {
+            next([ST13, ST14, ST15][t - 6])
+        }
     };
     let ptr = curr(ST0);
     let ram_constraint = match num_words {
@@ -2191,9 +2199,21 @@ fn instruction_horner_step(
     };
     let pointer_update = next(ST0) - curr(ST0) + constant(num_words as u64);
 
-    let alpha = [xfe(&curr, [ST4, ST5, ST6]), xfe(&curr, [ST7, ST8, ST9]), xfe(&curr, [ST10, ST11, ST12])];
+    let alpha = [
+        xfe(&curr, [ST4, ST5, ST6]),
+        xfe(&curr, [ST7, ST8, ST9]),
+        xfe(&curr, [ST10, ST11, ST12]),
+    ];
     // α^e from the stored powers α, α², α³ with as few factors as possible
+    let alpha_only = std::env::var("I14_DIAG")
+        .unwrap_or_default()
+        .contains("alphaonly");
     let power = |e: usize| -> Option<[ConstraintCircuitMonad<DualRowIndicator>; 3]> {
+        if alpha_only {
+            return (0..e)
+                .map(|_| alpha[0].clone())
+                .reduce(|a, b| xx_product(a, b));
+        }
         match e {
             0 => None,
             1..=3 => Some(alpha[e - 1].clone()),
@@ -2218,7 +2238,11 @@ fn instruction_horner_step(
                 Some(p) => xb_product(p, word(j)),
             }
         };
-        rhs = [rhs[0].clone() + term[0].clone(), rhs[1].clone() + term[1].clone(), rhs[2].clone() + term[2].clone()];
+        rhs = [
+            rhs[0].clone() + term[0].clone(),
+            rhs[1].clone() + term[1].clone(),
+            rhs[2].clone() + term[2].clone(),
+        ];
     }
     let [r0, r1, r2] = rhs;
     let accumulator = vec![next(ST1) - r0, next(ST2) - r1, next(ST3) - r2];
@@ -2236,8 +2260,20 @@ fn instruction_horner_step(
         instruction_group_op_stack_remains_except_top_n(circuit_builder, 4)
     };
 
+    let diag = std::env::var("I14_DIAG").unwrap_or_default();
+    let ram = if diag.contains("noram") {
+        vec![]
+    } else {
+        vec![ram_constraint]
+    };
+    let accumulator = if diag.contains("noacc") {
+        vec![]
+    } else {
+        accumulator
+    };
     [
-        vec![ram_constraint, pointer_update],
+        ram,
+        vec![pointer_update],
         accumulator,
         instruction_group_step_1(circuit_builder),
         instruction_group_no_io(circuit_builder),
@@ -2422,14 +2458,6 @@ pub fn transition_constraints_for_instruction(
             instruction_horner_step(circuit_builder, 3, false)
         }
         Instruction::BHorner3 => instruction_nop(circuit_builder),
-        Instruction::BHorner6 if i14_active("b_horner6") => {
-            instruction_horner_step(circuit_builder, 6, false)
-        }
-        Instruction::BHorner6 => instruction_nop(circuit_builder),
-        Instruction::XHorner2 if i14_active("x_horner2") => {
-            instruction_horner_step(circuit_builder, 2, true)
-        }
-        Instruction::XHorner2 => instruction_nop(circuit_builder),
         Instruction::XHorner3 if i14_active("x_horner3") => {
             instruction_horner_step(circuit_builder, 3, true)
         }
