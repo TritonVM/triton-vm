@@ -332,9 +332,8 @@ mod tests {
         for (idx, value) in evaluated_substitution_rules.enumerate() {
             if let Some(index) = values_to_index.get(&value) {
                 panic!("Substitution {idx} must be distinct from substitution {index}.");
-            } else {
-                values_to_index.insert(value, idx);
             }
+            values_to_index.insert(value, idx);
         }
 
         // Print the multicircuit and new constraints after degree lowering.

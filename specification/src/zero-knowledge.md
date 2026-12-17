@@ -24,7 +24,7 @@ Throughout this document we will use the following symbols.
 | $\rho$ | Scalar in $(0, 1)$ | Rate of the Reed-Solomon code; $\rho \|D\|$ bounds segment polynomial degrees. |
 | $h$ | Integer | Number of randomizer coefficients injected into trace polynomials ($h = t + kef + 1$). |
 | $\sigma$ | Integer | Number of coefficients of the quotient table randomizer $s_k(X)$; $\sigma := (h+1)(k+1)$. |
-| $t$ | Integer | Number of in-domain rows queried during the low-degree test. |
+| $t$ | Integer | Number of in-domain rows queried during the low-degree test: the number of first-round queries of STIR or FRI. |
 | $f$ | Integer | Fan-in of the AIR (Algebraic Intermediate Representation) circuit. |
 | $\mathsf{m}$ | Integer | Total number of main trace polynomials. |
 | $\mathsf{w}$ | Integer | Total number of randomized trace polynomials (main + auxiliary), not counting the batch randomizer. |
@@ -92,6 +92,8 @@ $$c(X) = c_\mathsf{t}(X) + c_\mathsf{s}(X) + b(X) $$
 3. $b$ is the batch randomizer. By construction, the degree is less than $\rho |D|$.
 
 Since $b$ is uniform over the space that contains the other two contributions, the sum is uniform and independent of the trace.
+
+The argument does not depend on the low-degree test. With STIR, the default, the prover commits to the word $v_0$, which equals the batched DEEP word, and then to words computed from $v_0$ and the verifier's challenges. For each first-round query, the verifier reads the $\mathsf{k}$ values of $v_0$ in one leaf, where $\mathsf{k} = 8$ is the folding factor; see the chapter on [STIR Soundness](stir-soundness.md). Like the codewords of FRI, all of these values are downstream of the batch combination, so by the argument above they are independent of the trace, however many there are. The verifier opens rows of the trace and quotient tables only at one point per first-round query, as with FRI. These $t$ points are the in-domain rows of section "Determining $h$".
 
 ### Randomized Trace Polynomials
 

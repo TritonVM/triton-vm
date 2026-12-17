@@ -96,7 +96,7 @@ pub(crate) fn trace_to_table_rows(trace: PermutationTrace) -> Array2<BFieldEleme
     for (mut table_row, row_inverses) in table_rows
         .rows_mut()
         .into_iter()
-        .zip(inverses.chunks_exact(NUM_SPLIT_AND_LOOKUP))
+        .zip(inverses.as_chunks::<NUM_SPLIT_AND_LOOKUP>().0)
     {
         for (column, &inverse) in INVERSE_COLUMNS.iter().zip(row_inverses) {
             table_row[column.main_index()] = inverse;

@@ -1099,8 +1099,8 @@ impl VMState {
         let rhs = self.ram_read(rhs_address);
         rhs_address.increment();
         let mut lhs = xfe!(0);
-        for i in 0..EXTENSION_DEGREE {
-            lhs.coefficients[i] = self.ram_read(lhs_address);
+        for coefficient in &mut lhs.coefficients {
+            *coefficient = self.ram_read(lhs_address);
             lhs_address.increment();
         }
         let accumulator = self.op_stack.pop_extension_field_element()? + rhs * lhs;
@@ -3026,9 +3026,9 @@ pub(crate) mod tests {
     #[macro_rules_attr::apply(proptest(cases = 10))]
     fn prove_verify_merkle_tree_update(
         program_for_merkle_tree_update: ProgramForMerkleTreeUpdate,
-        #[strategy(1_usize..=4)] log_2_fri_expansion_factor: usize,
+        #[strategy(1_usize..=4)] log2_expansion_factor: usize,
     ) {
-        let stark = Stark::new(Stark::LOW_SECURITY_LEVEL, log_2_fri_expansion_factor);
+        let stark = Stark::new(Stark::LOW_SECURITY_LEVEL, log2_expansion_factor);
         program_for_merkle_tree_update
             .assemble()
             .use_stark(stark)

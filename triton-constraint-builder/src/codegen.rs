@@ -1004,7 +1004,6 @@ impl ToTokens for IOList {
 mod tests {
     use constraint_circuit::ConstraintCircuitBuilder;
     use constraint_circuit::SingleRowIndicator;
-    use twenty_first::prelude::*;
 
     use super::*;
 

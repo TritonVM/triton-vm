@@ -28,7 +28,11 @@
     + [Proof of Memory Consistency](proof-of-memory-consistency.md)
 - [Program Attestation](program-attestation.md)
 - [Zero-Knowledge](zero-knowledge.md)
+- [Soundness](soundness.md)
+    + [FRI Soundness](fri-soundness.md)
+    + [STIR Soundness](stir-soundness.md)
+- [Completeness](completeness.md)
 
 ---
-- [Index Sampling](index-sampling.md)
+
 - [Sum Check](sum-check.md)

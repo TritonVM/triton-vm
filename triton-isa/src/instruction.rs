@@ -934,7 +934,6 @@ pub mod tests {
     use strum::EnumCount;
     use strum::IntoEnumIterator;
     use strum::VariantNames;
-    use twenty_first::prelude::*;
 
     use crate::triton_asm;
     use crate::triton_program;
