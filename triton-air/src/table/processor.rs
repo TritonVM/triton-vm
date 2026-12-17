@@ -176,21 +176,64 @@ impl AIR for ProcessorTable {
                 - main_row(MainColumn::ClockJumpDifferenceLookupMultiplicity);
 
         // from processor to hash table
-        let hash_selector = main_row(MainColumn::CI) - constant(Instruction::Hash.opcode());
+        // Like the transition constraint, absorb the first row's input if its
+        // instruction is `hash`, `merkle_step` or `merkle_step_mem`. Other
+        // initial constraints set st0 through st9 to 0, so the input of `hash`
+        // is 0. For `merkle_step` and `merkle_step_mem`, hv5 is 0 as well:
+        // their transition constraints require st5 = 2·st5' + hv5, the U32
+        // Table requires st5' to be a u32, and hv5 = 1 would give
+        // st5' = -1/2. The input is therefore (0, …, 0, hv0, …, hv4).
+        let hash_input_selector = (main_row(MainColumn::CI) - constant(Instruction::Hash.opcode()))
+            * (main_row(MainColumn::CI) - constant(Instruction::MerkleStep.opcode()))
+            * (main_row(MainColumn::CI) - constant(Instruction::MerkleStepMem.opcode()));
         let hash_deselector = instruction_deselector_single_row(circuit_builder, Instruction::Hash);
-        let hash_input_indeterminate = challenge(ChallengeId::HashInputIndeterminate);
-        // the opStack is guaranteed to be initialized to 0 by virtue of other
-        // initial constraints
-        let compressed_row = constant(0);
-        let running_evaluation_hash_input_has_absorbed_first_row =
+        // `merkle_step` and `merkle_step_mem` differ only in instruction bit
+        // 3, so the sum of their deselectors is the product over the other
+        // bits. It has degree 6 instead of 7.
+        let merkle_step_or_merkle_step_mem_deselector = [
+            (MainColumn::IB0, InstructionBit::IB0),
+            (MainColumn::IB1, InstructionBit::IB1),
+            (MainColumn::IB2, InstructionBit::IB2),
+            (MainColumn::IB4, InstructionBit::IB4),
+            (MainColumn::IB5, InstructionBit::IB5),
+            (MainColumn::IB6, InstructionBit::IB6),
+        ]
+        .map(|(column, bit)| {
+            let bit_value = Instruction::MerkleStep.ib(bit);
+            assert_eq!(bit_value, Instruction::MerkleStepMem.ib(bit));
+            if bit_value == bfe!(1) {
+                main_row(column)
+            } else {
+                constant(1) - main_row(column)
+            }
+        })
+        .into_iter()
+        .fold(constant(1), ConstraintCircuitMonad::mul);
+        let compressed_hash_row = constant(0);
+        let compressed_merkle_step_row = [
+            (ChallengeId::StackWeight5, MainColumn::HV0),
+            (ChallengeId::StackWeight6, MainColumn::HV1),
+            (ChallengeId::StackWeight7, MainColumn::HV2),
+            (ChallengeId::StackWeight8, MainColumn::HV3),
+            (ChallengeId::StackWeight9, MainColumn::HV4),
+        ]
+        .map(|(weight, hv)| challenge(weight) * main_row(hv))
+        .into_iter()
+        .sum::<ConstraintCircuitMonad<_>>();
+        let running_evaluation_hash_input_has_absorbed_first_row = |compressed_row| {
             aux_row(AuxColumn::HashInputEvalArg)
-                - hash_input_indeterminate * x_constant(EvalArg::default_initial())
-                - compressed_row;
+                - challenge(ChallengeId::HashInputIndeterminate)
+                    * x_constant(EvalArg::default_initial())
+                - compressed_row
+        };
         let running_evaluation_hash_input_is_default_initial =
             aux_row(AuxColumn::HashInputEvalArg) - x_constant(EvalArg::default_initial());
-        let running_evaluation_hash_input_is_initialized_correctly = hash_selector
+        let running_evaluation_hash_input_is_initialized_correctly = hash_input_selector
             * running_evaluation_hash_input_is_default_initial
-            + hash_deselector * running_evaluation_hash_input_has_absorbed_first_row;
+            + hash_deselector
+                * running_evaluation_hash_input_has_absorbed_first_row(compressed_hash_row)
+            + merkle_step_or_merkle_step_mem_deselector
+                * running_evaluation_hash_input_has_absorbed_first_row(compressed_merkle_step_row);
 
         // from hash table to processor
         let running_evaluation_hash_digest_is_initialized_correctly =
@@ -1231,9 +1274,13 @@ fn instruction_recurse(
         |col: MainColumn| circuit_builder.input(CurrentMain(col.master_main_index()));
     let next_main_row = |col: MainColumn| circuit_builder.input(NextMain(col.master_main_index()));
 
+    // The jump stack is not empty: hv0 is the inverse of jsp.
+    let jsp_is_not_zero = curr_main_row(MainColumn::JSP) * curr_main_row(MainColumn::HV0)
+        - circuit_builder.b_constant(1);
+
     // The instruction pointer ip is set to the last jump's destination jsd.
     let ip_becomes_jsd = next_main_row(MainColumn::IP) - curr_main_row(MainColumn::JSD);
-    let specific_constraints = vec![ip_becomes_jsd];
+    let specific_constraints = vec![jsp_is_not_zero, ip_becomes_jsd];
     [
         specific_constraints,
         instruction_group_keep_jump_stack(circuit_builder),
@@ -1263,7 +1310,12 @@ fn instruction_recurse_or_return(
     let hv0_is_inverse_of_st6_minus_st5_or_st6_minus_st5_is_zero =
         st5_neq_st6() * (curr_row(MainColumn::ST6) - curr_row(MainColumn::ST5));
 
+    // The jump stack is not empty, in both branches: hv1 is the inverse of
+    // jsp.
+    let jsp_is_not_zero = curr_row(MainColumn::JSP) * curr_row(MainColumn::HV1) - one();
+
     let mut specific_constraints = vec![
+        jsp_is_not_zero,
         hv0_is_inverse_of_st6_minus_st5_or_hv0_is_zero,
         hv0_is_inverse_of_st6_minus_st5_or_st6_minus_st5_is_zero,
     ];

@@ -3080,11 +3080,11 @@ pub(crate) mod tests {
 
         insta::assert_snapshot!(
             Tip5::hash(&proof),
-            @"10946650085879786087,\
-            10923047045387269029,\
-            14118078355765263903,\
-            08347059472829693897,\
-            02301957616460887403",
+            @"07006065669954221773,\
+            14153600161182505684,\
+            09640731320424112563,\
+            17766010165059253668,\
+            15224378157441861615",
         );
     }
 
@@ -3782,6 +3782,62 @@ pub(crate) mod tests {
                 "a non-zero {capacity_column:?} must violate an initial constraint",
             );
         }
+    }
+
+    /// The initial constraint on the Processor Table's `HashInputEvalArg`
+    /// absorbed the first row's input only for instruction `hash`, so programs
+    /// that begin with `merkle_step` or `merkle_step_mem` could not be proven.
+    /// Reported by tcp-raw.
+    #[macro_rules_attr::apply(test)]
+    fn program_beginning_with_merkle_step_can_be_proven() -> ConstraintResult {
+        let sibling = Digest::new(bfe_array![1, 2, 3, 4, 5]);
+        let non_determinism = NonDeterminism::default().with_digests(vec![sibling]);
+        let program = TestableProgram::new(triton_program!(merkle_step halt))
+            .with_non_determinism(non_determinism);
+        triton_constraints_evaluate_to_zero(program.clone())?;
+        program.prove_and_verify();
+        Ok(())
+    }
+
+    /// See [`program_beginning_with_merkle_step_can_be_proven`].
+    #[macro_rules_attr::apply(test)]
+    fn program_beginning_with_merkle_step_mem_can_be_proven() -> ConstraintResult {
+        let program = TestableProgram::new(triton_program!(merkle_step_mem halt));
+        triton_constraints_evaluate_to_zero(program.clone())?;
+        program.prove_and_verify();
+        Ok(())
+    }
+
+    /// Hash-input padding and table padding must not begin on the same row of
+    /// the Program Table. If they could, the words of the hash-input padding
+    /// could be program words: a program `P ‖ 1 ‖ 0…0` would hash like `P`,
+    /// and the Processor Table could execute its padding words.
+    /// Reported by tcp-raw.
+    #[macro_rules_attr::apply(test)]
+    fn table_padding_cannot_begin_together_with_hash_input_padding() {
+        use air::table_column::ProgramMainColumn;
+
+        // 10 words: the hash-input padding occupies rows 10 through 19.
+        let program = triton_program!(push 7 write_io 1 push 3 pop 1 nop halt);
+        assert!(10 == program.len_bwords());
+
+        let artifacts = TestableProgram::new(program).generate_proof_artifacts();
+        let challenges = artifacts.challenges;
+        let mut master_main_table = artifacts.master_main_table;
+
+        let mmt = master_main_table.trace_table();
+        let mat = artifacts.master_aux_table.trace_table();
+        assert!(let Ok(()) = check_program_table_constraints(mmt, mat, &challenges));
+
+        let is_table_padding = ProgramMainColumn::IsTablePadding.main_index();
+        let mut program_table = master_main_table.table_mut(TableId::Program);
+        for row in 10..20 {
+            program_table[[row, is_table_padding]] = bfe!(1);
+        }
+        let master_aux_table = master_main_table.extend(&challenges);
+        let mmt = master_main_table.trace_table();
+        let mat = master_aux_table.trace_table();
+        assert!(let Err(_) = check_program_table_constraints(mmt, mat, &challenges));
     }
 
     #[macro_rules_attr::apply(test)]

@@ -204,6 +204,7 @@ In addition to its [instruction groups](instruction-groups.md), this instruction
 
 ### Description
 
+1. The jump stack is not empty: `hv0` is the inverse of the jump stack pointer `jsp`.
 1. The jump stack pointer `jsp` does not change.
 1. The last jump's origin `jso` does not change.
 1. The last jump's destination `jsd` does not change.
@@ -211,10 +212,49 @@ In addition to its [instruction groups](instruction-groups.md), this instruction
 
 ### Polynomials
 
+1. `jsp·hv0 - 1`
 1. `jsp' - jsp`
 1. `jso' - jso`
 1. `jsd' - jsd`
 1. `ip' - jsd`
+
+### Helper variable definitions for `recurse`
+
+1. `hv0 = inverse(jsp)`
+
+### Soundness of the jump stack check for `recurse`
+
+Polynomial `jsp·hv0 - 1` vanishes if and only if `jsp ≠ 0` and `hv0` is the inverse of `jsp`.
+It applies to a row that executes `recurse`, by the following argument.
+The row is not the last row, which holds `halt` (terminal constraint 1 of the [Processor Table](processor-table.md)), and the next row is not a padding row.
+If it were, the padding constraints of the [Processor Table](processor-table.md#transition-constraints) would keep `ci`, and its transition constraint 2 would keep `IsPadding` 1, up to the last row, where terminal constraint 1 requires `halt` instead.
+So in a row that executes `recurse`, a value of `hv0` that satisfies the polynomial exists exactly if `jsp ≠ 0`, and then it is unique.
+
+It remains to show that `jsp ≠ 0` holds in the field exactly if the VM's jump stack is not empty.
+Let $p = 2^{64} - 2^{32} + 1$ be the modulus of the B-field, and let $N$ be the height of the Jump Stack Table.
+
+The [Permutation Argument](permutation-argument.md) between the [Processor Table](processor-table.md) (initial constraint 24, transition constraint 5) and the [Jump Stack Table](jump-stack-table.md) (initial constraint 5, transition constraint 7 as polynomials) shows that the values of `jsp` in the Processor Table are values of `jsp` in the Jump Stack Table.
+This holds except with the soundness error of the Permutation Argument.
+
+In the Jump Stack Table, `jsp` is 0 in the first row (initial constraint 2), and it increases by 0 or 1 from each row to the next (transition constraint 1 as polynomials, `(jsp' - (jsp + 1))·(jsp' - jsp)`).
+So every value of `jsp` is an integer in $[0, N)$.
+The verifier rejects a padded height above $2^{28}$, and every table has the padded height as its height (see section [The Interactive Oracle Proof](soundness.md#the-interactive-oracle-proof) of the chapter Soundness).
+So $N \leqslant 2^{28} < p$.
+
+In the Processor Table, `jsp` is 0 in the first row (initial constraint 3).
+It increases by 1 on `call`, and decreases by 1 on `return` and on `recurse_or_return` with `ST5 = ST6`, by their constraints in this chapter.
+`recurse`, and `recurse_or_return` with `ST5 ≠ ST6`, keep it by their own constraints.
+Every other instruction keeps it by its [instruction group](instruction-groups.md) `keep_jump_stack`, directly or through `step_1` or `step_2`.
+No other value of `ci` occurs, by Processor Table transition constraint 10.
+Pairs whose next row is a padding row keep it by the padding constraints (see [Processor Table](processor-table.md#transition-constraints)).
+
+A decrease from 0 would give $p - 1$, which is not in $[0, N)$, so `jsp` never decreases from 0.
+An increase from a value below $N$ gives at most $N < p$.
+So no step wraps around modulo $p$, and `jsp` equals the number of `call`s minus the number of returns so far, where a return is a `return` or a `recurse_or_return` with `ST5 = ST6`.
+This is the length of the VM's jump stack.
+
+Version 9.1.0 lacked this constraint, so a proof could show `recurse` on an empty jump stack setting `ip` to `jsd`, where the VM crashes.
+GitHub user tcp-raw reported this defect.
 
 ## Instruction `recurse_or_return`
 
@@ -222,6 +262,7 @@ In addition to its [instruction groups](instruction-groups.md), this instruction
 
 ### Description
 
+1. The jump stack is not empty: `hv1` is the inverse of the jump stack pointer `jsp`, that is, `jsp·hv1 - 1` is 0.
 1. If `ST5` equals `ST6`, then `ip` in the next row equals `jso` in the current row.
 1. If `ST5` equals `ST6`, then `jsp` decrements by one.
 1. If `ST5` equals `ST6`, then `hv0` in the current row is 0.
@@ -234,6 +275,18 @@ In addition to its [instruction groups](instruction-groups.md), this instruction
 ### Helper variable definitions for `recurse_or_return`
 
 To help arithmetizing the equality check between `ST5` and `ST6`, helper variable `hv0` is the inverse-or-zero of `(ST6 - ST5)`.
+To prove that the jump stack is not empty, helper variable `hv1` is the inverse of `jsp`.
+
+### Soundness of the jump stack check for `recurse_or_return`
+
+The VM crashes on `recurse_or_return` if the jump stack is empty, whatever the values of `ST5` and `ST6`.
+The constraint `jsp·hv1 - 1 = 0` of description item 1 holds whatever `ST5` and `ST6` are.
+By the argument [for `recurse`](#soundness-of-the-jump-stack-check-for-recurse), with `recurse_or_return` in place of `recurse`, a value of `hv1` that satisfies it exists exactly if the jump stack is not empty, and then it is unique.
+
+Even without this constraint, `recurse_or_return` with `ST5 = ST6` was rejected on an empty jump stack: it sets `jsp` to $0 - 1 = p - 1$, which no row of the Jump Stack Table holds.
+With `ST5 ≠ ST6`, it does not change `jsp`.
+Version 9.1.0 lacked this constraint, so a proof could show it setting `ip` to `jsd` on an empty jump stack, where the VM crashes.
+GitHub user tcp-raw reported this defect.
 
 ## Instruction `assert`
 
