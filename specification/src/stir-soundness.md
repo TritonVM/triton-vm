@@ -98,7 +98,7 @@ The condition after the out-of-domain points counts a bad point as escaping doom
 
 ### Rounds 1 to 4
 
-The analyses of rounds 1 to 4 in the chapter on Soundness hold as written. STIR tests the code $\mathsf{RS}[L_0, d_0] = \mathsf{RS}_{\rho \vert D \vert - 1}$ of that chapter at the radius $\delta_0 = \delta$, so the errors $\varepsilon_{\boldsymbol{\chi}}$, $\varepsilon_{\boldsymbol{\kappa}}$, $\varepsilon_\alpha$, $\varepsilon_{\boldsymbol{\mu\nu\gamma}}$, and $\varepsilon_\mathsf{Ext}$ are given by the formulas of that chapter. Unlike the implemented FRI verifier of the chapter on [FRI Soundness](fri-soundness.md), the STIR verifier needs no larger code: it computes every folded value from values of the committed word that it reads.
+The analyses of rounds 1 to 4 in the chapter on Soundness hold as written. STIR tests the code $\mathsf{RS}[L_0, d_0] = \mathsf{RS}_{\rho \vert D \vert - 1}$ of that chapter at the radius $\delta_0 = \delta$, so the errors $\varepsilon_{\boldsymbol{\chi}}$, $\varepsilon_\kappa$, $\varepsilon_\alpha$, $\varepsilon_{\mu\nu\gamma}$, and $\varepsilon_\mathsf{Ext}$ are given by the formulas of that chapter. Unlike the implemented FRI verifier of the chapter on [FRI Soundness](fri-soundness.md), the STIR verifier needs no larger code: it computes every folded value from values of the committed word that it reads.
 
 ### Initial Folding
 
@@ -134,7 +134,7 @@ $$ \varepsilon_\mathsf{fin} := (1 - \delta_M)^{t_M} . $$
 The knowledge error of the IOP is the sum of the errors of all rounds, with the extractor term of section [Knowledge Soundness](soundness.md#knowledge-soundness):
 
 $$
-\varepsilon_\mathsf{IOP} := \varepsilon_{\boldsymbol{\chi}} + \varepsilon_{\boldsymbol{\kappa}} + \varepsilon_\alpha + \varepsilon_{\boldsymbol{\mu\nu\gamma}} + \varepsilon_\mathsf{fold} + \sum_{i=1}^{M} \left( \varepsilon_{\mathsf{out},i} + \varepsilon_{\mathsf{shift},i} \right) + \varepsilon_\mathsf{fin} + \varepsilon_\mathsf{Ext} .
+\varepsilon_\mathsf{IOP} := \varepsilon_{\boldsymbol{\chi}} + \varepsilon_\kappa + \varepsilon_\alpha + \varepsilon_{\mu\nu\gamma} + \varepsilon_\mathsf{fold} + \sum_{i=1}^{M} \left( \varepsilon_{\mathsf{out},i} + \varepsilon_{\mathsf{shift},i} \right) + \varepsilon_\mathsf{fin} + \varepsilon_\mathsf{Ext} .
 $$
 
 The analyses of the STIR rounds do not use the falsity of the claim, so the extractor of that section applies unchanged. The round-by-round error $\varepsilon_\mathsf{rbr}$ is the largest of the terms other than $\varepsilon_\mathsf{Ext}$.
@@ -147,25 +147,25 @@ The protocol constants are those of section [Concrete Numbers](soundness.md#conc
 | Key | Quantity | Proven, $N = 2^{28}$ | Conjectured, $N = 2^{28}$ | Proven, $N = 2^{21}$ | Conjectured, $N = 2^{21}$ |
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | `num_rounds` | $M$ | 7 | 7 | 4 | 4 |
-| `log2_eta` | $\log_2 \eta$ | -21.00 | -3.90 | -23.00 | -4.20 |
+| `log2_eta` | $\log_2 \eta$ | -19.10 | -3.80 | -21.00 | -4.00 |
 | `log2_eta_rounds` | $\log_2 \eta'_1$ | -20.20 | -4.90 | -29.50 | -5.20 |
-| `log2_list_size` | $\log_2 \ell$ of round 0 | 19.0 | 16.6 | 22.0 | 20.4 |
-| `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -139.9 | -142.3 | -143.9 | -145.5 |
-| `eps_quotient_weights` | $\varepsilon_{\boldsymbol{\kappa}}$ | -173.0 | -175.4 | -170.0 | -171.6 |
-| `eps_ood_point` | $\varepsilon_\alpha$ | -141.8 | -144.2 | -145.8 | -147.4 |
-| `eps_deep_weights` | $\varepsilon_{\boldsymbol{\mu\nu\gamma}}$ | -99.6 | -143.4 | -100.6 | -146.6 |
-| `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -142.0 | -144.4 | -146.0 | -147.6 |
-| `eps_first_fold` | $\varepsilon_\mathsf{fold}$ | -100.8 | -144.6 | -108.3 | -147.8 |
+| `log2_list_size` | $\log_2 \ell$ of round 0 | 17.1 | 15.5 | 19.2 | 17.8 |
+| `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -141.8 | -143.4 | -146.7 | -148.1 |
+| `eps_quotient_weights` | $\varepsilon_\kappa$ | -165.6 | -167.2 | -163.5 | -164.9 |
+| `eps_ood_point` | $\varepsilon_\alpha$ | -143.7 | -145.3 | -148.6 | -150.0 |
+| `eps_deep_weights` | $\varepsilon_{\mu\nu\gamma}$ | -97.4 | -136.6 | -98.7 | -141.3 |
+| `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -143.9 | -145.5 | -148.8 | -150.2 |
+| `eps_first_fold` | $\varepsilon_\mathsf{fold}$ | -106.5 | -145.7 | -110.5 | -150.4 |
 | `eps_out` | $\max_i \varepsilon_{\mathsf{out},i}$ | -160.7 | -160.7 | -167.7 | -167.7 |
-| `eps_first_queries` | $(1 - \delta_0)^{t_0}$ | -84.0 | -139.2 | -84.0 | -144.1 |
-| `eps_shift_queries` | $\max_i (1 - \delta_{i-1})^{t_{i-1}}$ | -84.0 | -138.3 | -84.0 | -144.1 |
+| `eps_first_queries` | $(1 - \delta_0)^{t_0}$ | -84.0 | -137.4 | -84.0 | -141.0 |
+| `eps_shift_queries` | $\max_i (1 - \delta_{i-1})^{t_{i-1}}$ | -84.0 | -137.4 | -84.0 | -141.0 |
 | `eps_degree_correction` | $\max_i \mathrm{err}^\star(d_i, \rho_i, \delta_i, t_{i-1} + \mathsf{s}_i + 1)$ | -98.6 | -141.8 | -100.2 | -145.6 |
 | `eps_shift_fold` | $\max_i \mathrm{err}^\star(d_i / \mathsf{k}, \rho_i, \delta_i, \mathsf{k})$ | -105.0 | -148.4 | -115.8 | -152.2 |
-| `eps_shift` | $\max_i \varepsilon_{\mathsf{shift},i}$ | -84.0 | -138.3 | -84.0 | -143.7 |
+| `eps_shift` | $\max_i \varepsilon_{\mathsf{shift},i}$ | -84.0 | -137.3 | -84.0 | -140.9 |
 | `eps_final` | $\varepsilon_\mathsf{fin}$ | -104.0 | -164.5 | -85.0 | -152.1 |
-| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -84.00 | -138.32 | -84.00 | -143.68 |
-| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -81.54 | -136.93 | -81.83 | -142.74 |
-| `eps_iop_theorem_4_1` | $\varepsilon_\mathsf{IOP}$ with $\mathrm{err}^\star_{4.1}$ in the proven regime | -80.79 | -136.93 | -81.60 | -142.74 |
+| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -84.00 | -136.60 | -84.00 | -140.90 |
+| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -81.54 | -135.50 | -81.83 | -140.04 |
+| `eps_iop_theorem_4_1` | $\varepsilon_\mathsf{IOP}$ with $\mathrm{err}^\star_{4.1}$ in the proven regime | -80.79 | -135.50 | -81.60 | -140.04 |
 <!-- stir-soundness-results stop -->
 
 The row `eps_iop` is the knowledge error of Triton VM's IOP with STIR as the low-degree test, under the two assumptions on curves in both regimes and, in the conjectured regime, the assumptions of the chapter on Soundness. The last row replaces $\mathrm{err}^\star$ by the proven $\mathrm{err}^\star_{4.1}$ of the STIR paper, Theorem 4.1, in the proven regime, with $\eta$ and the $\eta'_i$ chosen anew; it needs only the mutual assumption for the first fold. In the conjectured regime, it equals `eps_iop`.

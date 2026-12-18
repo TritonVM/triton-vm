@@ -63,6 +63,8 @@ For more details, read on below.
 | [`merkle_step_mem`](#merkle_step_mem)     | Helps traversing a Merkle tree using RAM.            |
 | [`xx_dot_step`](#xx_dot_step)             | Helps computing an extension field dot product.      |
 | [`xb_dot_step`](#xx_dot_step)             | Helps computing a mixed-field dot product.           |
+| [`b_horner3`](#b_horner3)                 | Three Horner steps over base field coefficients.     |
+| [`x_horner3`](#x_horner3)                 | Three Horner steps over extension field coefficients.|
 
 ## Stack Manipulation
 
@@ -743,3 +745,74 @@ with a vector containing extension field elements.
 | old stack       | new stack                    |
 |:----------------|:-----------------------------|
 | `_ z y x *b *a` | `_ z+p2 y+p1 x+p0 *b+3 *a+1` |
+
+### b_horner3
+
+**Opcode**: 96
+
+Reads three base field elements from RAM, at the addresses `st0`, `st0-1` and `st0-2`, and replaces
+the accumulator, the extension field element in `(st1, st2, st3)`, with
+
+```
+acc·z₃ + RAM[st0]·z₂ + RAM[st0-1]·z₁ + RAM[st0-2]
+```
+
+where `acc` is the old accumulator and `z₁`, `z₂`, `z₃` are the extension field elements in
+`(st4, st5, st6)`, `(st7, st8, st9)` and `(st10, st11, st12)`. Also, decreases the pointer `st0` by
+the number of words read, three.
+
+With `z₁ = α`, `z₂ = α²` and `z₃ = α³`, this is three steps of
+[Horner's rule](https://en.wikipedia.org/wiki/Horner%27s_method) for the indeterminate `α`. The
+instruction does not check that the three elements are consecutive powers of anything; it uses them
+as they are, and the program is responsible for putting the powers there. The addresses descend, so
+a chain of these instructions evaluates at `α` the polynomial whose coefficient of `Xⁱ` lies at
+address `*a + i`, starting from the highest coefficient.
+
+Together with [`x_horner3`](#x_horner3), this instruction facilitates batching a list of field
+elements with the powers of one indeterminate. The recursive verifier batches that way in rounds 2
+and 4 of the protocol of the chapter [Soundness](soundness.md).
+
+In the stack effects below, a triple in brackets is one extension field element, three stack
+elements with the coefficient of `x⁰` closest to the top of the stack.
+
+| old stack                   | new stack                      |
+|:----------------------------|:-------------------------------|
+| `_ [z₃] [z₂] [z₁] [acc] *a` | `_ [z₃] [z₂] [z₁] [acc'] *a-3` |
+
+### x_horner3
+
+**Opcode**: 104
+
+Reads nine base field elements from RAM, at the addresses `st0` down to `st0-8`, reads them as the
+three extension field elements
+
+```
+c₀ = (RAM[st0-2], RAM[st0-1], RAM[st0])    c₁ = (RAM[st0-5], RAM[st0-4], RAM[st0-3])
+c₂ = (RAM[st0-8], RAM[st0-7], RAM[st0-6])
+```
+
+each written with the coefficient of `x⁰` first, and replaces the accumulator, the extension field
+element in `(st1, st2, st3)`, with
+
+```
+acc·z₃ + c₀·z₂ + c₁·z₁ + c₂
+```
+
+where `acc`, `z₁`, `z₂` and `z₃` are as for [`b_horner3`](#b_horner3). Also, decreases the pointer
+`st0` by the number of words read, nine, and writes the three words of `c₂` into `st13`, `st14` and
+`st15`, overwriting them: `st13` takes `RAM[st0-6]`, `st14` takes `RAM[st0-7]`, and `st15` takes
+`RAM[st0-8]`, each the word at that address before the pointer changed.
+
+Those three stack elements are the instruction's witness for the last element it read. The AIR has
+six helper variables per row, and this instruction reads nine words, so the three words it has no
+helper variable for stay on the stack, from where the Ram Table's argument picks them up. A program
+that uses `x_horner3` therefore keeps `st13`, `st14` and `st15` free for it, which the stack effect
+below shows as `f`, `g` and `h`.
+
+| old stack                         | new stack                                   |
+|:----------------------------------|:--------------------------------------------|
+| `_ h g f [z₃] [z₂] [z₁] [acc] *a` | `_ w₈ w₇ w₆ [z₃] [z₂] [z₁] [acc'] *a-9`     |
+
+Here `w₆`, `w₇` and `w₈` are the words at the addresses `st0-6`, `st0-7` and `st0-8`, so that the
+stack element nearest the top, `st13`, holds the word at the highest of those three addresses.
+

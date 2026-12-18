@@ -15,9 +15,9 @@
 | [CascadeTable](cascade-table.md)           |               6 |                2 |              12 |
 | [LookupTable](lookup-table.md)             |               4 |                2 |              10 |
 | [U32Table](u32-table.md)                   |              10 |                1 |              13 |
-| DegreeLowering (-/8/4)                     |       0/118/231 |          0/13/41 |       0/157/354 |
+| DegreeLowering (-/8/4)                     |       0/125/235 |          0/15/44 |       0/170/367 |
 | Randomizers                                |               0 |                1 |               3 |
-| **TOTAL**                                  | **149/267/380** |     **50/63/91** | **299/456/653** |
+| **TOTAL**                                  | **149/274/384** |     **50/65/94** | **299/469/666** |
 <!-- auto-gen info stop table_overview -->
 
 ## Constraints
@@ -44,14 +44,14 @@ Before automatic degree lowering:
 | [U32Table](u32-table.md)                       |        1 |           15 |          22 |         2 |         12 |
 | [Grand Cross-Table Argument](table-linking.md) |        0 |            0 |           0 |        14 |          1 |
 | **TOTAL**                                      |   **85** |       **79** |     **154** |    **23** |     **19** |
-| (# nodes)                                      |    (583) |        (637) |      (6851) |     (213) |            |
+| (# nodes)                                      |    (583) |        (637) |      (7110) |     (213) |            |
 
 After lowering degree to 8:
 
 | table name                                     | #initial | #consistency | #transition | #terminal |
 |:-----------------------------------------------|---------:|-------------:|------------:|----------:|
 | [ProgramTable](program-table.md)               |        6 |            5 |          12 |         2 |
-| [ProcessorTable](processor-table.md)           |       29 |           10 |         165 |         1 |
+| [ProcessorTable](processor-table.md)           |       29 |           10 |         174 |         1 |
 | [OpStackTable](operational-stack-table.md)     |        3 |            1 |           5 |         0 |
 | [RamTable](random-access-memory-table.md)      |        7 |            1 |          12 |         1 |
 | [JumpStackTable](jump-stack-table.md)          |        6 |            0 |           6 |         0 |
@@ -60,15 +60,15 @@ After lowering degree to 8:
 | [LookupTable](lookup-table.md)                 |        3 |            1 |           4 |         1 |
 | [U32Table](u32-table.md)                       |        1 |           18 |          24 |         2 |
 | [Grand Cross-Table Argument](table-linking.md) |        0 |            0 |           0 |        14 |
-| **TOTAL**                                      |   **85** |       **83** |     **281** |    **23** |
-| (# nodes)                                      |    (583) |        (648) |      (7126) |     (213) |
+| **TOTAL**                                      |   **85** |       **83** |     **290** |    **23** |
+| (# nodes)                                      |    (583) |        (648) |      (7410) |     (213) |
 
 After lowering degree to 4:
 
 | table name                                     | #initial | #consistency | #transition | #terminal |
 |:-----------------------------------------------|---------:|-------------:|------------:|----------:|
 | [ProgramTable](program-table.md)               |        6 |            5 |          12 |         2 |
-| [ProcessorTable](processor-table.md)           |       32 |           10 |         242 |         1 |
+| [ProcessorTable](processor-table.md)           |       32 |           10 |         249 |         1 |
 | [OpStackTable](operational-stack-table.md)     |        3 |            1 |           5 |         0 |
 | [RamTable](random-access-memory-table.md)      |        7 |            1 |          13 |         1 |
 | [JumpStackTable](jump-stack-table.md)          |        6 |            0 |           7 |         0 |
@@ -77,8 +77,8 @@ After lowering degree to 4:
 | [LookupTable](lookup-table.md)                 |        3 |            1 |           4 |         1 |
 | [U32Table](u32-table.md)                       |        1 |           26 |          34 |         2 |
 | [Grand Cross-Table Argument](table-linking.md) |        0 |            0 |           0 |        14 |
-| **TOTAL**                                      |   **88** |       **97** |     **405** |    **23** |
-| (# nodes)                                      |    (589) |        (689) |      (7427) |     (213) |
+| **TOTAL**                                      |   **88** |       **97** |     **412** |    **23** |
+| (# nodes)                                      |    (589) |        (689) |      (7708) |     (213) |
 <!-- auto-gen info stop constraints_overview -->
 
 
@@ -90,8 +90,8 @@ In order to gauge the runtime cost for this step, the following table provides e
 <!-- auto-gen info start tasm_air_evaluation_cost -->
 | Type         | Processor | Op Stack |   RAM |
 |:-------------|----------:|---------:|------:|
-| static       |     34304 |    63239 | 25254 |
-| dynamic      |     45989 |    71033 | 29149 |
+| static       |     35440 |    65395 | 26091 |
+| dynamic      |     47554 |    73475 | 30129 |
 <!-- auto-gen info stop tasm_air_evaluation_cost -->
 
 ## Opcode Pressure
@@ -104,7 +104,7 @@ The table below helps answer this question at a glance.
 <!-- auto-gen info start opcode_pressure -->
 |        IsU32 | ShrinksStack |       HasArg |  Num Opcodes |
 |-------------:|-------------:|-------------:|-------------:|
-|            n |            n |            n |           12 |
+|            n |            n |            n |           14 |
 |            n |            n |            y |           10 |
 |            n |            y |            n |           11 |
 |            n |            y |            y |            3 |

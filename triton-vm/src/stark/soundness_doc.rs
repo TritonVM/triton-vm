@@ -214,6 +214,12 @@ struct Params {
     /// The maximum over all table-linking arguments of the number of terms
     /// plus the degree of the defect polynomial, divided by the trace length.
     max_link_terms_per_row: f64,
+    /// Univariate batching: the number of AIR constraints the powers of one
+    /// indeterminate batch in round 2, so the degree of that curve plus one.
+    num_constraints: f64,
+    /// Univariate batching: the sum of the degrees of the curves along which
+    /// round 4 batches, one per indeterminate.
+    deep_curve_degrees: f64,
     /// The form of the conjecture, with its constants.
     form: Form,
     fri_variant: FriVariant,
@@ -278,11 +284,12 @@ impl Params {
             log2_eta: eta.log2(),
             log2_list_size: l.log2(),
             eps_challenges: (l * self.max_link_terms_per_row * self.trace_len).log2() - log2_e,
-            eps_quotient_weights: l.log2() - log2_e,
+            eps_quotient_weights: (l * (self.num_constraints - 1.0)).log2() - log2_e,
             eps_ood_point: (l * qe_degree + ood_exclusions).log2() - log2_e,
             // The false witness probability is B/(|E| − 1) for exceptional
             // count B; the − 1 is invisible at f64 precision.
-            eps_deep_weights: (2.0 * exceptional(n, self.code_dim())).log2() - log2_e,
+            eps_deep_weights: (self.deep_curve_degrees * exceptional(n, self.code_dim())).log2()
+                - log2_e,
             eps_folding: fold_max.log2() - log2_e,
             eps_queries: self.num_queries * (agreement / n).log2(),
             eps_last_round: (self.last_fri_domain_len - 1.0).log2() - log2_e,
@@ -689,6 +696,12 @@ fn soundness_chapter_agrees_with_code() {
         ("constraint_degree", air::TARGET_DEGREE as f64),
         ("num_constraints", MasterAuxTable::NUM_CONSTRAINTS as f64),
         ("num_cascade_clients", num_cascade_clients as f64),
+        ("num_main_columns", MasterMainTable::NUM_COLUMNS as f64),
+        ("num_aux_columns", MasterAuxTable::NUM_COLUMNS as f64),
+        (
+            "num_deep_codeword_components",
+            NUM_DEEP_CODEWORD_COMPONENTS as f64,
+        ),
         ("max_log2_padded_height", f64::from(MAX_LOG2_PADDED_HEIGHT)),
         ("last_fri_domain_len", last_fri_domain_len as f64),
         (
@@ -761,6 +774,14 @@ fn soundness_chapter_agrees_with_code() {
 
     let log2_field = (BFieldElement::P as f64).log2();
     let max_link_terms_per_row = 2.0 * (c("num_cascade_clients") + 1.0);
+    let num_constraints = c("num_constraints");
+    // Round 4 batches along three curves, one per indeterminate: γ over the
+    // DEEP points, μ over the trace columns, and ν over the k + 1 randomized
+    // quotient segments. A curve's degree is one less than the number of
+    // objects it batches.
+    let deep_curve_degrees = (c("num_deep_codeword_components") - 1.0)
+        + (c("num_main_columns") + c("num_aux_columns") - 1.0)
+        + c("num_quotient_segments");
 
     let mut computed: HashMap<&str, Vec<f64>> = HashMap::new();
     let mut computed_fri: HashMap<&str, Vec<f64>> = HashMap::new();
@@ -778,6 +799,8 @@ fn soundness_chapter_agrees_with_code() {
             last_fri_domain_len: (fri.initial_domain().len() >> fri.num_rounds()) as f64,
             num_folding_rounds: fri.num_rounds() as f64,
             max_link_terms_per_row,
+            num_constraints,
+            deep_curve_degrees,
             form,
             fri_variant: FriVariant::Described,
         };
@@ -868,6 +891,8 @@ fn soundness_chapter_agrees_with_code() {
             last_fri_domain_len: 1.0,
             num_folding_rounds: 0.0,
             max_link_terms_per_row,
+            num_constraints,
+            deep_curve_degrees,
             form,
             fri_variant: FriVariant::Described,
         };

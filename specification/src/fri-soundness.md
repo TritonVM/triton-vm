@@ -156,19 +156,19 @@ The protocol constants are those of section [Concrete Numbers](soundness.md#conc
 | Key | Quantity | Proven, $N = 2^{28}$ | Conjectured, $N = 2^{28}$ | Proven, $N = 2^{21}$ | Conjectured, $N = 2^{21}$ |
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | `num_folding_rounds` | $R$ | 22 | 22 | 15 | 15 |
-| `log2_eta` | $\log_2 \eta$ | -20.84 | -3.98 | -23.22 | -4.20 |
-| `log2_list_size` | $\log_2 \ell$ | 18.8 | 17.6 | 22.4 | 20.5 |
-| `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -140.1 | -141.3 | -143.5 | -145.4 |
-| `eps_quotient_weights` | $\varepsilon_{\boldsymbol{\kappa}}$ | -173.2 | -174.4 | -169.6 | -171.5 |
-| `eps_ood_point` | $\varepsilon_\alpha$ | -142.0 | -143.2 | -145.4 | -147.3 |
-| `eps_deep_weights` | $\varepsilon_{\boldsymbol{\mu\nu\gamma}}$ | -100.1 | -142.4 | -100.0 | -146.5 |
-| `eps_folding` | $\max_r \varepsilon_{\mathsf{fold},r}$ | -102.1 | -144.4 | -103.9 | -148.5 |
-| `eps_folding_sum` | $\sum_r \varepsilon_{\mathsf{fold},r}$ | -99.1 | -140.0 | -103.6 | -144.7 |
-| `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -142.2 | -143.4 | -145.6 | -147.5 |
-| `eps_queries` | $\varepsilon_\mathsf{query}$ | -83.5 | -139.9 | -83.5 | -143.4 |
+| `log2_eta` | $\log_2 \eta$ | -19.24 | -3.82 | -21.06 | -4.04 |
+| `log2_list_size` | $\log_2 \ell$ | 17.2 | 15.8 | 19.2 | 18.4 |
+| `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -141.7 | -143.2 | -146.7 | -147.6 |
+| `eps_quotient_weights` | $\varepsilon_\kappa$ | -165.5 | -167.0 | -163.5 | -164.4 |
+| `eps_ood_point` | $\varepsilon_\alpha$ | -143.6 | -145.1 | -148.6 | -149.5 |
+| `eps_deep_weights` | $\varepsilon_{\mu\nu\gamma}$ | -96.9 | -136.3 | -98.5 | -140.7 |
+| `eps_folding` | $\max_r \varepsilon_{\mathsf{fold},r}$ | -106.9 | -146.2 | -109.0 | -150.6 |
+| `eps_folding_sum` | $\sum_r \varepsilon_{\mathsf{fold},r}$ | -103.7 | -141.8 | -108.1 | -146.8 |
+| `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -143.8 | -145.2 | -148.8 | -149.6 |
+| `eps_queries` | $\varepsilon_\mathsf{query}$ | -83.5 | -137.0 | -83.5 | -140.9 |
 | `eps_last_round` | $\varepsilon_\mathsf{last}$ | -183.0 | -183.0 | -183.0 | -183.0 |
-| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -83.53 | -139.87 | -83.53 | -143.36 |
-| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -83.53 | -138.46 | -83.53 | -142.45 |
+| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -83.53 | -136.32 | -83.53 | -140.73 |
+| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -83.53 | -135.61 | -83.53 | -139.77 |
 <!-- fri-soundness-results stop -->
 
 The last row is the knowledge error of Triton VM's IOP with the implemented verifier. Compared with the results table of the chapter on Soundness, the error is larger by less than 1 bit, in both regimes and at both trace lengths.
