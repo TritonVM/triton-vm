@@ -173,6 +173,18 @@ impl Form {
             Form::Polynomial { e_eta, e_n } => m.powf(e_n) / (eta * rate).powf(e_eta),
         }
     }
+
+    /// The same count for a parametrized curve of degree `d`, not a line.
+    /// BCIKS20, Conjecture 8.4 states the curve case of the polynomial form
+    /// itself: the degree enters the code length, as (d·m)^e_n. The
+    /// exponential form comes with no statement about curves, so the degree
+    /// enters it as the factor d that BCIKS20, Theorem 1.5 proves.
+    fn exceptional_curve(self, d: f64, m: f64, eta: f64, rate: f64) -> f64 {
+        match self {
+            Form::Exponential { .. } => d * self.exceptional(m, eta, rate),
+            Form::Polynomial { .. } => self.exceptional(d * m, eta, rate),
+        }
+    }
 }
 
 /// Round up to two decimals.
@@ -242,13 +254,15 @@ impl Params {
     }
 
     /// The chapter's error terms for a given slack η and list size ℓ,
-    /// exceptional count B(m, k) for code length m and k coefficients, and
+    /// exceptional count B(m, k) for code length m and k coefficients,
+    /// exceptional count `deep_curve` for the curve of round 4, and
     /// agreement A.
     fn bounds(
         &self,
         eta: f64,
         list_size: f64,
         exceptional: impl Fn(f64, f64) -> f64,
+        deep_curve: f64,
         agreement: f64,
     ) -> Bounds {
         let log2_e = self.log2_ext_field();
@@ -288,8 +302,7 @@ impl Params {
             eps_ood_point: (l * qe_degree + ood_exclusions).log2() - log2_e,
             // The false witness probability is B/(|E| − 1) for exceptional
             // count B; the − 1 is invisible at f64 precision.
-            eps_deep_weights: (self.deep_curve_degrees * exceptional(n, self.code_dim())).log2()
-                - log2_e,
+            eps_deep_weights: deep_curve.log2() - log2_e,
             eps_folding: fold_max.log2() - log2_e,
             eps_queries: self.num_queries * (agreement / n).log2(),
             eps_last_round: (self.last_fri_domain_len - 1.0).log2() - log2_e,
@@ -326,7 +339,10 @@ impl Params {
             return None;
         }
         let list_size = n * (agreement - self.code_dim()) / list_denominator;
-        Some(self.bounds(eta, list_size, exceptional, agreement))
+        // Dao–Kominers–Thaler state only the case of a line. The factor d is
+        // the one BCIKS20, Theorem 1.5 proves for its own bound.
+        let deep_curve = self.deep_curve_degrees * exceptional(n, self.code_dim());
+        Some(self.bounds(eta, list_size, exceptional, deep_curve, agreement))
     }
 
     /// The conjecture of section “Conjectured Regime” of `soundness.md`.
@@ -342,7 +358,10 @@ impl Params {
         let exceptional = |m: f64, k: f64| self.form.exceptional(m, eta + rate - k / m, k / m);
         let list_size = exceptional(n, rate * n) / n;
         let agreement = (rate + eta) * self.fri_domain_len;
-        Some(self.bounds(eta, list_size, exceptional, agreement))
+        let deep_curve = self
+            .form
+            .exceptional_curve(self.deep_curve_degrees, n, eta, rate);
+        Some(self.bounds(eta, list_size, exceptional, deep_curve, agreement))
     }
 
     /// Minimize the soundness error of the IOP over η ∈ {2^(−j/50)}.

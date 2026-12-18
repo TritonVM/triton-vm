@@ -4311,17 +4311,42 @@ pub(crate) mod tests {
     #[macro_rules_attr::apply(test)]
     fn prove_verify_horner_steps() {
         // Writes 9 words at 1..=9, then reads them back with Horner steps.
-        // The stack holds α³ α² α (all arbitrary), an accumulator, a pointer.
+        // The stack holds z₃ z₂ z₁ (all arbitrary), an accumulator, a pointer.
         let program = triton_program! {
             push 9 push 8 push 7 push 6 push 5 push 4 push 3 push 2 push 1
             push 1 write_mem 5 write_mem 4 pop 1
             push 13 push 12 push 11 push 10 push 9 push 8 push 7 push 6 push 5
             push 0 push 0 push 0 push 9
             b_horner3 x_horner3 b_horner3
-            write_io 4 pop 5 pop 4
+            pop 1 write_io 3 pop 5 pop 4
             halt
         };
+
+        // The expected accumulator, from the chapter “Instructions” only: a
+        // step is acc·z₃ + c₀·z₂ + c₁·z₁ + c₂, where cⱼ is the word, or the
+        // triple of words, at the j-th address below the pointer. RAM holds i
+        // at address i for 1 ≤ i ≤ 9 and zero everywhere else, so the second
+        // and third step read zeros.
+        let ram = |i: i64| {
+            if (1..=9).contains(&i) {
+                bfe!(i)
+            } else {
+                bfe!(0)
+            }
+        };
+        let xfe_at = |i: i64| xfe!([ram(i - 2), ram(i - 1), ram(i)]);
+        let [z1, z2, z3] = [xfe!([5, 6, 7]), xfe!([8, 9, 10]), xfe!([11, 12, 13])];
+        let step_b =
+            |acc: XFieldElement, p: i64| acc * z3 + z2 * ram(p) + z1 * ram(p - 1) + ram(p - 2);
+        let step_x = |acc: XFieldElement, p: i64| {
+            acc * z3 + xfe_at(p) * z2 + xfe_at(p - 3) * z1 + xfe_at(p - 6)
+        };
+        let expected = step_b(step_x(step_b(XFieldElement::ZERO, 9), 6), -3);
+
         let program = TestableProgram::new(program);
+        let output = program.clone().run().unwrap();
+        assert_eq!(expected.coefficients.to_vec(), output);
+
         triton_constraints_evaluate_to_zero(program.clone()).unwrap();
         program.prove_and_verify();
     }

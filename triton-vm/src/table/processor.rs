@@ -1761,6 +1761,123 @@ pub(crate) mod tests {
     }
 
     #[macro_rules_attr::apply(test)]
+    fn transition_constraints_for_instruction_b_horner3() {
+        let z1 = xfe!([3, 5, 7]);
+        let z2 = xfe!([11, 13, 17]);
+        let z3 = xfe!([19, 23, 29]);
+        let acc = xfe!([30, 20, 10]);
+        let [c0, c1, c2] = bfe_array![2, 4, 6];
+        let expected = acc * z3 + z2 * c0 + z1 * c1 + c2;
+
+        let program = triton_program! {
+            push {z3.coefficients[2]} push {z3.coefficients[1]} push {z3.coefficients[0]}
+            push {z2.coefficients[2]} push {z2.coefficients[1]} push {z2.coefficients[0]}
+            push {z1.coefficients[2]} push {z1.coefficients[1]} push {z1.coefficients[0]}
+            push {acc.coefficients[2]} push {acc.coefficients[1]} push {acc.coefficients[0]}
+            push 42                     // pointer to c₀, with c₁ and c₂ below it
+            b_horner3
+            push 39 eq assert
+            push {expected.coefficients[0]} eq assert
+            push {expected.coefficients[1]} eq assert
+            push {expected.coefficients[2]} eq assert
+            halt
+        };
+
+        let mut ram = HashMap::new();
+        ram.insert(bfe!(42), c0);
+        ram.insert(bfe!(41), c1);
+        ram.insert(bfe!(40), c2);
+        let non_determinism = NonDeterminism::default().with_ram(ram);
+        let program = TestableProgram::new(program).with_non_determinism(non_determinism);
+        let test_rows = [test_row_from_testable_program(program, 13)];
+        let debug_info = TestRowsDebugInfo {
+            instruction: Instruction::BHorner3,
+            debug_cols_curr_row: vec![
+                MainColumn::ST0,
+                MainColumn::ST1,
+                MainColumn::ST2,
+                MainColumn::ST3,
+                MainColumn::HV0,
+                MainColumn::HV1,
+                MainColumn::HV2,
+            ],
+            debug_cols_next_row: vec![
+                MainColumn::ST0,
+                MainColumn::ST1,
+                MainColumn::ST2,
+                MainColumn::ST3,
+            ],
+        };
+        assert_constraints_for_rows_with_debug_info(&test_rows, debug_info);
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn transition_constraints_for_instruction_x_horner3() {
+        let z1 = xfe!([3, 5, 7]);
+        let z2 = xfe!([11, 13, 17]);
+        let z3 = xfe!([19, 23, 29]);
+        let acc = xfe!([30, 20, 10]);
+        // The word at the lowest of a coefficient's three addresses is its
+        // coefficient of x⁰; see the chapter “Instructions”.
+        let words = bfe_array![2, 4, 6, 8, 10, 12, 14, 16, 18];
+        let c0 = xfe!([words[2], words[1], words[0]]);
+        let c1 = xfe!([words[5], words[4], words[3]]);
+        let c2 = xfe!([words[8], words[7], words[6]]);
+        let expected = acc * z3 + z2 * c0 + z1 * c1 + c2;
+
+        let program = triton_program! {
+            push 0 push 0 push 0        // overwritten with words 8, 7, 6
+            push {z3.coefficients[2]} push {z3.coefficients[1]} push {z3.coefficients[0]}
+            push {z2.coefficients[2]} push {z2.coefficients[1]} push {z2.coefficients[0]}
+            push {z1.coefficients[2]} push {z1.coefficients[1]} push {z1.coefficients[0]}
+            push {acc.coefficients[2]} push {acc.coefficients[1]} push {acc.coefficients[0]}
+            push 42                     // pointer to the first of nine words
+            x_horner3
+            push 33 eq assert
+            push {expected.coefficients[0]} eq assert
+            push {expected.coefficients[1]} eq assert
+            push {expected.coefficients[2]} eq assert
+            pop 5 pop 4                 // z₁, z₂, z₃
+            push {words[6]} eq assert   // the words written back to st13..st15
+            push {words[7]} eq assert
+            push {words[8]} eq assert
+            halt
+        };
+
+        let ram = (0..9)
+            .map(|i| (bfe!(42 - i as u64), words[i]))
+            .collect::<HashMap<_, _>>();
+        let non_determinism = NonDeterminism::default().with_ram(ram);
+        let program = TestableProgram::new(program).with_non_determinism(non_determinism);
+        let test_rows = [test_row_from_testable_program(program, 16)];
+        let debug_info = TestRowsDebugInfo {
+            instruction: Instruction::XHorner3,
+            debug_cols_curr_row: vec![
+                MainColumn::ST0,
+                MainColumn::ST1,
+                MainColumn::ST2,
+                MainColumn::ST3,
+                MainColumn::HV0,
+                MainColumn::HV1,
+                MainColumn::HV2,
+                MainColumn::HV3,
+                MainColumn::HV4,
+                MainColumn::HV5,
+            ],
+            debug_cols_next_row: vec![
+                MainColumn::ST0,
+                MainColumn::ST1,
+                MainColumn::ST2,
+                MainColumn::ST3,
+                MainColumn::ST13,
+                MainColumn::ST14,
+                MainColumn::ST15,
+            ],
+        };
+        assert_constraints_for_rows_with_debug_info(&test_rows, debug_info);
+    }
+
+    #[macro_rules_attr::apply(test)]
     fn opcode_decomposition_for_skiz_is_unique() {
         let max_value_of_skiz_constraint_for_nia_decomposition =
             (3 << 7) * (3 << 5) * (3 << 3) * (3 << 1) * 2;

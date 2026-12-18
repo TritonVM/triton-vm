@@ -36,7 +36,9 @@ over to the non-interactive proof that Triton VM actually produces.
 All bounds on Reed-Solomon codes that this page relies on are cited, not
 derived. They come in two kinds, and this page reports a number for each:
 
-- The *proven* soundness error uses only theorems.
+- The *proven* soundness error uses only theorems, with one exception: the
+  *Assumption (curves)* of the section [Proven Regime](#proven-regime), which
+  [Round 4](#round-4-deep-batching) alone needs.
 - The *conjectured* soundness error additionally assumes a conjecture about
   Reed-Solomon codes that is not refuted at the time of writing. The section [Status of the Conjecture](#status-of-the-conjecture)
   explains the choice.
@@ -287,10 +289,12 @@ means fewer queries. Two other quantities grow with $\delta$:
 - the *list size* $\ell$, the maximum number of codewords within distance
   $\delta$ of one word;
 - the *false witness probability* $\varepsilon_\mathsf{fw}$, the maximum
-  probability, over uniformly random coefficients, that a linear combination of
-  words agrees with a codeword on a set of at least $(1 - \delta) \vert D \vert$
-  points while the words do not all agree with codewords on that same set. The
-  sections below make this precise for each regime.
+  probability, over one uniformly random scalar, that the combination
+  $u + zv$ of two words agrees with a codeword on a set of at least
+  $(1 - \delta) \vert D \vert$ points while $u$ and $v$ do not both agree with
+  codewords on that same set. The sections below make this precise for each
+  regime, and extend it from this combination of two words to the combinations
+  that the rounds use.
 
 The code is a Reed-Solomon code with *rate* $\rho$, the ratio of the number of
 coefficients of its polynomials to the length $\vert D \vert$. Bounds on $\ell$
@@ -361,28 +365,50 @@ codeword on $\mathcal{A}$. The bound does
 not grow with the number of words. The quantity $\theta$ is an auxiliary
 parameter of that theorem.
 
-A *parametrized curve of degree $d$* is the family $\sum_{j=0}^{d} z^j u_j$, for
-words or tuples of words $u_0, \ldots, u_d$ and a single uniformly random
+A *parametrized curve of degree $d_\mathsf{c}$* is the family
+$\sum_{j=0}^{d_\mathsf{c}} z^j u_j$, for words or tuples of words
+$u_0, \ldots, u_{d_\mathsf{c}}$ and a single uniformly random
 $z \in \mathbb{E}$. It is the restriction of the affine family through the same
-words to the coefficient vectors $(1, z, \ldots, z^d)$. None of the results
-above covers it. An affine family draws its $d$ coefficients independently, so
-a bound on it says that few of the $\vert \mathbb{E} \vert^d$ coefficient
-vectors are bad; a curve consists of $\vert \mathbb{E} \vert$ of those
-vectors, and every one of them could be among the bad ones. This page therefore
-assumes the following.
+words to the coefficient vectors $(1, z, \ldots, z^{d_\mathsf{c}})$. The results
+above do not cover it. An affine family draws its $d_\mathsf{c} + 1$
+coefficients independently, so a bound on it says that few of the
+$\vert \mathbb{E} \vert^{d_\mathsf{c}+1}$ coefficient vectors are bad; a curve
+consists of $\vert \mathbb{E} \vert$ of those vectors, and every one of them
+could be among the bad ones.
 
-> **Assumption (curves).** For a parametrized curve of degree $d$ over
-> $\mathsf{RS}_{\rho \vert D \vert - 1}$, or over any interleaving of it,
-> mutual correlated agreement fails for at most $d$ times as many challenges $z$
-> as for a line over the same code, and so fails with probability at most
-> $d \, \varepsilon_\mathsf{fw}$.
+Curves have been studied, though.
+[BCIKS20, Theorem 1.5](https://eprint.iacr.org/2020/654) proves correlated
+agreement for a parametrized curve of degree $d_\mathsf{c}$ over
+$\mathsf{RS}_{\rho \vert D \vert - 1}$, for every radius below the Johnson
+radius, with a failure probability $d_\mathsf{c}$ times the one it proves for a
+line; its
+section 7 proves the same factor for weighted agreement. Three things keep that
+theorem from settling the matter here. Its conclusion is correlated agreement
+and not the mutual kind: it produces some set of at least
+$(1 - \delta) \vert D \vert$ points on which every $u_j$ agrees with a
+codeword, rather than agreement on the set $\mathcal{A}$ that the premise
+names. It is stated for words, not for tuples of words, so it does not reach an
+interleaved code. And the probability it proves for a line is larger than
+$\varepsilon_\mathsf{fw}$, so its factor $d_\mathsf{c}$ is a factor on its own
+bound and not on this one. This page therefore assumes the following.
 
-A degree count suggests this form. The challenges at which mutual correlated
-agreement fails for a line are the roots of polynomial conditions on the
-challenge, and the cited results bound their number; substituting a degree-$d$
-parametrization into those conditions multiplies each one's degree, and so the
-number of its roots, by $d$. Only
-[Round 4](#round-4-deep-batching) uses this assumption. The quantity $\ell$ is the Johnson bound
+> **Assumption (curves).** Let $u_0, \ldots, u_{d_\mathsf{c}}$ be words, or
+> tuples of words, and let $z \in \mathbb{E}$ be uniformly random. Except with
+> probability $d_\mathsf{c} \, \varepsilon_\mathsf{fw}$ over $z$, the following
+> holds for every set $\mathcal{A} \subseteq D$ of at least
+> $(1 - \delta) \vert D \vert$ points:
+> if $\sum_{j=0}^{d_\mathsf{c}} z^j u_j$ agrees with a codeword of
+> $\mathsf{RS}_{\rho \vert D \vert - 1}$, or of the interleaving of it of the
+> matching width, on $\mathcal{A}$, then every $u_j$ agrees with a codeword on
+> all of $\mathcal{A}$.
+
+What the assumption adds to BCIKS20, Theorem 1.5 is that the factor
+$d_\mathsf{c}$ also
+holds for the mutual form of the conclusion, for interleaved codes, and against
+the smaller line bound of Dao–Kominers–Thaler. Only
+[Round 4](#round-4-deep-batching) uses it, so the proven columns of section
+[Concrete Numbers](#concrete-numbers) are proven except for this assumption.
+The quantity $\ell$ is the Johnson bound
 ([Dao–Kominers–Thaler, eq. (67)](https://eprint.iacr.org/2026/2056)) on the
 number of codewords of $\mathsf{RS}_{\rho \vert D \vert}$, or of any
 interleaving of it, within distance $\delta$ of a fixed word. (Note the degree
@@ -423,10 +449,13 @@ distance, and with their own symbols. They translate as follows.
 > witness probability of order $\vert D \vert/(\eta^5 \vert \mathbb{E} \vert)$
 > instead of $\vert D \vert/(\eta^3 \vert \mathbb{E} \vert)$. Replacing
 > $\theta^3$ by $\theta^5$ above and choosing $\eta$ anew makes the proven
-> result 4.2 bits worse at $N = 2^{28}$ and 4.5 bits worse at $N = 2^{21}$. The
-> terms with $\varepsilon_\mathsf{fw}$ grow by the factor $\theta^2$, and with
-> the optimal $\eta$ of about $2^{-4.3}$ to $2^{-4.6}$, the term
-> $\varepsilon_{\mu\nu\gamma}$ is one of the largest.
+> result 0.03 bits worse at $N = 2^{28}$ and 0.01 bits worse at
+> $N = 2^{21}$. It costs so little because the proven result is pinned by
+> $\varepsilon_\mathsf{query}$, which contains no $\theta$, while raising $\eta$
+> lowers $\theta$ and costs $\varepsilon_\mathsf{query}$ almost nothing: the
+> optimal $\eta$ becomes $2^{-13.30}$ and $2^{-14.44}$ in place of $2^{-19.12}$
+> and $2^{-20.84}$, and there $\varepsilon_{\mu\nu\gamma}$ is $-92.2$, still
+> more than 8 bits below $\varepsilon_\mathsf{query}$.
 
 ### Conjectured Regime
 
@@ -481,8 +510,9 @@ sets $c_1 = 1$. The conjectured regime assumes this conjecture, and further assu
 - both bounds extend to interleaved codes and to affine families in the same way
   as the proven ones do;
 - the count of challenges at which mutual correlated agreement fails grows by at
-  most the factor $d$ for a parametrized curve of degree $d$, as the assumption
-  of the section [Proven Regime](#proven-regime) states.
+  most the factor $d_\mathsf{c}$ for a parametrized curve of degree
+  $d_\mathsf{c}$, as the assumption of the section
+  [Proven Regime](#proven-regime) states.
 
 Dividing the count of exceptional challenges by $\vert \mathbb{E} \vert - 1$
 gives $\varepsilon_\mathsf{fw}$. This page uses $c_2 = 1.37$. The section
@@ -862,10 +892,12 @@ $$
 > degree bound $\rho \vert D \vert - 1$ is about $2 \sqrt{\rho}\,\eta = \eta$,
 > while the denominator $(1 - \delta)^2 - \rho$ for the degree bound
 > $\rho \vert D \vert$ is about $\eta - 1/\vert D \vert$, because
-> $\rho - \rho_- = 1/\vert D \vert$. At $N = 2^{21}$, the optimal
-> $\eta = 2^{-23}$ equals $2/\vert D \vert$, so the denominator halves and $\ell$
-> doubles. The numbers in section [Concrete Numbers](#concrete-numbers) include
-> both effects.
+> $\rho - \rho_- = 1/\vert D \vert$. The effect is largest where $\eta$ is
+> smallest relative to $1/\vert D \vert$: at $N = 2^{21}$, where
+> $\vert D \vert = 2^{24}$, the optimal $\eta = 2^{-20.84}$ is about
+> $8.9/\vert D \vert$, so the denominator shrinks by about a ninth and $\ell$
+> grows by about an eighth. The numbers in section
+> [Concrete Numbers](#concrete-numbers) include both effects.
 
 ### Round 4: DEEP Batching
 
@@ -905,14 +937,21 @@ with the twofold interleaved code. Then
 
 $$ (Y_0, Y_1) = \sum_i \mu^i \mathbf{e}_i , \qquad (Y_2, Y_3) = \sum_i \nu^i \mathbf{e}'_i $$
 
-are parametrized curves over that interleaved code, of degree
-$\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} - 1$ in $\mu$ and of degree
-$k$ in $\nu$, since $i$ runs over the trace columns in the first and over the
-$k + 1$ randomized segments in the second. Likewise, $y = \sum_j \gamma^j Y_j$
-is a parametrized curve of degree 3 in $\gamma$ over the code
-$\mathsf{RS}_{\rho\vert D\vert - 1}$ itself.
+are parametrized curves over that interleaved code. Write
+$\mathsf{n}_\mathsf{main}$ and $\mathsf{n}_\mathsf{aux}$ for the number of
+columns of the main and of the auxiliary table, so that $i$ runs over
+$\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux}$ trace columns in the
+first and over the $k + 1$ randomized segments in the second. The first curve
+then has degree $\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} - 1$ in
+$\mu$ and the second degree $k$ in $\nu$. Likewise,
+$y = \sum_j \gamma^j Y_j$ is a parametrized curve of degree
+$\mathsf{n}_\mathsf{deep} - 1 = 3$ in $\gamma$ over the code
+$\mathsf{RS}_{\rho\vert D\vert - 1}$ itself, where
+$\mathsf{n}_\mathsf{deep} = 4$ is the number of DEEP words, one per point.
 
-Apply mutual correlated agreement for parametrized curves three times. The
+Apply the *Assumption (curves)* of the section
+[Proven Regime](#proven-regime), or in the conjectured regime its counterpart
+there, three times. The
 indeterminates $\mu, \nu, \gamma$ are sampled together, and each step holds for
 every fixed value of the other two, so it also holds for random ones.
 
@@ -953,23 +992,27 @@ main-table part has coefficients in $\mathbb{F}$, by the argument in
 Now combine this with the state. Let the transcript be doomed after round 3,
 and suppose it is not doomed after round 4. Then the claimed values satisfy the
 quotient equation, and $y$ agrees with the code on some large set
-$\mathcal{A}$. Outside the two events above, the reconstructed list member
+$\mathcal{A}$. Outside the three events above, the reconstructed list member
 satisfies the quotient equation with its own values, since these are the
 claimed ones. That contradicts the doomed state after round 3. So the
 transition happens only inside one of the three events, and a union bound gives
 
 $$ \varepsilon_{\mu\nu\gamma} := \left( 3 + \mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} - 1 + k \right) \varepsilon_\mathsf{fw} . $$
 
-With one independently sampled weight per batched word, the three families
-would be affine instead, each step would cost $\varepsilon_\mathsf{fw}$, and the
-factor would be 3 in place of 484. The two steps of the predecessor's analysis,
-which put $\mathbf{e}_i$ and $\mathbf{e}'_i$ into one affine family of 4-tuples,
-gave the factor 2; a curve in $\mu$ and a curve in $\nu$ are two different
-curves, so univariate batching splits that step in two.
+The factor 484 comes from univariate batching. With one independently sampled
+weight per batched word every family would be affine, each application would
+cost $\varepsilon_\mathsf{fw}$ whatever the number of words in it, and the
+factor would be the number of applications. The predecessor needs two of them,
+because it puts $\mathbf{e}_i$ and $\mathbf{e}'_i$ into one affine family of
+4-tuples; a curve in $\mu$ and a curve in $\nu$ are two different curves, so
+univariate batching splits that application in two and needs three.
 
-> **Note:** The batch randomizer is one more auxiliary column with its own
-> weight $\mu^i$. It is not constrained by the AIR, and nothing in the above
-> depends on its values.
+> **Note:** The batch randomizer is one of the
+> $\mathsf{n}_\mathsf{aux}$ auxiliary columns, batched with its own power of
+> $\mu$ like any other. It is not constrained by the AIR, and nothing in the
+> above depends on its values. The chapter
+> [Zero-Knowledge](zero-knowledge.md) counts the columns without it, so its
+> $\mathsf{w}$ is $\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} - 1$.
 
 ### FRI
 
@@ -1239,7 +1282,7 @@ by the test `soundness_chapter_agrees_with_code`:
 | `num_cascade_clients` | | Cascade lookups per hash-table row | 16 |
 | `num_main_columns` | $\mathsf{n}_\mathsf{main}$ | Columns of the main table | 384 |
 | `num_aux_columns` | $\mathsf{n}_\mathsf{aux}$ | Columns of the auxiliary table | 94 |
-| `num_deep_codeword_components` | | DEEP words that $\gamma$ batches, one per point | 4 |
+| `num_deep_codeword_components` | $\mathsf{n}_\mathsf{deep}$ | DEEP words that $\gamma$ batches, one per point | 4 |
 | `max_log2_padded_height` | | Largest $\log_2 N$ the verifier accepts | 28 |
 | `last_fri_domain_len` | $\vert D_R \vert$ | Length of the last FRI codeword | 512 |
 | `stir_folding_factor` | $\mathsf{k}$ | Folding factor of STIR, see [STIR Soundness](stir-soundness.md) | 8 |
@@ -1364,6 +1407,15 @@ so that the count of exceptional challenges is the list size times $n$, as in th
 S-two form. BCIKS20 suggests
 $e_\eta = e_n = 2$, which the attack refutes.
 
+Conjecture 8.4 states its own curve case: a parametrized curve of degree
+$d_\mathsf{c}$ gets $(d_\mathsf{c} \cdot n)^{e_n} / (\eta\rho)^{e_\eta}$
+exceptional challenges, so the degree enters the code length. The polynomial
+rows use that, and the exponential row the factor $d_\mathsf{c}$ of the
+section
+[Proven Regime](#proven-regime), for want of any statement about curves in the
+S-two whitepaper. At $e_n = 1$ the two agree. This matters because
+$\varepsilon_{\mu\nu\gamma}$ batches along a curve of degree 484.
+
 In each row, the free constant is the smallest value, rounded up to two
 decimals, that the attack does not refute; the exponential form fixes $c_1 = 1$,
 and the polynomial forms fix $e_n$ or set $e_\eta = e_n$. The last two columns give
@@ -1374,13 +1426,13 @@ $\log_2 \varepsilon_\mathsf{IOP}$, with $\eta$ chosen anew for each row.
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | `exponential` | S-two, $n \cdot c_1 2^{c_2 \mathcal{H}_2(\rho)/\eta}$ (this page) | 1 | 1.37 | -135.9 | -140.2 |
 | `polynomial_linear` | BCIKS20, $n^{e_n} / (\eta\rho)^{e_\eta}$, linear in $n$ | 6.94 | 1 | -116.9 | -122.5 |
-| `polynomial_en_1.5` | BCIKS20 | 5.42 | 1.5 | -110.3 | -119.1 |
-| `polynomial_quadratic` | BCIKS20, quadratic in $n$ | 3.89 | 2 | -103.0 | -115.5 |
-| `polynomial_equal` | BCIKS20, $e_\eta = e_n$ | 2.47 | 2.47 | -95.5 | -111.6 |
+| `polynomial_en_1.5` | BCIKS20 | 5.42 | 1.5 | -106.5 | -115.4 |
+| `polynomial_quadratic` | BCIKS20, quadratic in $n$ | 3.89 | 2 | -95.0 | -107.6 |
+| `polynomial_equal` | BCIKS20, $e_\eta = e_n$ | 2.47 | 2.47 | -83.2 | -99.5 |
 <!-- soundness-sensitivity stop -->
 
-Every form agrees with the attack, yet the results differ by up to 39 bits at
-$N = 2^{28}$ and 27 bits at $N = 2^{21}$.
+Every form agrees with the attack, yet the results differ by up to 52.7 bits at
+$N = 2^{28}$ and 40.7 bits at $N = 2^{21}$.
 Until attacks at other code lengths are known, the conjectured number reflects
 the choice of form as much as the evidence.
 
