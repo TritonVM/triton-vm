@@ -1392,50 +1392,6 @@ optimistic choice that this one attack allows. Reading the benchmark's bad-chall
 count as a lower bound on the conjecture's threshold assumes that the two count
 the same objects. Larger constants remain unrefuted and give fewer bits.
 
-### Sensitivity to the Form of the Conjecture
-
-The attack is a single data point, at one code length $n = 2^{18}$ and one
-$\eta$. It fixes one inequality between the constants of a conjecture, but not
-how the bound grows with $n$. Triton VM's domains are up to $2^{13}$ times
-longer than the attack's, so the form of the conjecture matters as much as its
-constants. The following table compares the form used on this page with the
-form of [BCIKS20, Conjecture 8.4](https://eprint.iacr.org/2020/654), whose
-bound is $n^{e_n} / (\eta \rho)^{e_\eta}$ exceptional challenges per line, with
-exponents $e_\eta$ and $e_n$. BCIKS20
-does not bound the list size; the table assumes $n^{e_n - 1} / (\eta\rho)^{e_\eta}$,
-so that the count of exceptional challenges is the list size times $n$, as in the
-S-two form. BCIKS20 suggests
-$e_\eta = e_n = 2$, which the attack refutes.
-
-Conjecture 8.4 states its own curve case: a parametrized curve of degree
-$d_\mathsf{c}$ gets $(d_\mathsf{c} \cdot n)^{e_n} / (\eta\rho)^{e_\eta}$
-exceptional challenges, so the degree enters the code length. The polynomial
-rows use that, and the exponential row the factor $d_\mathsf{c}$ of the
-section
-[Proven Regime](#proven-regime), for want of any statement about curves in the
-S-two whitepaper. At $e_n = 1$ the two agree. This matters because
-$\varepsilon_{\mu\nu\gamma}$ batches along a curve of degree 484.
-
-In each row, the free constant is the smallest value, rounded up to two
-decimals, that the attack does not refute; the exponential form fixes $c_1 = 1$,
-and the polynomial forms fix $e_n$ or set $e_\eta = e_n$. The last two columns give
-$\log_2 \varepsilon_\mathsf{IOP}$, with $\eta$ chosen anew for each row.
-
-<!-- soundness-sensitivity start -->
-| Key | Form | $c_1$ or $e_\eta$ | $c_2$ or $e_n$ | $N = 2^{28}$ | $N = 2^{21}$ |
-| :--- | :--- | ---: | ---: | ---: | ---: |
-| `exponential` | S-two, $n \cdot c_1 2^{c_2 \mathcal{H}_2(\rho)/\eta}$ (this page) | 1 | 1.37 | -135.9 | -140.2 |
-| `polynomial_linear` | BCIKS20, $n^{e_n} / (\eta\rho)^{e_\eta}$, linear in $n$ | 6.94 | 1 | -116.9 | -122.5 |
-| `polynomial_en_1.5` | BCIKS20 | 5.42 | 1.5 | -106.5 | -115.4 |
-| `polynomial_quadratic` | BCIKS20, quadratic in $n$ | 3.89 | 2 | -95.0 | -107.6 |
-| `polynomial_equal` | BCIKS20, $e_\eta = e_n$ | 2.47 | 2.47 | -83.2 | -99.5 |
-<!-- soundness-sensitivity stop -->
-
-Every form agrees with the attack, yet the results differ by up to 52.7 bits at
-$N = 2^{28}$ and 40.7 bits at $N = 2^{21}$.
-Until attacks at other code lengths are known, the conjectured number reflects
-the choice of form as much as the evidence.
-
 On the proven side, the same benchmark contains a Lean-checked proof of
 correlated agreement beyond the Johnson radius for its one parameter set
 ([submission #627](https://github.com/proximity-prize/proximity-prize/pull/627)):
