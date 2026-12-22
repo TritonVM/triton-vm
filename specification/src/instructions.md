@@ -753,7 +753,7 @@ with a vector containing extension field elements.
 Reads three base field elements from RAM, at the addresses `st0`, `st0-1` and `st0-2`, and replaces
 the accumulator, the extension field element in `(st1, st2, st3)`, with
 
-```
+```text
 acc·z₃ + RAM[st0]·z₂ + RAM[st0-1]·z₁ + RAM[st0-2]
 ```
 
@@ -786,7 +786,7 @@ elements with the coefficient of `x⁰` closest to the top of the stack.
 Reads nine base field elements from RAM, at the addresses `st0` down to `st0-8`, reads them as the
 three extension field elements
 
-```
+```text
 c₀ = (RAM[st0-2], RAM[st0-1], RAM[st0])    c₁ = (RAM[st0-5], RAM[st0-4], RAM[st0-3])
 c₂ = (RAM[st0-8], RAM[st0-7], RAM[st0-6])
 ```
@@ -794,7 +794,7 @@ c₂ = (RAM[st0-8], RAM[st0-7], RAM[st0-6])
 each written with the coefficient of `x⁰` first, and replaces the accumulator, the extension field
 element in `(st1, st2, st3)`, with
 
-```
+```text
 acc·z₃ + c₀·z₂ + c₁·z₁ + c₂
 ```
 
