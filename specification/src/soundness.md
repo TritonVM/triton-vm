@@ -6,12 +6,15 @@ system is *sound with soundness error $\varepsilon$* if, for every false claim,
 every prover convinces the verifier with probability at most $\varepsilon$.
 
 For Triton VM, the claim consists of the program digest, the version of Triton
-VM, the public input, the public output, and a list of obligations. This page
-treats claims without obligations; the chapter on
-[Obligation Soundness](obligation-soundness.md) extends it to the others. A witness for the claim consists of
+VM, the public input, the public output, and a list of obligations. The
+*obligation stream* of the claim is the encoding of that list with `BFieldCodec`,
+without its first element. A witness for the claim consists of
 a program whose digest is the one in the claim, together with the secret input
 (the non-determinism) and the initial RAM under which that program, run on the
-claim's public input, halts and produces the claim's public output.
+claim's public input, halts, produces the claim's public output, and writes the
+claim's obligation stream with `write_pcs`. This page does not use what the
+obligations state; the chapter on
+[Obligation Soundness](obligation-soundness.md) adds that they hold.
 
 Knowledge soundness strengthens soundness: a prover that convinces the verifier
 must know a witness. This page establishes it for the interactive protocol, in
@@ -256,7 +259,7 @@ The page relies on the following two properties.
   every $j$. Then the main table records a correct execution: a program whose
   [Tip5](https://eprint.iacr.org/2023/107) digest is the one in the claim, run
   on the claim's public input, some secret input, and some initial RAM, halts
-  with the claim's public output.
+  with the claim's public output and the claim's obligation stream.
 
 The section [Round 1](#round-1-table-linking-challenges) uses the two properties
 together. If the main table does not record a correct execution, then (AIR2)
@@ -653,7 +656,7 @@ most 10 terms to those arguments.
 | Argument | Kind | Terms per row (client + server) | $\deg \Delta_j + n_j$ at most |
 | :--- | :--- | :--- | ---: |
 | [Program attestation](program-attestation.md) | evaluation | program table: 1 chunk per 10 rows; hash table: 1 chunk per 6 rows | $N/6 + 9$ |
-| Standard input, standard output | evaluation | $5$, claim | $\max(5N, \text{length of the public input or output})$ |
+| Standard input, standard output, obligation stream | evaluation | $5$, claim | $\max(5N, \text{length of the public input, output or obligation stream})$ |
 | Instruction lookup | lookup | $1 + 1$ | $4N$ |
 | Op stack, RAM | permutation | $10 + 1$ | $10N$ |
 | Jump stack | permutation | $1 + 1$ | $N$ |
@@ -716,9 +719,9 @@ the at most $\ell$ list members gives
 
 $$ \varepsilon_{\boldsymbol{\chi}} := \frac{34 N \ell}{\vert \mathbb{E} \vert} . $$
 
-> **Note:** Let $L$ be the length of the claim's public input or output,
-> whichever is longer. A true claim has $L \leqslant 5N$, since `read_io` and
-> `write_io` move at most 5 elements per row. A false claim can have any $L$,
+> **Note:** Let $L$ be the length of the claim's public input, public output or
+> obligation stream, whichever is longest. A true claim has $L \leqslant 5N$,
+> since `read_io`, `write_io` and `write_pcs` move at most 5 elements per row. A false claim can have any $L$,
 > because the verifier does not compare $L$ with $N$. The bound above holds for
 > $L \leqslant 34N$. For larger $L$, replace $34N$ by $L$. Each doubling of $L$
 > beyond $34N$ costs one bit of security. Nothing in the protocol bounds $L$,
@@ -1443,4 +1446,4 @@ The verifier differs from the protocol on this page in the following four respec
 - **Bad out-of-domain points.** The verifier does not check whether $\alpha$ is bad in the sense of [Round 3](#round-3-out-of-domain-point). If $\alpha \in H$, `XFieldElement::inverse` panics while computing the zerofiers. If a queried point of $D$ equals $\alpha$, $g\alpha$, $\alpha^k$, or $(\zeta\alpha)^k$, the division in `Stark::deep_update` panics. A panic does not accept. The probability of a bad $\alpha$ is part of $\varepsilon_\alpha$, because the state function counts a bad $\alpha$ as escaping doom, so the soundness error needs no check for it.
 
   Two further panics are not checks either, and no bound on this page depends on them. `barycentric_evaluate`, which the check on the last polynomial uses, inverts a batch of differences and panics if the sampled point coincides with a point of the evaluation domain of the last codeword; for FRI that domain has 512 points, so this happens with probability about $2^{-183}$. `ProofStream::sample_indices` asserts that the length it samples below is a power of two that fits in a `u32`, which holds for every $\log_2 N \leqslant 28$ at the default expansion factor. Neither accepts a proof.
-- **Length of the public input and output.** The verifier does not bound the length $L$ of the public input or output. The bound $\varepsilon_{\boldsymbol{\chi}}$ holds for $L \leqslant 34N$; the note at the end of [Round 1](#round-1-table-linking-challenges) gives the error for larger $L$.
+- **Length of the public input, output and obligation stream.** The verifier does not bound the length $L$ of the public input, output or obligation stream. The bound $\varepsilon_{\boldsymbol{\chi}}$ holds for $L \leqslant 34N$; the note at the end of [Round 1](#round-1-table-linking-challenges) gives the error for larger $L$.

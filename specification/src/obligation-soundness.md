@@ -9,14 +9,32 @@ the term of the obligations in the check `CombinationCodewordMismatch` of
 it the chapters [Soundness](soundness.md) and
 [STIR Soundness](stir-soundness.md) apply unchanged.
 
+This page bounds the error when the low-degree test is STIR, the default. The
+implemented FRI verifier tests a larger code than $\mathsf{RS}[D, d_y]$, as the
+chapter on [FRI Soundness](fri-soundness.md) explains, and the argument of
+section [Batch](#batch) does not carry over to it; for FRI with obligations,
+this page gives no bound.
+
 This page uses the notation of the chapter on [STIR Soundness](stir-soundness.md):
 $\mathsf{RS}[L, d]$, the operators $\mathrm{Fold}$, $\mathrm{Quotient}$ and
 $\mathrm{DegCor}$ of the STIR paper, the folding factor $\mathsf{k} = 8$, and the
-error $\mathrm{err}^\star$. The code that the low-degree test tests is
-$\mathsf{RS}[D, d_y]$, with $d_y := \rho \vert D \vert$, at the radius $\delta$ of
-the chapter on Soundness, with list size $\ell$ and false witness probability
-$\varepsilon_\mathsf{fw}$. For this code,
+error $\mathrm{err}^\star$. The code that STIR tests is
+$\mathsf{RS}[D, d_y] = \mathsf{RS}[L_0, d_0]$, with $d_y := \rho \vert D \vert$,
+at the radius $\delta := \delta_0$ of that chapter, with the parameter $\eta$ that
+its section [Concrete Numbers](stir-soundness.md#concrete-numbers) chooses. Let
+$\ell$ and $\varepsilon_\mathsf{fw}$ be the list size and the false witness
+probability of the chapter on Soundness for this $\eta$. For this code,
 $\mathrm{err}^\star(d_y, \rho, \delta, m) = (m - 1) \, \varepsilon_\mathsf{fw}$.
+
+The bounds of this page use the assumption on curves of the chapter on STIR
+Soundness, in its first form, also for the codes $\mathsf{RS}[L, B]$ and
+$\mathsf{RS}[L^\mathsf{k}, B/\mathsf{k}]$ of the fold rounds below. For these
+codes, $\mathrm{err}^\star$ uses the bound on the exceptional challenges of a line
+of section [The Proximity Parameters](soundness.md#the-proximity-parameters) of
+the chapter on Soundness, with the length and rate of the code, and with $\eta$
+adjusted to the radius as in section
+[The Proximity Parameters](fri-soundness.md#the-proximity-parameters) of the
+chapter on FRI Soundness.
 
 ## Obligations
 
@@ -28,14 +46,19 @@ $x_i \in \mathbb{E}$ with values $v_i \in \mathbb{E}$. The obligations of a
 claim are part of the claim. The function of $\mathsf{C}$ is the function
 $u \colon L \to \mathbb{E}$ whose values, each padded with two zeros, are the
 leaves of the Merkle tree with root $\mathsf{root}$. The IOP treats $u$ as an
-oracle that is fixed with the claim, before the first challenge.
+oracle that is fixed with the claim, before the first challenge. In the
+non-interactive proof, the verifier absorbs the claim, obligations included,
+into the Fiat-Shamir sponge before it squeezes the first challenge, and the
+root binds $u$ as the roots of the tables bind theirs, by section
+[From IOP to Non-Interactive Proof](soundness.md#from-iop-to-non-interactive-proof).
 
 For a radius $\delta' \in [0, 1)$, the obligation *holds at radius $\delta'$* if
 there is a polynomial $P$ of degree less than $d$ with $P(x_i) = v_i$ for all
 $i$ that agrees with $u$ on at least $(1 - \delta') \vert L \vert$ points of
 $L$. Such a $P$ is a *witness* of the obligation.
 
-An obligation is *well formed* if $o \neq 0$,
+An obligation is *well formed* if $\log_2 \vert L \vert \leqslant 31$, so that
+$\omega_L \in \mathbb{F}$ exists, $o \in \mathbb{F}$ is not 0,
 $\mathsf{k} \leqslant d \leqslant \vert L \vert / 2$, $1 \leqslant m < d$, and the
 points $x_i$ are distinct and lie outside $L$. The verifier rejects a claim with
 an obligation that is not well formed. For a well-formed obligation, let $A$ be
@@ -62,10 +85,10 @@ outside the domain.
 ## The Relation
 
 A claim with obligations $\mathsf{C}_1, \ldots, \mathsf{C}_n$ is *true at radii*
-$(\delta_j)_j$ if the claim without its obligations is true, in the sense of the
-chapter on Soundness, and every $\mathsf{C}_j$ holds at radius $\delta_j$. A
-witness of the claim is a witness of the claim without its obligations together
-with a witness $P_j$ of each obligation.
+$(\delta_j)_j$ if it is true in the sense of the chapter on Soundness, so that
+the program writes the obligations, and every $\mathsf{C}_j$ holds at radius
+$\delta_j$. A witness of the claim is a witness in the sense of that chapter
+together with a witness $P_j$ of each obligation.
 
 An obligation is *direct* if $L = D$ and $d - m \leqslant d_y$. Let $J_D$ be the
 set of the indices of the direct obligations, $n_D := \vert J_D \vert$, and
@@ -76,9 +99,10 @@ For $j \in J_F$, let $B_j$ be $d_j - m_j$ rounded up to a multiple of
 $\mathsf{k}$, and $\rho_j := B_j / \vert L_j \vert$. Its radius $\delta_j$ is any
 value with
 $\delta_j < \min\{1 - \rho_j - 1/\vert L_j \vert, 1 - B^\star(\rho_j)\}$,
-the condition of the STIR paper, Lemma 5.4. The bounds below hold for every such
-choice. A smaller radius makes a stronger statement, and its errors are larger.
-In the proven regime, the radii exceed the unique-decoding radius, so an
+the condition of the STIR paper, Lemma 5.4, and, in the conjectured regime,
+$\delta_j \leqslant r_\mathsf{E}(\rho_j)$, as in the chapter on STIR Soundness.
+The bounds below hold for every such choice. A larger radius makes a weaker
+statement, and its errors are smaller. Above the unique-decoding radius, an
 obligation can have several witnesses.
 
 ## The Obligation Rounds
@@ -103,10 +127,12 @@ $\mu, \nu, \gamma$, the IOP continues as follows.
       $r_1, \ldots, r_\mathsf{s} \in \mathbb{E}$, and the prover replies with
       the values $\beta_1, \ldots, \beta_\mathsf{s}$ claimed for $g$ there.
    4. The verifier samples $t$ indices into $L^\mathsf{k}$, uniformly and
-      independently, and then $\psi' \in \mathbb{E}$. For each distinct queried
-      point $c \in L^\mathsf{k}$, it reads $u$ at the $\mathsf{k}$ points
-      $w \in L$ with $w^\mathsf{k} = c$, authenticated against the obligation's
-      root, and computes $\mathrm{Fold}(f, \mathsf{k}, z)(c)$ from them.
+      independently. For each distinct queried point $c \in L^\mathsf{k}$, it
+      reads $u$ at the $\mathsf{k}$ points $w \in L$ with $w^\mathsf{k} = c$,
+      authenticated against the obligation's root, and computes
+      $\mathrm{Fold}(f, \mathsf{k}, z)(c)$ from them. Then it samples
+      $\psi' \in \mathbb{E}$. The values of $u$ are not absorbed into the
+      Fiat-Shamir sponge, so the queries and $\psi'$ form one verifier message.
    5. Let $G$ be the set of the out-of-domain points and the queried points,
       and $\mathsf{Ans}$ the map from each to its claimed or computed value.
       The word of the round is
@@ -119,12 +145,14 @@ $\mu, \nu, \gamma$, the IOP continues as follows.
    instead of $y$. At each first-round query $x \in D$, the verifier computes
    $y'(x)$ from the opened rows and from the values at $x$ of the function of
    every direct obligation and of every word $g$, each authenticated against
-   its root.
+   its root. The proof sends these values after the rows of the three tables,
+   first those of the direct obligations, in increasing order, then those of
+   each $g$.
 
 The numbers $t$ and $\mathsf{s}$ of a fold round are those of
 `Stark::obligation_num_queries` and `Stark::obligation_num_ood_points`. The
-verifier rejects an obligation $j \in J_F$ unless all of the following hold
-(`UnsupportedObligation`):
+verifier rejects an obligation $j \in J_F$ unless these functions return
+numbers and all of the following hold (`UnsupportedObligation`):
 
 - $L^\mathsf{k} \cap D = \emptyset$;
 - $B/\mathsf{k} \leqslant d_y$;
@@ -166,8 +194,7 @@ if no component is doomed. Each component is defined as follows.
 After $\xi$, a partial transcript is not doomed if $y'$ agrees with
 $\mathsf{RS}[D, d_y]$ on at least $(1 - \delta) \vert D \vert$ points and the
 claimed values satisfy the quotient equation. From there on, the state function
-is that of the low-degree test, in the chapter on Soundness for FRI and in the
-chapter on STIR Soundness for STIR, with $y'$ in place of $y$.
+is that of the chapter on STIR Soundness, with $y'$ in place of $y$.
 
 Each condition depends only on the messages before its challenge and on the
 challenge, so the prover's messages do not change the state. A false claim
@@ -231,7 +258,7 @@ So
 
 $$ \varepsilon_{\mathsf{fold},j} := \frac{1}{\vert \mathbb{E} \vert} + \mathrm{err}^\star(B, \rho_j, \delta_j, B - d_j + m_j + 1) + \mathrm{err}^\star(B/\mathsf{k}, \rho_j, \delta_j, \mathsf{k}) . $$
 
-Since $B - d_j + m_j < \mathsf{k}$, both curves have fewer than $\mathsf{k}$
+Since $B - d_j + m_j < \mathsf{k}$, neither curve has more than $\mathsf{k}$
 words.
 
 **Out-of-domain points.** The argument of section
@@ -285,8 +312,7 @@ before the low-degree test starts, and that the verifier computes its value at
 each first-round query exactly. Both hold for $y'$: the verifier computes
 $y'(x)$ from authenticated values, and the formula of each $w_b$ at $x$ uses
 only values at $x$ and challenges sampled before $\xi$. So the errors of the
-low-degree test in the chapters on Soundness and on STIR Soundness hold with $y'$
-in place of $y$.
+chapter on STIR Soundness hold with $y'$ in place of $y$.
 
 ## Knowledge Soundness
 
@@ -296,16 +322,21 @@ decodes the quotient word $q_j$ in the code $\mathsf{RS}[L_j, d_j - m_j]$ at
 radius $\delta_j$ with the Guruswami–Sudan algorithm. If the list is not empty,
 it takes any member $Q$ and outputs the witness $P_j := A_j + Z_j Q$. In the
 proven regime, $\delta_j$ lies below the Johnson radius of that code, whose rate
-is at most $\rho_j$, so the step runs in polynomial time. In the conjectured
-regime, it needs the decoder that the note of that section assumes.
+is at most $\rho$ for a direct obligation and at most $\rho_j$ for the others,
+so the step runs in polynomial time. In the conjectured regime, it needs the
+decoder that the note of that section assumes. The step uses no randomness.
 
 By the lemma on quotients, this step finds a witness of $\mathsf{C}_j$ if and
 only if $\mathsf{C}_j$ holds at radius $\delta_j$, that is, if and only if the
-component of $\mathsf{C}_j$ starts not doomed. It uses no randomness. So a
-component of an obligation that starts doomed does so for every claim, as the
-knowledge variant requires, and the errors above bound its transitions whether
-or not the extractor succeeds. The knowledge error and the soundness error are
-again equal.
+component of $\mathsf{C}_j$ starts not doomed. The empty transcript is doomed
+for every claim, because the component of the claim without obligations is,
+by the chapter on Soundness. Round 1 can lift the doom of the transcript only
+if every component of an obligation is not doomed, that is, only if every
+obligation holds; then the new step succeeds, and the extractor fails only if
+its other steps do, which the chapter on Soundness bounds. In each obligation
+round, the doom of a component of an obligation is lifted with at most the
+probability bounded above, whether or not the extractor succeeds. So the
+knowledge error is at most the bound of the next section.
 
 ## The Knowledge Error
 
@@ -313,8 +344,7 @@ The knowledge error of the IOP for a claim with obligations is at most
 
 $$ \varepsilon_\mathsf{IOP} + \varepsilon_D + \sum_{j \in J_F} \left( \varepsilon_{\mathsf{fold},j} + \varepsilon_{\mathsf{out},j} + \varepsilon_{\mathsf{shift},j} \right) + \varepsilon_\xi , $$
 
-with $\varepsilon_\mathsf{IOP}$ of the chapter on Soundness for FRI, or of the
-chapter on STIR Soundness for STIR, and with $\varepsilon_D := 0$ if
+with $\varepsilon_\mathsf{IOP}$ of the chapter on STIR Soundness, and with $\varepsilon_D := 0$ if
 $n_D = 0$. The round-by-round error is the largest of all terms.
 
 The error depends on the obligations. The terms that grow with the degree
@@ -338,7 +368,14 @@ times $\varepsilon_{\mu\nu\gamma}$.
 | The opened values are in the trees of the obligations' functions and of the words $g$. | `ObligationAuthenticationFailure` | `ObligationPlan::verify`, `ObligationCheck::read_openings` | every value of $u_j$ and $g$ the analysis uses |
 | $f_0(x) = y'(x)$ at the point $x$ of each first-round query | `CombinationCodewordMismatch` | `Verifier::verify`, with `ObligationCheck::value` | [Batch](#batch), [Low-Degree Test](#low-degree-test) |
 
+The items of the obligation rounds are decoded and dequeued like all others; the
+first three rows of the table of section
+[Verifier Checks](soundness.md#verifier-checks) of the chapter on Soundness
+cover them.
+
 The verifier does not check whether an out-of-domain point of a fold round is
-bad. If one lies in $D$ and the low-degree test reads $g$ there, or if one
-equals another point of $G$, the verifier panics; a panic does not accept. The
+bad. If one equals another point of $G$, the verifier panics in
+`QuotientBatch::new`, during the fold round; if one lies in $D$ and the
+low-degree test reads $g$ there, it panics in the division by the zerofier. A
+panic does not accept. The
 probability of a bad point is part of $\varepsilon_{\mathsf{out},j}$.
