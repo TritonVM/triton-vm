@@ -61,10 +61,10 @@ impl Obligation {
     }
 
     /// Whether the obligation is well formed: its domain exists and does not
-    /// contain 0, the degree bound `d` satisfies `folding_factor ≤ d ≤ |L|/2`,
-    /// the number `m` of evaluations satisfies `1 ≤ m < d`, and the points are
-    /// distinct and lie outside `L`.
-    pub fn is_well_formed(&self, folding_factor: usize) -> bool {
+    /// contain 0, the degree bound `d` satisfies `d ≤ |L|/2`, the number `m`
+    /// of evaluations satisfies `1 ≤ m < d`, and the points are distinct and
+    /// lie outside `L`.
+    pub fn is_well_formed(&self) -> bool {
         let Some(domain) = self.domain() else {
             return false;
         };
@@ -72,7 +72,6 @@ impl Obligation {
         let len = domain.len();
         let offset_power = self.domain_offset.mod_pow(len as u64);
         self.domain_offset != BFieldElement::new(0)
-            && folding_factor <= d
             && d <= len / 2
             && !self.evaluations.is_empty()
             && self.evaluations.len() < d
@@ -316,8 +315,8 @@ mod tests {
             degree_bound: 8,
             evaluations,
         };
-        assert!(obligation(vec![(x, xfe!(1))]).is_well_formed(8));
-        assert!(!obligation(vec![(x, xfe!(1)), (x, xfe!(1))]).is_well_formed(8));
+        assert!(obligation(vec![(x, xfe!(1))]).is_well_formed());
+        assert!(!obligation(vec![(x, xfe!(1)), (x, xfe!(1))]).is_well_formed());
     }
 
     #[macro_rules_attr::apply(proptest)]
@@ -351,6 +350,21 @@ mod tests {
         };
         let stream_len = Obligation::stream(&vec![dummy; num_obligations]).len();
         let program = copy_input_to_obligations(stream_len);
+        let (witnesses, obligations) =
+            direct_obligations_for(&program, stream_len, stark, num_obligations, num_points);
+        (program, witnesses, obligations)
+    }
+
+    /// The witnesses, with their obligations, of `num_obligations` random
+    /// direct obligations for `program`, which copies its input of length
+    /// `stream_len` to the obligation stream.
+    fn direct_obligations_for(
+        program: &Program,
+        stream_len: usize,
+        stark: Stark,
+        num_obligations: usize,
+        num_points: usize,
+    ) -> (Vec<ObligationWitness>, Vec<Obligation>) {
         let input = PublicInput::new(vec![bfe!(0); stream_len]);
         let (aet, _) = VM::trace_execution(program.clone(), input, [].into()).unwrap();
         let ldt = stark.ldt(aet.padded_height()).unwrap();
@@ -370,7 +384,7 @@ mod tests {
             .iter()
             .map(|w| w.obligation(degree_bound as u32).unwrap())
             .collect();
-        (program, witnesses, obligations)
+        (witnesses, obligations)
     }
 
     #[macro_rules_attr::apply(test)]
@@ -407,20 +421,30 @@ mod tests {
     }
 
     #[macro_rules_attr::apply(test)]
-    fn folded_and_direct_obligations_are_proven_and_verified() {
+    fn obligations_with_and_without_a_round_are_proven_and_verified() {
         let stark = Stark::default();
-        let (_, mut witnesses, mut obligations) = direct_obligations(stark, 1, 2);
-        let log2_len = 14;
-        for (degree_bound, num_points) in [(1 << 13, 4), (3000, 1)] {
-            let witness = witness_on_subgroup(log2_len, degree_bound, num_points);
-            obligations.push(witness.obligation(degree_bound as u32).unwrap());
+        let rounds = [(1 << 9, 4), (300, 1)].map(|(degree_bound, num_points)| {
+            let witness = witness_on_subgroup(12, degree_bound, num_points);
+            let obligation = witness.obligation(degree_bound as u32).unwrap();
+            (witness, obligation)
+        });
+
+        // the shape of the stream, and with it the padded height, does not
+        // depend on the values
+        let mut dummies = vec![
+            rounds[0].1.clone(),
+            rounds[0].1.clone(),
+            rounds[1].1.clone(),
+        ];
+        dummies[0].evaluations.truncate(2);
+        let stream_len = Obligation::stream(&dummies).len();
+        let program = copy_input_to_obligations(stream_len);
+        let (mut witnesses, mut obligations) =
+            direct_obligations_for(&program, stream_len, stark, 1, 2);
+        for (witness, obligation) in rounds {
             witnesses.push(witness);
+            obligations.push(obligation);
         }
-        // ponytail: the longer program could change the padded height and with
-        // it the domain of the low-degree test; the obligation of
-        // `direct_obligations` would then be folded instead, which the test
-        // also accepts
-        let program = copy_input_to_obligations(Obligation::stream(&obligations).len());
         let input = PublicInput::new(Obligation::stream(&obligations));
         let non_determinism = NonDeterminism::default().with_obligations(witnesses);
         let (_, claim, proof) = crate::prove_program(program, input, non_determinism).unwrap();
