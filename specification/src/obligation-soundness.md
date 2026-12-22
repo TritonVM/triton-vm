@@ -268,7 +268,8 @@ So
 $$ \varepsilon_{\mathsf{fold},j} := \frac{1}{\vert \mathbb{E} \vert} + \mathrm{err}^\star(B, \rho_j, \delta_j, B - d_j + m_j + 1) + \mathrm{err}^\star(B/\mathsf{k}, \rho_j, \delta_j, \mathsf{k}) . $$
 
 Since $B - d_j + m_j < \mathsf{k}$, neither curve has more than $\mathsf{k}$
-words.
+words, so this term stays small, unlike the degree corrections of the next
+paragraphs.
 
 **Out-of-domain points.** The argument of section
 [Out-of-Domain Rounds](stir-soundness.md#out-of-domain-rounds) of the chapter on
@@ -340,8 +341,8 @@ obligations: an efficient decoder up to the Elias radius for every code
 $\mathsf{RS}[L_j, d_j - m_j]$. The step uses no randomness.
 
 By the lemma on quotients, this step finds a witness of $\mathsf{C}_j$ if and
-only if $\mathsf{C}_j$ holds at radius $\delta_j$, that is, if and only if the
-component of $\mathsf{C}_j$ starts not doomed. The empty transcript is doomed
+only if $\mathsf{C}_j$ holds at radius $\delta_j$. So it succeeds for every
+obligation if and only if every component of obligations starts not doomed. The empty transcript is doomed
 for every claim, because the component of the claim without obligations is,
 by the chapter on Soundness. Round 1 can lift the doom of the transcript only
 if every component of an obligation is not doomed, that is, only if every
@@ -373,7 +374,8 @@ The error depends on the obligations. The terms that grow with the degree
 correction are $(d_y - d_j + m_j) \varepsilon_\mathsf{fw}$ for a direct
 obligation and $(d_y - B/\mathsf{k} + t + \mathsf{s}) \varepsilon_\mathsf{fw}$
 for a fold round. For comparison, round 4 contributes
-$\varepsilon_{\mu\nu\gamma} = (\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} + 2 + k) \varepsilon_\mathsf{fw}$.
+$\varepsilon_{\mu\nu\gamma} = (\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} + 6) \varepsilon_\mathsf{fw}$,
+by the chapter on Soundness, with its 4 quotient segments.
 A direct obligation about a word of degree bound $d_y + m$ needs no
 correction. A fold round always needs more than $d_y - B/\mathsf{k}$ terms. For an
 obligation on a domain as long as $D$, $B \leqslant \vert L \vert / 2 = 2 d_y$, so
