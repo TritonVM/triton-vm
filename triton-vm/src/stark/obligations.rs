@@ -5,7 +5,8 @@
 //! test and its quotient's degree bound fits under the degree bound `d_y` of
 //! the DEEP word (see [`Obligation::is_direct`]). The direct obligations are
 //! batched into one word `h_D` on `D`. Each other obligation has a round of
-//! its own: its quotient is the word `f` on its domain `L`, the prover commits
+//! its own: the combination of its columns' quotients with the powers of a
+//! challenge `τ` is the word `f` on its domain `L`, the prover commits
 //! to the evaluation `g` on `D` of the polynomial of `f`, and the verifier
 //! checks `g` against `f` at out-of-domain points and at queried points of
 //! `L`. The round's word `h_G` on `D` is the degree-corrected quotient of
@@ -14,6 +15,7 @@
 
 use itertools::Itertools;
 use num_traits::ConstOne;
+use num_traits::ConstZero;
 use rayon::prelude::*;
 use twenty_first::prelude::*;
 
@@ -215,9 +217,9 @@ impl ObligationPlan {
         let mut openings = vec![];
 
         if !self.direct.is_empty() {
-            let [theta, psi] = proof_stream.sample_scalars(2).try_into().unwrap();
+            let challenges = proof_stream.sample_scalars(3).try_into().unwrap();
             let members = self.direct.iter().map(|&j| &obligations[j]);
-            let batch = QuotientBatch::new(members, theta, psi, self.degree_bound);
+            let batch = QuotientBatch::new(members, challenges, self.degree_bound);
             let codewords = self.direct.iter().map(|&j| &commitments[j].0).collect_vec();
             words.push(self.word_on_ldt_domain(&batch, &codewords));
             for &j in &self.direct {
@@ -227,9 +229,10 @@ impl ObligationPlan {
         }
 
         for group in &self.groups {
-            let [theta, psi] = proof_stream.sample_scalars(2).try_into().unwrap();
+            let tau = proof_stream.sample_scalars(1)[0];
             let members = group.members.iter().map(|&j| &obligations[j]);
-            let batch = QuotientBatch::new(members, theta, psi, group.quotient_degree_bound);
+            let challenges = [XFieldElement::ONE, XFieldElement::ZERO, tau];
+            let batch = QuotientBatch::new(members, challenges, group.quotient_degree_bound);
             let polynomials = group.members.iter().map(|&j| &commitments[j].2);
             let combination = batch.polynomial(polynomials);
             let codeword = vec![self.ldt_domain.par_evaluate(&combination)];
@@ -326,12 +329,12 @@ impl ObligationPlan {
             points: points.into_iter().collect(),
             values: values.into_iter().collect(),
         };
-        QuotientBatch::new(
-            [&word],
+        let challenges = [
             XFieldElement::ONE,
             degree_correction_randomness,
-            self.degree_bound,
-        )
+            XFieldElement::ZERO,
+        ];
+        QuotientBatch::new([&word], challenges, self.degree_bound)
     }
 
     /// The distinct queried indices into `L`, in order of first occurrence.
@@ -423,17 +426,18 @@ impl ObligationPlan {
         let mut round_openings = vec![];
 
         if !self.direct.is_empty() {
-            let [theta, psi] = proof_stream.sample_scalars(2).try_into().unwrap();
+            let challenges = proof_stream.sample_scalars(3).try_into().unwrap();
             let members = self.direct.iter().map(|&j| &obligations[j]);
-            let batch = QuotientBatch::new(members, theta, psi, self.degree_bound);
+            let batch = QuotientBatch::new(members, challenges, self.degree_bound);
             let roots = self.direct.iter().map(|&j| obligations[j].root).collect();
             words.push((batch, roots));
         }
 
         for group in &self.groups {
-            let [theta, psi] = proof_stream.sample_scalars(2).try_into().unwrap();
+            let tau = proof_stream.sample_scalars(1)[0];
             let members = group.members.iter().map(|&j| &obligations[j]);
-            let batch = QuotientBatch::new(members, theta, psi, group.quotient_degree_bound);
+            let challenges = [XFieldElement::ONE, XFieldElement::ZERO, tau];
+            let batch = QuotientBatch::new(members, challenges, group.quotient_degree_bound);
             let root = proof_stream.dequeue()?.try_into_merkle_root()?;
 
             let ood_points = proof_stream.sample_scalars(group.num_ood_points);

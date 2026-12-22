@@ -144,17 +144,17 @@ pub(crate) fn row(columns: &[Vec<XFieldElement>], i: usize) -> Vec<XFieldElement
 
 /// A batch of obligations' quotients, as prover and verifier both compute it.
 ///
-/// For each obligation `j` about the tuple `u_j` of width `c_j`, the quotient
-/// `q_j = Σ_l θ^l·(u_{j,l} - Ans_{j,l}) / Z_j` has degree less than `d_j - m_j`
+/// For each obligation `j` about the tuple `u_j`, the quotient
+/// `q_j = Σ_l τ^l·(u_{j,l} - Ans_{j,l}) / Z_j` has degree less than `d_j - m_j`
 /// if the obligation holds. Degree correction with randomness `ψ` raises the
-/// bound to a common bound. The batch is `Σ_j θ^(1 + s_j)·q_j`, corrected,
-/// with `s_j = c_0 + … + c_{j-1}`: column `l` of obligation `j` has weight
-/// `θ^(1 + s_j + l)`, and no two columns have the same weight.
+/// bound to a common bound. The batch is the sum of the corrected quotients,
+/// weighted with `θ, θ², …`.
 #[derive(Debug, Clone)]
 pub(crate) struct QuotientBatch {
     obligations: Vec<QuotientMember>,
     theta: XFieldElement,
     psi: XFieldElement,
+    tau: XFieldElement,
     degree_bound: usize,
 }
 
@@ -168,8 +168,7 @@ struct QuotientMember {
 impl QuotientBatch {
     pub(crate) fn new<'a>(
         obligations: impl IntoIterator<Item = &'a Obligation>,
-        theta: XFieldElement,
-        psi: XFieldElement,
+        [theta, psi, tau]: [XFieldElement; 3],
         degree_bound: usize,
     ) -> Self {
         let obligations = obligations
@@ -189,6 +188,7 @@ impl QuotientBatch {
             obligations,
             theta,
             psi,
+            tau,
             degree_bound,
         }
     }
@@ -207,14 +207,16 @@ impl QuotientBatch {
         let mut weight = XFieldElement::ONE;
         let mut sum = Polynomial::new(vec![]);
         for (member, columns) in self.obligations.iter().zip(polynomials) {
+            weight *= self.theta;
             let mut combination = Polynomial::new(vec![]);
+            let mut tau_power = XFieldElement::ONE;
             for (answer, polynomial) in member.answers.iter().zip_eq(columns) {
-                weight *= self.theta;
-                combination += (polynomial.clone() - answer.clone()).scalar_mul(weight);
+                combination += (polynomial.clone() - answer.clone()).scalar_mul(tau_power);
+                tau_power *= self.tau;
             }
             let (quotient, _) = combination.divide(&member.zerofier);
             let num_points = usize::try_from(member.num_correction_terms).unwrap();
-            sum += Stir::degree_correct(&quotient, self.psi, num_points);
+            sum += Stir::degree_correct(&quotient, self.psi, num_points).scalar_mul(weight);
         }
         sum
     }
@@ -233,10 +235,12 @@ impl QuotientBatch {
         let mut sum = XFieldElement::ZERO;
         let mut function_values = function_values.iter();
         for obligation in &self.obligations {
+            weight *= self.theta;
             let mut combination = XFieldElement::ZERO;
+            let mut tau_power = XFieldElement::ONE;
             for (answer, &u) in obligation.answers.iter().zip(&mut function_values) {
-                weight *= self.theta;
-                combination += weight * (u - answer.evaluate_in_same_field(x));
+                combination += tau_power * (u - answer.evaluate_in_same_field(x));
+                tau_power *= self.tau;
             }
             let quotient = combination / obligation.zerofier.evaluate_in_same_field(x);
             let geometric_sum = if psi_x == XFieldElement::ONE {
@@ -245,7 +249,7 @@ impl QuotientBatch {
                 (XFieldElement::ONE - psi_x.mod_pow_u64(obligation.num_correction_terms + 1))
                     / (XFieldElement::ONE - psi_x)
             };
-            sum += geometric_sum * quotient;
+            sum += weight * geometric_sum * quotient;
         }
         sum
     }
