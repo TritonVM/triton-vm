@@ -98,10 +98,10 @@ impl FoldedGroup {
 impl ObligationPlan {
     /// Classify the obligations and derive the parameters of every folded
     /// group. Fails with the index of an obligation the proof cannot decide:
-    /// one that is not well formed, one of a group whose `L^k` meets `D`, or
-    /// one of a group whose folded degree bound leaves no room for the
-    /// quotient by its out-of-domain points and queries, and one of a group
-    /// whose quotient's degree bound exceeds that of the DEEP word.
+    /// one that is not well formed, or one of a group whose `L^k` meets `D`,
+    /// whose folded degree bound exceeds that of the DEEP word, or whose
+    /// folded degree bound leaves no room for the quotient by its
+    /// out-of-domain points and queries.
     pub(super) fn new(
         stark: &Stark,
         obligations: &[Obligation],
@@ -141,8 +141,11 @@ impl ObligationPlan {
             if !Self::folded_domain_is_disjoint(group.domain, ldt_domain, folding_factor) {
                 return Err(unsupported);
             }
+            // With `B/k ≤ d_y`, the folded word is a codeword of a subcode of
+            // the code of the DEEP word, so that the radius and the list size
+            // of that code apply to it.
             let folded_degree_bound = group.folded_degree_bound(folding_factor);
-            if folded_degree_bound > ldt_domain.len() {
+            if folded_degree_bound > degree_bound {
                 return Err(unsupported);
             }
             let log2_expansion = (group.domain.len() / group.quotient_degree_bound).ilog2();
@@ -156,14 +159,11 @@ impl ObligationPlan {
                     log2_folded_expansion as usize,
                 )
                 .map_err(|_| unsupported)?;
-            // The quotient set has between `num_ood_points + 1` and
-            // `num_quotient_points` points, as queries may repeat. Its
-            // quotient's degree bound must be positive for the most points,
-            // and at most `degree_bound` for the fewest.
+            // The quotient set has at most `num_quotient_points` points; its
+            // quotient's degree bound must stay positive.
             let num_quotient_points = group.num_queries + group.num_ood_points;
             if group.num_queries > group.folded_domain_len(folding_factor)
                 || num_quotient_points >= folded_degree_bound
-                || folded_degree_bound - (group.num_ood_points + 1) > degree_bound
             {
                 return Err(unsupported);
             }
@@ -704,8 +704,8 @@ mod tests {
     }
 
     /// An obligation whose folded word's quotient has degree bound at most that
-    /// of the DEEP word if all queries are distinct, but not if they all
-    /// coincide.
+    /// of the DEEP word if all queries are distinct, but whose folded word does
+    /// not.
     #[macro_rules_attr::apply(test)]
     fn obligation_whose_quotient_may_exceed_the_deep_degree_bound_is_unsupported() {
         let stark = Stark::default();
