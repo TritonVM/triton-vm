@@ -29,7 +29,8 @@ pub const MAX_LOG2_DOMAIN_LENGTH: u32 = 32;
 /// [`degree_bound`][d] with `P(x) = v` for every pair `(x, v)` of
 /// [`evaluations`][e]. The domain `L` is the coset of the subgroup of order
 /// `2^log2_domain_length` with offset [`domain_offset`][o]. Leaf `r` of the
-/// Merkle tree is the [`Tip5`] hash of the coefficients of `u(o · ω^r)`.
+/// Merkle tree is `u(o · ω^r)` itself: its three coefficients followed by two
+/// zeros, see [`Obligation::leaf`].
 ///
 /// [root]: Self::root
 /// [d]: Self::degree_bound
@@ -108,9 +109,13 @@ impl Obligation {
         self.domain() == Some(ldt_domain) && quotient_degree_bound <= degree_bound
     }
 
-    /// The leaf of the Merkle tree for the value `value`.
+    /// The leaf of the Merkle tree for the value `value`: the value itself,
+    /// padded with zeros. The map is injective, so the root binds the values
+    /// as well as hashed leaves would, and verifying an opening touches no
+    /// sponge.
     pub fn leaf(value: XFieldElement) -> Digest {
-        Tip5::hash_varlen(&value.coefficients)
+        let [c0, c1, c2] = value.coefficients;
+        Digest::new([c0, c1, c2, BFieldElement::new(0), BFieldElement::new(0)])
     }
 }
 

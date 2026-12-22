@@ -166,6 +166,7 @@ pub use ldt_choice::LdtChoice;
 // The derived implementations mention the deprecated variant `Fri`.
 #[allow(deprecated)]
 mod obligations;
+pub use obligations::ObligationCheck;
 
 mod ldt_choice {
     use arbitrary::Arbitrary;
@@ -2085,12 +2086,11 @@ impl Verifier {
         profiler!(stop "sum out-of-domain values");
 
         profiler!(start "obligations");
-        let obligation_check = if claim.obligations.is_empty() {
-            None
-        } else {
-            let plan = ObligationPlan::new(&self.parameters, &claim.obligations, &*ldt)?;
-            Some((plan.verify(&claim.obligations, &mut proof_stream)?, plan))
-        };
+        let obligation_check = self.parameters.verify_obligation_rounds(
+            &claim.obligations,
+            &mut proof_stream,
+            &*ldt,
+        )?;
         profiler!(stop "obligations");
 
         // verify low degree of combination polynomial
@@ -2198,11 +2198,11 @@ impl Verifier {
         profiler!(start "Merkle verify (obligations)" ("hash"));
         let obligation_values = match &obligation_check {
             None => vec![],
-            Some((check, plan)) => check.read_openings(
-                &mut proof_stream,
-                revealed_current_row_indices,
-                plan.ldt_domain_height(),
-            )?,
+            Some(check) => {
+                check
+                    .read_openings(&mut proof_stream, revealed_current_row_indices)?
+                    .0
+            }
         };
         profiler!(stop "Merkle verify (obligations)");
         profiler!(stop "check leafs");
@@ -2284,7 +2284,7 @@ impl Verifier {
             ];
             let deep_value_components = Array1::from(deep_value_components.to_vec());
             let mut expected_value = weights.deep.dot(&deep_value_components);
-            if let Some((check, _)) = &obligation_check {
+            if let Some(check) = &obligation_check {
                 expected_value += check.value(current_ldt_domain_value, &obligation_values[query]);
             }
             if revealed_value != expected_value {

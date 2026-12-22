@@ -4,9 +4,9 @@
 //! An obligation is *direct* if its domain is the domain `D` of the low-degree
 //! test and its quotient's degree bound fits under the degree bound `d_y` of
 //! the DEEP word (see [`Obligation::is_direct`]). The direct obligations are
-//! batched into one word `h_D` on `D`. The other obligations are grouped by
-//! domain `L`, and each group gets one round of STIR: its quotients are
-//! combined into a word `f` on `L`, the prover commits to the evaluation `g`
+//! batched into one word `h_D` on `D`. Each other obligation forms a group of
+//! its own, with one round of STIR: its quotient is the word `f` on its
+//! domain `L`, the prover commits to the evaluation `g`
 //! on `D` of the folded polynomial, and the verifier checks `g` against `f`
 //! at out-of-domain points and at queried points of `L^k`. The group's word
 //! `h_G` on `D` is the degree-corrected quotient of `g`. The low-degree test
@@ -30,7 +30,10 @@ use crate::proof_item::ProofItem;
 use crate::proof_stream::ProofStream;
 use crate::stark::Stark;
 
-/// A group of obligations that are not direct and share a domain `L`.
+/// A group of obligations that are not direct. Each such obligation forms a
+/// group of its own, with one fold round.
+// ponytail: one member per group; group the obligations of a domain if
+// several obligations on one domain become common.
 #[derive(Debug, Clone)]
 pub(super) struct FoldedGroup {
     /// The domain `L` of the group.
@@ -107,13 +110,7 @@ impl ObligationPlan {
         let ldt_domain = ldt.initial_domain();
         let degree_bound = stark.ldt_degree_bound(ldt);
         let folding_factor = 1 << stark.log2_stir_folding_factor;
-        let stir_parameters = StirParameters {
-            security_level: stark.security_level,
-            soundness: stark.soundness,
-            log2_folding_factor: stark.log2_stir_folding_factor,
-            log2_initial_expansion_factor: stark.log2_ldt_expansion_factor,
-            log2_high_degree_bound: 0,
-        };
+        let stir_parameters = stark.obligation_stir_parameters();
 
         let mut direct = vec![];
         let mut groups: Vec<FoldedGroup> = vec![];
@@ -128,20 +125,13 @@ impl ObligationPlan {
             let domain = obligation.domain().ok_or(PlanError::Malformed(j))?;
             let quotient_degree_bound =
                 obligation.degree_bound as usize - obligation.evaluations.len();
-            match groups.iter_mut().find(|g| g.domain == domain) {
-                Some(group) => {
-                    group.members.push(j);
-                    group.quotient_degree_bound =
-                        group.quotient_degree_bound.max(quotient_degree_bound);
-                }
-                None => groups.push(FoldedGroup {
-                    domain,
-                    members: vec![j],
-                    quotient_degree_bound,
-                    num_queries: 0,
-                    num_ood_points: 0,
-                }),
-            }
+            groups.push(FoldedGroup {
+                domain,
+                members: vec![j],
+                quotient_degree_bound,
+                num_queries: 0,
+                num_ood_points: 0,
+            });
         }
 
         for group in &mut groups {
@@ -152,6 +142,9 @@ impl ObligationPlan {
                 return Err(unsupported);
             }
             let folded_degree_bound = group.folded_degree_bound(folding_factor);
+            if folded_degree_bound > ldt_domain.len() {
+                return Err(unsupported);
+            }
             let log2_expansion = (group.domain.len() / group.quotient_degree_bound).ilog2();
             let log2_folded_expansion = (ldt_domain.len() / folded_degree_bound).ilog2();
             group.num_queries = stir_parameters
@@ -371,7 +364,7 @@ impl ObligationPlan {
         )
     }
 
-    /// The distinct queried indices into `L^k`, in ascending order.
+    /// The distinct queried indices into `L^k`, in order of first occurrence.
     fn sample_queries(
         proof_stream: &mut ProofStream,
         group: &FoldedGroup,
@@ -381,8 +374,7 @@ impl ObligationPlan {
         proof_stream
             .sample_indices(upper_bound, group.num_queries)
             .into_iter()
-            .sorted()
-            .dedup()
+            .unique()
             .collect()
     }
 }
@@ -391,10 +383,68 @@ impl ObligationPlan {
 /// `Σ_b ξ^(b+1)·h_b` at a point of `D` from the openings of the committed
 /// words there.
 #[derive(Debug, Clone)]
-pub(super) struct ObligationCheck {
+pub struct ObligationCheck {
     /// For each word `h_b`: its batch, the roots of the words it is computed
     /// from, and its weight `ξ^(b+1)`.
     words: Vec<(QuotientBatch, Vec<Digest>, XFieldElement)>,
+
+    /// The openings that the fold rounds authenticated, in order.
+    fold_openings: Vec<MerkleTreeInclusionProof>,
+
+    /// The height of the Merkle trees of the committed words, all on `D`.
+    tree_height: u32,
+}
+
+impl Stark {
+    /// The number of queries of the fold round of an obligation whose domain
+    /// `L` and quotient degree bound `B` satisfy `log2(|L|/B) =
+    /// log2_expansion`, or `None` if there is no such number.
+    pub fn obligation_num_queries(&self, log2_expansion: usize) -> Option<usize> {
+        self.obligation_stir_parameters()
+            .num_in_domain_queries(log2_expansion)
+            .ok()
+    }
+
+    /// The number of out-of-domain points of the fold round of an obligation
+    /// whose folded polynomial has degree bound `b` with
+    /// `log2_folded_degree = ⌈log2 b⌉` and `log2_folded_expansion =
+    /// ⌊log2(|D|/b)⌋`, or `None` if there is no such number.
+    pub fn obligation_num_ood_points(
+        &self,
+        log2_folded_degree: u32,
+        log2_folded_expansion: usize,
+    ) -> Option<usize> {
+        self.obligation_stir_parameters()
+            .num_ood_queries(log2_folded_degree, log2_folded_expansion)
+            .ok()
+    }
+
+    fn obligation_stir_parameters(&self) -> StirParameters {
+        StirParameters {
+            security_level: self.security_level,
+            soundness: self.soundness,
+            log2_folding_factor: self.log2_stir_folding_factor,
+            log2_initial_expansion_factor: self.log2_ldt_expansion_factor,
+            log2_high_degree_bound: 0,
+        }
+    }
+
+    /// Run the verifier's obligation rounds on `proof_stream`, which must be
+    /// right before them, or return `None` if there are no obligations. Lets
+    /// tasm-lib find the openings whose authentication paths its verifier
+    /// reads nondeterministically.
+    pub fn verify_obligation_rounds(
+        &self,
+        obligations: &[Obligation],
+        proof_stream: &mut ProofStream,
+        ldt: &dyn LowDegreeTest,
+    ) -> Result<Option<ObligationCheck>, VerificationError> {
+        if obligations.is_empty() {
+            return Ok(None);
+        }
+        let plan = ObligationPlan::new(self, obligations, ldt)?;
+        plan.verify(obligations, proof_stream).map(Some)
+    }
 }
 
 impl ObligationPlan {
@@ -406,6 +456,7 @@ impl ObligationPlan {
     ) -> Result<ObligationCheck, VerificationError> {
         let k = self.folding_factor;
         let mut words = vec![];
+        let mut fold_openings = vec![];
 
         if !self.direct.is_empty() {
             let [theta, psi] = proof_stream.sample_scalars(2).try_into().unwrap();
@@ -448,9 +499,10 @@ impl ObligationPlan {
                         .collect(),
                     authentication_structure,
                 };
-                if !inclusion_proof.verify(obligations[j].root) {
+                if !inclusion_proof.clone().verify(obligations[j].root) {
                     return Err(VerificationError::ObligationAuthenticationFailure);
                 }
+                fold_openings.push(inclusion_proof);
                 member_values.push(values);
             }
 
@@ -496,27 +548,32 @@ impl ObligationPlan {
                 Some((batch, roots, *weight))
             })
             .collect();
-        Ok(ObligationCheck { words })
-    }
-
-    /// The height of the Merkle trees of the words that the proof opens after
-    /// the low-degree test: all of them are on `D`.
-    pub(super) fn ldt_domain_height(&self) -> u32 {
-        self.ldt_domain.len().ilog2()
+        Ok(ObligationCheck {
+            words,
+            fold_openings,
+            tree_height: self.ldt_domain.len().ilog2(),
+        })
     }
 }
 
 impl ObligationCheck {
+    /// The openings that the fold rounds authenticated, in order.
+    pub fn fold_openings(&self) -> &[MerkleTreeInclusionProof] {
+        &self.fold_openings
+    }
+
     /// Read the openings of the committed words at the first-round indices
     /// `indices` and authenticate them. Returns, for each index, the values in
-    /// the order of [`Self::value`].
-    pub(super) fn read_openings(
+    /// the order of [`Self::value`], and the openings in the order in which it
+    /// authenticated them.
+    pub fn read_openings(
         &self,
         proof_stream: &mut ProofStream,
         indices: &[usize],
-        tree_height: u32,
-    ) -> Result<Vec<Vec<XFieldElement>>, VerificationError> {
+    ) -> Result<(Vec<Vec<XFieldElement>>, Vec<MerkleTreeInclusionProof>), VerificationError> {
+        let tree_height = self.tree_height;
         let mut columns = vec![];
+        let mut openings = vec![];
         for root in self.words.iter().flat_map(|(_, roots, _)| roots) {
             let values = proof_stream.dequeue()?.try_into_obligation_values()?;
             if values.len() != indices.len() {
@@ -534,15 +591,16 @@ impl ObligationCheck {
                     .collect(),
                 authentication_structure,
             };
-            if !inclusion_proof.verify(*root) {
+            if !inclusion_proof.clone().verify(*root) {
                 return Err(VerificationError::ObligationAuthenticationFailure);
             }
+            openings.push(inclusion_proof);
             columns.push(values);
         }
         let rows = (0..indices.len())
             .map(|i| columns.iter().map(|c| c[i]).collect())
             .collect();
-        Ok(rows)
+        Ok((rows, openings))
     }
 
     /// `Σ_b ξ^(b+1)·h_b(x)` from the values `opened` of the committed words at
