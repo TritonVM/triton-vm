@@ -89,6 +89,13 @@ pub struct AlgebraicExecutionTrace {
 
     /// Records how often each entry in the lookup table was looked up.
     pub lookup_table_lookup_multiplicities: [u64; AlgebraicExecutionTrace::LOOKUP_TABLE_HEIGHT],
+
+    /// The stream that the program wrote with instruction `write_pcs`.
+    pub obligation_stream: Vec<BFieldElement>,
+
+    /// The witnesses of the evaluation obligations, from the program's
+    /// [`NonDeterminism`](crate::vm::NonDeterminism).
+    pub obligation_witnesses: Vec<crate::obligation::ObligationWitness>,
 }
 
 /// Remembers, for every 16-bit limb, the index of the limb's entry in
@@ -145,6 +152,8 @@ impl AlgebraicExecutionTrace {
             u32_entries: IndexMap::new(),
             cascade_table_lookup_multiplicities: IndexMap::new(),
             lookup_table_lookup_multiplicities: [0; Self::LOOKUP_TABLE_HEIGHT],
+            obligation_stream: vec![],
+            obligation_witnesses: vec![],
         };
         aet.fill_program_hash_trace();
         aet

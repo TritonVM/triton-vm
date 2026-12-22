@@ -336,8 +336,9 @@ fn an_instruction(s: &str) -> ParseResult<'_, AnInstruction<String>> {
     // Read/write
     let read_io = read_io_instruction();
     let write_io = write_io_instruction();
+    let write_pcs = write_pcs_instruction();
 
-    let read_write = alt((read_io, write_io));
+    let read_write = alt((read_io, write_io, write_pcs));
 
     // Many-in-One
     let merkle_step = instruction("merkle_step", AnInstruction::MerkleStep);
@@ -511,6 +512,14 @@ fn write_io_instruction() -> impl Fn(&str) -> ParseResult<AnInstruction<String>>
         let (s, _) = token1("write_io")(s)?;
         let (s, arg) = cut(number_of_words).parse(s)?;
         Ok((s, AnInstruction::WriteIo(arg)))
+    }
+}
+
+fn write_pcs_instruction() -> impl Fn(&str) -> ParseResult<AnInstruction<String>> {
+    move |s: &str| {
+        let (s, _) = token1("write_pcs")(s)?;
+        let (s, arg) = cut(number_of_words).parse(s)?;
+        Ok((s, AnInstruction::WritePcs(arg)))
     }
 }
 

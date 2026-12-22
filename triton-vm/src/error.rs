@@ -165,6 +165,12 @@ pub enum ProvingError {
     #[error("claimed public output does not match actual public output")]
     PublicOutputMismatch,
 
+    #[error("claimed obligations do not match the obligation stream the program wrote")]
+    ObligationStreamMismatch,
+
+    #[error("the witness of obligation {0} does not discharge it")]
+    ObligationWitnessMismatch(usize),
+
     #[error("expected row of length {expected_len} but got {actual_len}")]
     TableRowConversionError {
         expected_len: usize,

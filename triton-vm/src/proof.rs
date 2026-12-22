@@ -6,6 +6,7 @@ use serde::Serialize;
 use twenty_first::prelude::*;
 
 use crate::error::ProofStreamError;
+use crate::obligation::Obligation;
 use crate::proof_stream::ProofStream;
 
 /// A version tag for the combination of Triton VM's
@@ -85,6 +86,10 @@ pub struct Claim {
 
     /// The public output of the computation.
     pub output: Vec<BFieldElement>,
+
+    /// The evaluation obligations the program wrote with instruction
+    /// `write_pcs`. The proof decides them.
+    pub obligations: Vec<Obligation>,
 }
 
 impl Claim {
@@ -98,6 +103,7 @@ impl Claim {
             version: CURRENT_VERSION,
             input: vec![],
             output: vec![],
+            obligations: vec![],
         }
     }
 
@@ -115,6 +121,12 @@ impl Claim {
     #[must_use]
     pub fn with_output(mut self, output: Vec<BFieldElement>) -> Self {
         self.output = output;
+        self
+    }
+
+    #[must_use]
+    pub fn with_obligations(mut self, obligations: Vec<Obligation>) -> Self {
+        self.obligations = obligations;
         self
     }
 

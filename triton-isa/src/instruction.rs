@@ -76,6 +76,7 @@ pub const ALL_INSTRUCTIONS: [Instruction; Instruction::COUNT] = [
     Instruction::XbMul,
     Instruction::ReadIo(NumberOfWords::N1),
     Instruction::WriteIo(NumberOfWords::N1),
+    Instruction::WritePcs(NumberOfWords::N1),
     Instruction::MerkleStep,
     Instruction::MerkleStepMem,
     Instruction::XxDotStep,
@@ -299,6 +300,7 @@ pub enum AnInstruction<Dest: PartialEq + Default> {
     // Read/write
     ReadIo(NumberOfWords),
     WriteIo(NumberOfWords),
+    WritePcs(NumberOfWords),
 
     // Many-in-One
     MerkleStep,
@@ -357,6 +359,7 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::XbMul => 82,
             AnInstruction::ReadIo(_) => 73,
             AnInstruction::WriteIo(_) => 19,
+            AnInstruction::WritePcs(_) => 27,
             AnInstruction::MerkleStep => 36,
             AnInstruction::MerkleStepMem => 44,
             AnInstruction::XxDotStep => 80,
@@ -410,6 +413,7 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::XbMul => "xb_mul",
             AnInstruction::ReadIo(_) => "read_io",
             AnInstruction::WriteIo(_) => "write_io",
+            AnInstruction::WritePcs(_) => "write_pcs",
             AnInstruction::MerkleStep => "merkle_step",
             AnInstruction::MerkleStepMem => "merkle_step_mem",
             AnInstruction::XxDotStep => "xx_dot_step",
@@ -433,7 +437,7 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::Call(_) => 2,
             AnInstruction::ReadMem(_) | AnInstruction::WriteMem(_) => 2,
             AnInstruction::AddI(_) => 2,
-            AnInstruction::ReadIo(_) | AnInstruction::WriteIo(_) => 2,
+            AnInstruction::ReadIo(_) | AnInstruction::WriteIo(_) | AnInstruction::WritePcs(_) => 2,
             _ => 1,
         }
     }
@@ -491,6 +495,7 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::XbMul => AnInstruction::XbMul,
             AnInstruction::ReadIo(x) => AnInstruction::ReadIo(*x),
             AnInstruction::WriteIo(x) => AnInstruction::WriteIo(*x),
+            AnInstruction::WritePcs(x) => AnInstruction::WritePcs(*x),
             AnInstruction::MerkleStep => AnInstruction::MerkleStep,
             AnInstruction::MerkleStepMem => AnInstruction::MerkleStepMem,
             AnInstruction::XxDotStep => AnInstruction::XxDotStep,
@@ -544,6 +549,7 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::XbMul => -1,
             AnInstruction::ReadIo(n) => n.num_words() as i32,
             AnInstruction::WriteIo(n) => -(n.num_words() as i32),
+            AnInstruction::WritePcs(n) => -(n.num_words() as i32),
             AnInstruction::MerkleStep => 0,
             AnInstruction::MerkleStepMem => 0,
             AnInstruction::XxDotStep => 0,
@@ -589,6 +595,7 @@ impl<Dest: Display + PartialEq + Default> Display for AnInstruction<Dest> {
             AnInstruction::AddI(arg) => write!(f, " {arg}"),
             AnInstruction::ReadIo(arg) => write!(f, " {arg}"),
             AnInstruction::WriteIo(arg) => write!(f, " {arg}"),
+            AnInstruction::WritePcs(arg) => write!(f, " {arg}"),
             _ => Ok(()),
         }
     }
@@ -611,6 +618,7 @@ impl Instruction {
             AnInstruction::AddI(arg) => Some(*arg),
             AnInstruction::ReadIo(arg) => Some(arg.into()),
             AnInstruction::WriteIo(arg) => Some(arg.into()),
+            AnInstruction::WritePcs(arg) => Some(arg.into()),
             _ => None,
         }
     }
@@ -637,6 +645,7 @@ impl Instruction {
             AnInstruction::AddI(_) => AnInstruction::AddI(new_arg),
             AnInstruction::ReadIo(_) => AnInstruction::ReadIo(num_words?),
             AnInstruction::WriteIo(_) => AnInstruction::WriteIo(num_words?),
+            AnInstruction::WritePcs(_) => AnInstruction::WritePcs(num_words?),
             _ => return Err(illegal_argument_error()),
         };
 

@@ -145,6 +145,8 @@ pub enum ProcessorMainColumn {
 pub enum ProcessorAuxColumn {
     InputTableEvalArg,
     OutputTableEvalArg,
+    /// The evaluation argument with the obligation stream of `write_pcs`.
+    ObligationStreamEvalArg,
     InstructionLookupClientLogDerivative,
     OpStackTablePermArg,
     RamTablePermArg,

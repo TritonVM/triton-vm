@@ -151,6 +151,8 @@ impl GrandCrossTableArg {
             - processor_aux_row(ProcessorAuxColumn::InputTableEvalArg);
         let processor_to_output = processor_aux_row(ProcessorAuxColumn::OutputTableEvalArg)
             - challenge(ChallengeId::StandardOutputTerminal);
+        let processor_to_obligations = processor_aux_row(ProcessorAuxColumn::ObligationStreamEvalArg)
+            - challenge(ChallengeId::ObligationStreamTerminal);
         let instruction_lookup =
             processor_aux_row(ProcessorAuxColumn::InstructionLookupClientLogDerivative)
                 - program_aux_row(ProgramAuxColumn::InstructionLookupServerLogDerivative);
@@ -198,6 +200,7 @@ impl GrandCrossTableArg {
             program_attestation,
             input_to_processor,
             processor_to_output,
+            processor_to_obligations,
             instruction_lookup,
             processor_to_op_stack,
             processor_to_ram,

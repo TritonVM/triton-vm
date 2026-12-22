@@ -147,6 +147,8 @@ impl AIR for ProcessorTable {
         // standard output
         let running_evaluation_for_standard_output_is_initialized_correctly =
             aux_row(AuxColumn::OutputTableEvalArg) - x_constant(EvalArg::default_initial());
+        let running_evaluation_for_obligation_stream_is_initialized_correctly =
+            aux_row(AuxColumn::ObligationStreamEvalArg) - x_constant(EvalArg::default_initial());
 
         let running_product_for_op_stack_table_is_initialized_correctly =
             aux_row(AuxColumn::OpStackTablePermArg) - x_constant(PermArg::default_initial());
@@ -271,6 +273,7 @@ impl AIR for ProcessorTable {
             running_evaluation_for_standard_input_is_initialized_correctly,
             instruction_lookup_log_derivative_is_initialized_correctly,
             running_evaluation_for_standard_output_is_initialized_correctly,
+            running_evaluation_for_obligation_stream_is_initialized_correctly,
             running_product_for_op_stack_table_is_initialized_correctly,
             running_product_for_ram_table_is_initialized_correctly,
             running_product_for_jump_stack_table_is_initialized_correctly,
@@ -557,6 +560,7 @@ fn instruction_group_no_io(
     vec![
         running_evaluation_for_standard_input_remains_unchanged(circuit_builder),
         running_evaluation_for_standard_output_remains_unchanged(circuit_builder),
+        running_evaluation_for_obligation_stream_remains_unchanged(circuit_builder),
     ]
 }
 
@@ -2036,9 +2040,10 @@ fn instruction_read_io(
         read_any_legal_number_of_words,
         prohibit_any_illegal_number_of_words(circuit_builder),
         instruction_group_no_ram(circuit_builder),
-        vec![running_evaluation_for_standard_output_remains_unchanged(
-            circuit_builder,
-        )],
+        vec![
+            running_evaluation_for_standard_output_remains_unchanged(circuit_builder),
+            running_evaluation_for_obligation_stream_remains_unchanged(circuit_builder),
+        ],
     ]
     .concat()
 }
@@ -2060,9 +2065,35 @@ fn instruction_write_io(
         write_any_of_1_through_5_elements,
         prohibit_any_illegal_number_of_words(circuit_builder),
         instruction_group_no_ram(circuit_builder),
-        vec![running_evaluation_for_standard_input_remains_unchanged(
-            circuit_builder,
-        )],
+        vec![
+            running_evaluation_for_standard_input_remains_unchanged(circuit_builder),
+            running_evaluation_for_obligation_stream_remains_unchanged(circuit_builder),
+        ],
+    ]
+    .concat()
+}
+
+fn instruction_write_pcs(
+    circuit_builder: &ConstraintCircuitBuilder<DualRowIndicator>,
+) -> Vec<ConstraintCircuitMonad<DualRowIndicator>> {
+    let constraint_groups_for_legal_arguments = NumberOfWords::legal_values()
+        .map(|n| shrink_stack_by_n_and_write_n_symbols_to_obligations(circuit_builder, n))
+        .to_vec();
+    let write_any_of_1_through_5_elements = combine_mutually_exclusive_constraint_groups(
+        circuit_builder,
+        constraint_groups_for_legal_arguments,
+    );
+
+    [
+        instruction_group_step_2(circuit_builder),
+        instruction_group_decompose_arg(circuit_builder),
+        write_any_of_1_through_5_elements,
+        prohibit_any_illegal_number_of_words(circuit_builder),
+        instruction_group_no_ram(circuit_builder),
+        vec![
+            running_evaluation_for_standard_input_remains_unchanged(circuit_builder),
+            running_evaluation_for_standard_output_remains_unchanged(circuit_builder),
+        ],
     ]
     .concat()
 }
@@ -2439,6 +2470,7 @@ pub fn transition_constraints_for_instruction(
         Instruction::XbMul => instruction_xb_mul(circuit_builder),
         Instruction::ReadIo(_) => instruction_read_io(circuit_builder),
         Instruction::WriteIo(_) => instruction_write_io(circuit_builder),
+        Instruction::WritePcs(_) => instruction_write_pcs(circuit_builder),
         Instruction::MerkleStep => instruction_merkle_step(circuit_builder),
         Instruction::MerkleStepMem => instruction_merkle_step_mem(circuit_builder),
         Instruction::XxDotStep => instruction_xx_dot_step(circuit_builder),
@@ -2493,6 +2525,16 @@ fn running_evaluation_for_standard_output_remains_unchanged(
     next_aux_row(AuxColumn::OutputTableEvalArg) - curr_aux_row(AuxColumn::OutputTableEvalArg)
 }
 
+fn running_evaluation_for_obligation_stream_remains_unchanged(
+    circuit_builder: &ConstraintCircuitBuilder<DualRowIndicator>,
+) -> ConstraintCircuitMonad<DualRowIndicator> {
+    let curr_aux_row = |col: AuxColumn| circuit_builder.input(CurrentAux(col.master_aux_index()));
+    let next_aux_row = |col: AuxColumn| circuit_builder.input(NextAux(col.master_aux_index()));
+
+    next_aux_row(AuxColumn::ObligationStreamEvalArg)
+        - curr_aux_row(AuxColumn::ObligationStreamEvalArg)
+}
+
 fn grow_stack_by_n_and_read_n_symbols_from_input(
     circuit_builder: &ConstraintCircuitBuilder<DualRowIndicator>,
     n: usize,
@@ -2533,6 +2575,31 @@ fn shrink_stack_by_n_and_write_n_symbols_to_output(
     }
     let running_evaluation_update =
         next_aux_row(AuxColumn::OutputTableEvalArg) - running_evaluation;
+    let conditional_running_evaluation_update =
+        indicator_polynomial(circuit_builder, n) * running_evaluation_update;
+
+    let mut constraints = conditional_constraints_for_shrinking_stack_by(circuit_builder, n);
+    constraints.push(conditional_running_evaluation_update);
+    constraints
+}
+
+fn shrink_stack_by_n_and_write_n_symbols_to_obligations(
+    circuit_builder: &ConstraintCircuitBuilder<DualRowIndicator>,
+    n: usize,
+) -> Vec<ConstraintCircuitMonad<DualRowIndicator>> {
+    let indeterminate = || circuit_builder.challenge(ChallengeId::ObligationStreamIndeterminate);
+    let curr_main_row =
+        |col: MainColumn| circuit_builder.input(CurrentMain(col.master_main_index()));
+    let curr_aux_row = |col: AuxColumn| circuit_builder.input(CurrentAux(col.master_aux_index()));
+    let next_aux_row = |col: AuxColumn| circuit_builder.input(NextAux(col.master_aux_index()));
+
+    let mut running_evaluation = curr_aux_row(AuxColumn::ObligationStreamEvalArg);
+    for i in 0..n {
+        let stack_element = ProcessorTable::op_stack_column_by_index(i);
+        running_evaluation = indeterminate() * running_evaluation + curr_main_row(stack_element);
+    }
+    let running_evaluation_update =
+        next_aux_row(AuxColumn::ObligationStreamEvalArg) - running_evaluation;
     let conditional_running_evaluation_update =
         indicator_polynomial(circuit_builder, n) * running_evaluation_update;
 
