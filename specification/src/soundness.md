@@ -175,6 +175,7 @@ is consistent with the opened rows of the main, auxiliary, and quotient tables.
 For a claim with obligations, obligation rounds follow round 4, and the
 low-degree test runs on a word $y'$ that adds words of the obligations to $y$.
 The chapter on [Obligation Soundness](obligation-soundness.md) describes them.
+It requires STIR; with FRI, the verifier rejects every claim with obligations.
 
 > **Note:** The prover chooses $N$, and the verifier rejects $\log_2 N > 28$.
 > This page reports the error for $N = 2^{28}$, the largest accepted trace
@@ -725,7 +726,7 @@ $$ \varepsilon_{\boldsymbol{\chi}} := \frac{34 N \ell}{\vert \mathbb{E} \vert} .
 > because the verifier does not compare $L$ with $N$. The bound above holds for
 > $L \leqslant 34N$. For larger $L$, replace $34N$ by $L$. Each doubling of $L$
 > beyond $34N$ costs one bit of security. Nothing in the protocol bounds $L$,
-> but the verifier reads the whole public input and output, so $L$ is at most
+> but the verifier reads the whole public input, output and obligation stream, so $L$ is at most
 > what the verifier is willing to process. A verifier that also rejects
 > $L > 34N$ keeps the bound above.
 
@@ -1411,7 +1412,7 @@ page ends at the Johnson radius.
 
 ## Verifier Checks
 
-This section lists every check that the Rust verifier, `Verifier::verify` in `triton-vm/src/stark.rs`, performs on a proof. A *check* is a place where `Verifier::verify` returns an error, either directly or by propagating one with `?`. The error type is `VerificationError`. It is `#[non_exhaustive]` and has 16 variants: `Log2PaddedHeightTooLarge`, which enforces the bound on the padded height, and 15 others. One of the 15, `LdtVerificationError`, stands for the checks of the low-degree test. For FRI, whose verifier is in `triton-vm/src/low_degree_test/fri.rs`, they are listed individually below. For STIR, the chapter on [STIR Soundness](stir-soundness.md) lists them. For each check, the table gives the error it returns, the function that performs it, and the part of this page that relies on it. Functions of the FRI verifier belong to `FriVerifier` in `triton-vm/src/low_degree_test/fri.rs`.
+This section lists every check that the Rust verifier, `Verifier::verify` in `triton-vm/src/stark.rs`, performs on a proof. A *check* is a place where `Verifier::verify` returns an error, either directly or by propagating one with `?`. The error type is `VerificationError`. It is `#[non_exhaustive]` and has 20 variants: `Log2PaddedHeightTooLarge`, which enforces the bound on the padded height; `MalformedObligation`, `UnsupportedObligation`, `IncorrectNumberOfObligationValues` and `ObligationAuthenticationFailure`, which the chapter on [Obligation Soundness](obligation-soundness.md#verifier-checks) lists; and 15 others. One of the 15, `LdtVerificationError`, stands for the checks of the low-degree test. For FRI, whose verifier is in `triton-vm/src/low_degree_test/fri.rs`, they are listed individually below. For STIR, the chapter on [STIR Soundness](stir-soundness.md) lists them. For each check, the table gives the error it returns, the function that performs it, and the part of this page that relies on it. Functions of the FRI verifier belong to `FriVerifier` in `triton-vm/src/low_degree_test/fri.rs`.
 
 | Check | Error | Function | Relied on by |
 | :--- | :--- | :--- | :--- |
@@ -1419,7 +1420,7 @@ This section lists every check that the Rust verifier, `Verifier::verify` in `tr
 | Each item is of the kind the protocol expects next. Rows and segment values are fixed-size arrays, so this also fixes their widths. | `ProofStreamError::UnexpectedItem`, also wrapped in `LdtVerificationError` | `ProofItem::try_into_*` | every round, as above |
 | No item is missing. | `ProofStreamError::EmptyQueue`, also wrapped in `LdtVerificationError` | `ProofStream::dequeue` | every round, as above |
 | $\log_2 N \leqslant 28$ | `Log2PaddedHeightTooLarge` | `Verifier::verify` | [the note on $N$](#the-interactive-oracle-proof); [Query Round](#query-round), where $\vert D \vert \leqslant 2^{31}$ makes the indices uniform; [Concrete Numbers](#concrete-numbers) |
-| The quotient equation holds. The claim enters it through `Challenges::new`, which computes the terminals of the program digest, the public input, and the public output. | `OutOfDomainQuotientValueMismatch` | `Verifier::verify` | [Round 3](#round-3-out-of-domain-point); the [conditions](#conditions) after round 4 |
+| The quotient equation holds. The claim enters it through `Challenges::new`, which computes the terminals of the program digest, the public input, the public output, and the obligation stream. | `OutOfDomainQuotientValueMismatch` | `Verifier::verify` | [Round 3](#round-3-out-of-domain-point); the [conditions](#conditions) after round 4 |
 | The last FRI codeword has $\vert D_R \vert$ entries. | `LdtVerificationError::LastCodewordMismatch` | `initialize` | [Final Round](#final-round) |
 | Each FRI opening reveals $t$ values. | `LdtVerificationError::IncorrectNumberOfRevealedLeaves` | `assert_enough_leaves_were_received` | [Query Round](#query-round): $t$ queries |
 | The opened values $f_0(x)$ and $f_0(-x)$ are in the tree of $f_0$. | `LdtVerificationError::BadMerkleAuthenticationPath` | `authenticate_partial_codeword_a_for_first_round`, `authenticate_partial_codeword_b_for_round` | [Query Round](#query-round); [From IOP to Non-Interactive Proof](#from-iop-to-non-interactive-proof) |
@@ -1430,7 +1431,7 @@ This section lists every check that the Rust verifier, `Verifier::verify` in `tr
 | The last polynomial and the interpolant of the last codeword agree at a random point. | `LdtVerificationError::LastRoundPolynomialEvaluationMismatch` | `assert_last_round_codeword_corresponds_to_low_degree_polynomial` | [Final Round](#final-round): $\varepsilon_\mathsf{last}$ |
 | $t$ rows of the main table, $t$ rows of the auxiliary table, and $t$ rows of the quotient table are opened. | `IncorrectNumberOfMainTableRows`, `IncorrectNumberOfAuxTableRows`, `IncorrectNumberOfQuotientSegmentElements` | `Verifier::verify` | [FRI](#fri): $y$ is checked at every queried position |
 | The opened rows are in the trees of the main, auxiliary, and quotient tables. | `MainCodewordAuthenticationFailure`, `AuxiliaryCodewordAuthenticationFailure`, `QuotientCodewordAuthenticationFailure` | `Verifier::verify`, through `MerkleTreeInclusionProof::verify` | rounds 1 to 3, whose oracles these trees commit to; [From IOP to Non-Interactive Proof](#from-iop-to-non-interactive-proof) |
-| $f_0(x) = y(x)$, where $y(x)$ is computed from the opened rows | `CombinationCodewordMismatch` | `Verifier::verify` | [FRI](#fri) |
+| $f_0(x) = y(x)$, where $y(x)$ is computed from the opened rows; with obligations, $y'(x)$ of the chapter on [Obligation Soundness](obligation-soundness.md) | `CombinationCodewordMismatch` | `Verifier::verify` | [FRI](#fri) |
 
 The following checks are not relied on by this page.
 

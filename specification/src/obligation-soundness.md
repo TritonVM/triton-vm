@@ -12,8 +12,8 @@ it the chapters [Soundness](soundness.md) and
 This page bounds the error when the low-degree test is STIR, the default. The
 implemented FRI verifier tests a larger code than $\mathsf{RS}[D, d_y]$, as the
 chapter on [FRI Soundness](fri-soundness.md) explains, and the argument of
-section [Batch](#batch) does not carry over to it; for FRI with obligations,
-this page gives no bound.
+section [Batch](#batch) does not carry over to it. So, if `Stark::ldt_choice`
+selects FRI, prover and verifier treat every obligation as unsupported.
 
 This page uses the notation of the chapter on [STIR Soundness](stir-soundness.md):
 $\mathsf{RS}[L, d]$, the operators $\mathrm{Fold}$, $\mathrm{Quotient}$ and
@@ -51,6 +51,12 @@ non-interactive proof, the verifier absorbs the claim, obligations included,
 into the Fiat-Shamir sponge before it squeezes the first challenge, and the
 root binds $u$ as the roots of the tables bind theirs, by section
 [From IOP to Non-Interactive Proof](soundness.md#from-iop-to-non-interactive-proof).
+Unlike those roots, the prover chooses the roots of the obligations together
+with the claim, so that sketch applies with the claim counted as part of the
+prover's first message: the extractor of the compiled proof obtains each $u$
+from the queries to the hash function behind its root, as it does for the
+tables, and a root behind which no function lies is found only with the
+probability of a collision.
 
 For a radius $\delta' \in [0, 1)$, the obligation *holds at radius $\delta'$* if
 there is a polynomial $P$ of degree less than $d$ with $P(x_i) = v_i$ for all
@@ -102,7 +108,8 @@ $\delta_j < \min\{1 - \rho_j - 1/\vert L_j \vert, 1 - B^\star(\rho_j)\}$,
 the condition of the STIR paper, Lemma 5.4, and, in the conjectured regime,
 $\delta_j \leqslant r_\mathsf{E}(\rho_j)$, as in the chapter on STIR Soundness.
 The bounds below hold for every such choice. A larger radius makes a weaker
-statement, and its errors are smaller. Above the unique-decoding radius, an
+statement; it lowers the query term $(1 - \delta_j)^t$ but raises the terms
+$\mathrm{err}^\star$. Above the unique-decoding radius, an
 obligation can have several witnesses.
 
 ## The Obligation Rounds
@@ -297,7 +304,8 @@ $$ \varepsilon_{\mathsf{shift},j} := (1 - \delta_j)^t + \left( d_y - \frac{B}{\m
 
 Let the transcript be doomed before $\xi$: $y$ or some $w_b$ is $\delta$-far
 from $\mathsf{RS}[D, d_y]$, or the claimed values violate the quotient equation.
-In the last case, the verifier rejects. Otherwise, if $y'$ is $\delta$-close,
+In the last case, the transcript stays doomed after $\xi$, since the state
+after $\xi$ requires the quotient equation. Otherwise, if $y'$ is $\delta$-close,
 then $y, w_1, \ldots, w_W$ do not agree with codewords on one common set of at
 least $(1 - \delta) \vert D \vert$ points, while their combination with the
 powers of $\xi$ is close. By the assumption on curves, this has probability at
@@ -355,7 +363,8 @@ $\varepsilon_{\mu\nu\gamma} = (\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux
 A direct obligation about a word of degree bound $d_y + m$ needs no
 correction. A fold round always needs nearly $d_y - B/\mathsf{k}$ terms, which
 for an obligation about a word of the same length as $D$ is about
-$(1 - 1/\mathsf{k}) d_y$, so its term is about $d_y / (\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} + 6)$
+$(1 - 1/\mathsf{k}) d_y$, so its term is about
+$(1 - 1/\mathsf{k}) d_y / (\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} + 6)$
 times $\varepsilon_{\mu\nu\gamma}$.
 
 ## Verifier Checks

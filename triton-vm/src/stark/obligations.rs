@@ -28,6 +28,7 @@ use crate::obligation::ObligationWitness;
 use crate::obligation::QuotientBatch;
 use crate::proof_item::ProofItem;
 use crate::proof_stream::ProofStream;
+use crate::stark::LdtChoice;
 use crate::stark::Stark;
 
 /// A group of obligations that are not direct. Each such obligation forms a
@@ -111,6 +112,12 @@ impl ObligationPlan {
         let degree_bound = stark.ldt_degree_bound(ldt);
         let folding_factor = 1 << stark.log2_stir_folding_factor;
         let stir_parameters = stark.obligation_stir_parameters();
+
+        // The bound of the chapter Obligation Soundness holds for STIR only.
+        #[allow(deprecated)]
+        if matches!(stark.ldt_choice, Some(LdtChoice::Fri)) && !obligations.is_empty() {
+            return Err(PlanError::Unsupported(0));
+        }
 
         let mut direct = vec![];
         let mut groups: Vec<FoldedGroup> = vec![];
@@ -735,6 +742,22 @@ mod tests {
             .unwrap();
         assert!(folded - (num_queries + num_ood_points(folded)) <= degree_bound);
 
+        let plan = ObligationPlan::new(&stark, &[obligation], &*ldt);
+        assert!(matches!(plan, Err(PlanError::Unsupported(0))));
+    }
+
+    #[macro_rules_attr::apply(test)]
+    #[allow(deprecated)]
+    fn obligations_with_fri_are_unsupported() {
+        let obligation = Obligation {
+            root: Digest::default(),
+            domain_offset: bfe!(1),
+            log2_domain_length: 4,
+            degree_bound: 8,
+            evaluations: vec![(xfe!([3, 1, 4]), xfe!(1))],
+        };
+        let stark = Stark::default().with_ldt_choice(LdtChoice::Fri);
+        let ldt = stark.ldt(1 << 10).unwrap();
         let plan = ObligationPlan::new(&stark, &[obligation], &*ldt);
         assert!(matches!(plan, Err(PlanError::Unsupported(0))));
     }
