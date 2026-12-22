@@ -59,6 +59,7 @@ For more details, read on below.
 | [`xb_mul`](#xb_mul)                       | Multiply elements from the extension and base field. |
 | [`read_io` + `n`](#read_io--n)            | Read `n` elements from standard input.               |
 | [`write_io` + `n`](#write_io--n)          | Write `n` elements to standard output.               |
+| [`write_pcs` + `n`](#write_pcs--n)        | Write `n` elements to the obligation stream.         |
 | [`merkle_step`](#merkle_step)             | Helps traversing a Merkle tree using secret input.   |
 | [`merkle_step_mem`](#merkle_step_mem)     | Helps traversing a Merkle tree using RAM.            |
 | [`xx_dot_step`](#xx_dot_step)             | Helps computing an extension field dot product.      |
@@ -638,6 +639,24 @@ Reads `n` elements from standard input and pushes them onto the stack.
 
 Pops the top `n` elements from the stack and writes them to standard output.
 1 ⩽ `n` ⩽ 5.
+
+| `n` | old stack     | new stack |
+|:----|:--------------|:----------|
+| 1   | `_ a`         | `_`       |
+| 2   | `_ b a`       | `_`       |
+| 3   | `_ c b a`     | `_`       |
+| 4   | `_ d c b a`   | `_`       |
+| 5   | `_ e d c b a` | `_`       |
+
+### write_pcs + n
+
+**Opcode**: 27
+
+Pops the top `n` elements from the stack and writes them to the obligation
+stream. 1 ⩽ `n` ⩽ 5. The obligation stream of a run must equal the obligation
+stream of the claim: the encoding of the claim's obligations with
+`BFieldCodec`, without its first element. The chapter on
+[Obligation Soundness](obligation-soundness.md) defines obligations.
 
 | `n` | old stack     | new stack |
 |:----|:--------------|:----------|

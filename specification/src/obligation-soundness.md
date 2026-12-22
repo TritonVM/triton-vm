@@ -52,11 +52,12 @@ into the Fiat-Shamir sponge before it squeezes the first challenge, and the
 root binds $u$ as the roots of the tables bind theirs, by section
 [From IOP to Non-Interactive Proof](soundness.md#from-iop-to-non-interactive-proof).
 Unlike those roots, the prover chooses the roots of the obligations together
-with the claim, so that sketch applies with the claim counted as part of the
-prover's first message: the extractor of the compiled proof obtains each $u$
-from the queries to the hash function behind its root, as it does for the
-tables, and a root behind which no function lies is found only with the
-probability of a collision.
+with the claim. No theorem that section cites covers such roots, so this step is
+a sketch: the claim counts as part of the prover's first message, and the
+extractor of the compiled proof reads $u$ at every position whose leaf it finds
+among the prover's queries to the hash function below the root, and sets the
+other positions to 0. A prover that opens one of those other positions inverts
+the hash function.
 
 For a radius $\delta' \in [0, 1)$, the obligation *holds at radius $\delta'$* if
 there is a polynomial $P$ of degree less than $d$ with $P(x_i) = v_i$ for all
@@ -319,7 +320,8 @@ The analysis of the low-degree test uses only that $y$ is a word on $D$ fixed
 before the low-degree test starts, and that the verifier computes its value at
 each first-round query exactly. Both hold for $y'$: the verifier computes
 $y'(x)$ from authenticated values, and the formula of each $w_b$ at $x$ uses
-only values at $x$ and challenges sampled before $\xi$. So the errors of the
+only the values at $x$ of the functions $u_j$ and words $g$, the values
+$\mathsf{Ans}$ of the fold rounds, and challenges, all fixed before $\xi$. So the errors of the
 chapter on STIR Soundness hold with $y'$ in place of $y$.
 
 ## Knowledge Soundness
@@ -353,7 +355,16 @@ The knowledge error of the IOP for a claim with obligations is at most
 $$ \varepsilon_\mathsf{IOP} + \varepsilon_D + \sum_{j \in J_F} \left( \varepsilon_{\mathsf{fold},j} + \varepsilon_{\mathsf{out},j} + \varepsilon_{\mathsf{shift},j} \right) + \varepsilon_\xi , $$
 
 with $\varepsilon_\mathsf{IOP}$ of the chapter on STIR Soundness, and with $\varepsilon_D := 0$ if
-$n_D = 0$. The round-by-round error is the largest of all terms.
+$n_D = 0$.
+
+Some challenges follow each other with no prover message between them, and
+then form one verifier message: $\mu, \nu, \gamma$, followed by
+$\theta_0, \psi_0$ if $n_D > 0$, and by $\theta, \psi, z$ of the first fold
+round, or by $\xi$ if there is none; and the queries and $\psi'$ of each fold
+round, followed by $\theta, \psi, z$ of the next one, or by $\xi$ after the
+last. The error of a verifier message is the sum of the terms of its
+challenges, and the round-by-round error is the largest error of a verifier
+message.
 
 The error depends on the obligations. The terms that grow with the degree
 correction are $(d_y - d_j + m_j) \varepsilon_\mathsf{fw}$ for a direct
@@ -361,11 +372,11 @@ obligation and $(d_y - B/\mathsf{k} + t + \mathsf{s}) \varepsilon_\mathsf{fw}$
 for a fold round. For comparison, round 4 contributes
 $\varepsilon_{\mu\nu\gamma} = (\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} + 2 + k) \varepsilon_\mathsf{fw}$.
 A direct obligation about a word of degree bound $d_y + m$ needs no
-correction. A fold round always needs nearly $d_y - B/\mathsf{k}$ terms, which
-for an obligation about a word of the same length as $D$ is about
-$(1 - 1/\mathsf{k}) d_y$, so its term is about
-$(1 - 1/\mathsf{k}) d_y / (\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} + 6)$
-times $\varepsilon_{\mu\nu\gamma}$.
+correction. A fold round always needs more than $d_y - B/\mathsf{k}$ terms. For an
+obligation on a domain as long as $D$, $B \leqslant \vert L \vert / 2 = 2 d_y$, so
+this is at least $(3/4) d_y$, and about $(1 - 1/\mathsf{k}) d_y$ if $B \approx d_y$.
+Its term is then about $d_y / (\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} + 6)$
+times $\varepsilon_{\mu\nu\gamma}$, up to a factor between 3/4 and 1.
 
 ## Verifier Checks
 

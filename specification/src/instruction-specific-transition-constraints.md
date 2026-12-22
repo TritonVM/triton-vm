@@ -947,6 +947,31 @@ In addition to its [instruction groups](instruction-groups.md), this instruction
     `+ ind_4(hv3, hv2, hv1, hv0)·(RunningEvaluationStandardOutput' - 🧯·(🧯·(🧯·(🧯·RunningEvaluationStandardOutput - st0) - st1) - st2) - st3)`<br />
     `+ ind_5(hv3, hv2, hv1, hv0)·(RunningEvaluationStandardOutput' - 🧯·(🧯·(🧯·(🧯·(🧯·RunningEvaluationStandardOutput - st0) - st1) - st2) - st3) - st4)`
 
+## Instruction `write_pcs` + `n`
+
+In addition to its [instruction groups](instruction-groups.md), this instruction has the following constraints.
+Instructions `read_io` and `write_io` keep the running evaluation for the obligation stream unchanged; this instruction keeps those for standard input and output unchanged.
+
+### Description
+
+1. If `n` is 1, the running evaluation for the obligation stream accumulates `st0`<br />
+    else if `n` is 2, the running evaluation for the obligation stream accumulates `st0` and `st1`<br />
+    else if `n` is 3, the running evaluation for the obligation stream accumulates `st0` through `st2`<br />
+    else if `n` is 4, the running evaluation for the obligation stream accumulates `st0` through `st3`<br />
+    else if `n` is 5, the running evaluation for the obligation stream accumulates `st0` through `st4`.
+1. The running evaluation for standard input remains unchanged.
+1. The running evaluation for standard output remains unchanged.
+
+### Polynomials
+
+1. `ind_1(hv3, hv2, hv1, hv0)·(ObligationStreamEvalArg' - 📜·ObligationStreamEvalArg - st0)`<br />
+    `+ ind_2(hv3, hv2, hv1, hv0)·(ObligationStreamEvalArg' - 📜·(📜·ObligationStreamEvalArg - st0) - st1)`<br />
+    `+ ind_3(hv3, hv2, hv1, hv0)·(ObligationStreamEvalArg' - 📜·(📜·(📜·ObligationStreamEvalArg - st0) - st1) - st2)`<br />
+    `+ ind_4(hv3, hv2, hv1, hv0)·(ObligationStreamEvalArg' - 📜·(📜·(📜·(📜·ObligationStreamEvalArg - st0) - st1) - st2) - st3)`<br />
+    `+ ind_5(hv3, hv2, hv1, hv0)·(ObligationStreamEvalArg' - 📜·(📜·(📜·(📜·(📜·ObligationStreamEvalArg - st0) - st1) - st2) - st3) - st4)`
+1. `RunningEvaluationStandardInput' - RunningEvaluationStandardInput`
+1. `RunningEvaluationStandardOutput' - RunningEvaluationStandardOutput`
+
 ## Instruction `merkle_step`
 
 Recall that in a Merkle tree, the indices of left (respectively right) leaves have 0 (respectively 1) as their least significant bit.
