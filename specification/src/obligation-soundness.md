@@ -23,7 +23,12 @@ $\mathsf{RS}[D, d_y] = \mathsf{RS}[L_0, d_0]$, with $d_y := \rho \vert D \vert$,
 at the radius $\delta := \delta_0$ of that chapter, with the parameter $\eta$ that
 its section [Concrete Numbers](stir-soundness.md#concrete-numbers) chooses. Let
 $\ell$ and $\varepsilon_\mathsf{fw}$ be the list size and the false witness
-probability of the chapter on Soundness for this $\eta$. For this code,
+probability of the chapter on Soundness for this $\eta$. Lemma 4.13 of the
+STIR paper, which this page applies on $D$, needs
+$\delta < \min\{1 - B^\star(\rho), 1 - \rho - 1/\vert D \vert\}$. In the proven
+regime, $\delta < 1 - \sqrt{\rho} = 1/2 < 3/4 - 1/\vert D \vert$. In the conjectured
+regime, $\delta = 1 - \rho - \eta$, and the values of $\eta$ that the chapter on
+STIR Soundness chooses exceed $1/\vert D \vert$. For this code,
 $\mathrm{err}^\star(d_y, \rho, \delta, m) = (m - 1) \, \varepsilon_\mathsf{fw}$.
 
 The bounds of this page use the assumption on curves of the chapter on STIR
@@ -104,7 +109,7 @@ $\delta_j := \delta$.
 
 For $j \in J_F$, let $B_j$ be $d_j - m_j$ rounded up to a multiple of
 $\mathsf{k}$, and $\rho_j := B_j / \vert L_j \vert$. Its radius $\delta_j$ is any
-value with
+value with $\delta_j > 0$ and
 $\delta_j < \min\{1 - \rho_j - 1/\vert L_j \vert, 1 - B^\star(\rho_j)\}$,
 the condition of the STIR paper, Lemma 5.4, and, in the conjectured regime,
 $\delta_j \leqslant r_\mathsf{E}(\rho_j)$, as in the chapter on STIR Soundness.
