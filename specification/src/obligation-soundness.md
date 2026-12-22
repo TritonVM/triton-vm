@@ -216,6 +216,14 @@ $\mathsf{RS}[D, d_y]$ on at least $(1 - \delta) \vert D \vert$ points and the
 claimed values satisfy the quotient equation. From there on, the state function
 is that of the chapter on STIR Soundness, with $y'$ in place of $y$.
 
+Once an out-of-domain point of a fold round is bad, the transcript is not
+doomed in every later state, including those after $\xi$ and those of the
+chapter on STIR Soundness. The conditions above and below are stated for
+transcripts without a bad point, in which $G \cap D = \emptyset$, so that $h$
+and $y'$ are defined on all of $D$. This counts a bad point as escaping doom,
+as the chapter on STIR Soundness does; its probability is part of
+$\varepsilon_{\mathsf{out},j}$.
+
 Each condition depends only on the messages before its challenge and on the
 challenge, so the prover's messages do not change the state. A false claim
 starts doomed: either the component of the claim without obligations is doomed,
