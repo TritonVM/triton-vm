@@ -25,13 +25,16 @@ its section [Concrete Numbers](stir-soundness.md#concrete-numbers) chooses. Let
 $\ell$ and $\varepsilon_\mathsf{fw}$ be the list size and the false witness
 probability of the chapter on Soundness for this $\eta$. Lemma 4.13 of the
 STIR paper, which this page applies on $D$, needs
-$\delta < \min\{1 - B^\star(\rho), 1 - \rho - 1/\vert D \vert\}$. In the proven
-regime, $\delta \leqslant 1 - \sqrt{\rho_-} - \eta$, with $\rho_- = \rho - 1/\vert D \vert$
-of the chapter on Soundness; the values of $\eta$ that the chapter on STIR
-Soundness chooses exceed $\sqrt{\rho} - \sqrt{\rho_-} < 2/\vert D \vert$, so
+$\delta < \min\{1 - B^\star(\rho), 1 - \rho - 1/\vert D \vert\}$. This page
+requires $\eta > 2/\vert D \vert$, which the values of $\eta$ that the chapter on
+STIR Soundness chooses for its two trace lengths satisfy; for other trace
+lengths, the bounds of this page hold if $\eta$ does. Then the condition holds.
+In the proven regime, $\delta \leqslant 1 - \sqrt{\rho_-} - \eta$, with
+$\rho_- = \rho - 1/\vert D \vert$ of the chapter on Soundness, and
+$\sqrt{\rho} - \sqrt{\rho_-} = (1/\vert D \vert)/(\sqrt{\rho} + \sqrt{\rho_-}) < 2/\vert D \vert$,
+since $\sqrt{\rho} + \sqrt{\rho_-} > 1/2$. So
 $\delta < 1 - \sqrt{\rho} = 1/2 < 3/4 - 1/\vert D \vert$. In the conjectured
-regime, $\delta = 1 - \rho - \eta$, and the values of $\eta$ that the chapter on
-STIR Soundness chooses exceed $1/\vert D \vert$. For this code,
+regime, $\delta = 1 - \rho - \eta < 1 - \rho - 1/\vert D \vert$. For this code,
 $\mathrm{err}^\star(d_y, \rho, \delta, m) = (m - 1) \, \varepsilon_\mathsf{fw}$.
 
 The bounds of this page use the assumption on curves of the chapter on STIR
