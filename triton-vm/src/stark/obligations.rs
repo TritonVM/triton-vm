@@ -156,10 +156,14 @@ impl ObligationPlan {
                     log2_folded_expansion as usize,
                 )
                 .map_err(|_| unsupported)?;
+            // The quotient set has between `num_ood_points + 1` and
+            // `num_quotient_points` points, as queries may repeat. Its
+            // quotient's degree bound must be positive for the most points,
+            // and at most `degree_bound` for the fewest.
             let num_quotient_points = group.num_queries + group.num_ood_points;
             if group.num_queries > group.folded_domain_len(folding_factor)
                 || num_quotient_points >= folded_degree_bound
-                || folded_degree_bound - num_quotient_points > degree_bound
+                || folded_degree_bound - (group.num_ood_points + 1) > degree_bound
             {
                 return Err(unsupported);
             }
@@ -697,5 +701,41 @@ mod tests {
         let (word, domain, degree_bound) = added_word(1);
         let degree = domain.interpolate(&word).degree();
         assert!(degree >= degree_bound as isize, "{degree} < {degree_bound}");
+    }
+
+    /// An obligation whose folded word's quotient has degree bound at most that
+    /// of the DEEP word if all queries are distinct, but not if they all
+    /// coincide.
+    #[macro_rules_attr::apply(test)]
+    fn obligation_whose_quotient_may_exceed_the_deep_degree_bound_is_unsupported() {
+        let stark = Stark::default();
+        let ldt = stark.ldt(1 << 10).unwrap();
+        let ldt_domain_len = ldt.initial_domain().len();
+        let degree_bound = stark.ldt_degree_bound(&*ldt);
+        let ceil_log2 = |n: usize| n.next_power_of_two().ilog2();
+        let num_ood_points = |folded: usize| {
+            let log2_folded_expansion = ldt_domain_len.ilog2() - ceil_log2(folded);
+            stark
+                .obligation_num_ood_points(ceil_log2(folded), log2_folded_expansion as usize)
+                .unwrap()
+        };
+        let mut folded = degree_bound + 2;
+        while folded != degree_bound + num_ood_points(folded) + 2 {
+            folded = degree_bound + num_ood_points(folded) + 2;
+        }
+        let obligation = Obligation {
+            root: Digest::default(),
+            domain_offset: bfe!(1),
+            log2_domain_length: 24,
+            degree_bound: u32::try_from(8 * folded + 1).unwrap(),
+            evaluations: vec![(rand::rng().random(), xfe!(0))],
+        };
+        let num_queries = stark
+            .obligation_num_queries((24 - ceil_log2(8 * folded)) as usize)
+            .unwrap();
+        assert!(folded - (num_queries + num_ood_points(folded)) <= degree_bound);
+
+        let plan = ObligationPlan::new(&stark, &[obligation], &*ldt);
+        assert!(matches!(plan, Err(PlanError::Unsupported(0))));
     }
 }
