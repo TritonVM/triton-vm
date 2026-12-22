@@ -7,6 +7,7 @@ use air::table::processor::ProcessorTable;
 use air::table::ram;
 use air::table_column::MasterAuxColumn;
 use air::table_column::MasterMainColumn;
+use isa::instruction::HORNER_NUM_COEFFICIENTS;
 use isa::instruction::Instruction;
 use isa::op_stack::OpStackElement;
 use itertools::Itertools;
@@ -652,6 +653,7 @@ fn factor_for_ram_table_running_product(
         Instruction::MerkleStepMem => ram::INSTRUCTION_TYPE_READ,
         Instruction::XxDotStep => ram::INSTRUCTION_TYPE_READ,
         Instruction::XbDotStep => ram::INSTRUCTION_TYPE_READ,
+        Instruction::BHorner3 | Instruction::XHorner3 => ram::INSTRUCTION_TYPE_READ,
         _ => return None,
     };
     let mut accesses = vec![];
@@ -723,6 +725,34 @@ fn factor_for_ram_table_running_product(
                 (lhs_ptr + bfe!(1), prev_row[MainColumn::HV2.main_index()]),
                 (lhs_ptr + bfe!(2), prev_row[MainColumn::HV3.main_index()]),
             ];
+        }
+        Instruction::BHorner3 | Instruction::XHorner3 => {
+            // The words read lie in the helper variables and in st13..=15.
+            let ptr = prev_row[MainColumn::ST0.main_index()];
+            let num_words = match instruction {
+                Instruction::BHorner3 => HORNER_NUM_COEFFICIENTS,
+                Instruction::XHorner3 => 3 * HORNER_NUM_COEFFICIENTS,
+                _ => unreachable!(),
+            };
+            let hvs = [
+                MainColumn::HV0,
+                MainColumn::HV1,
+                MainColumn::HV2,
+                MainColumn::HV3,
+                MainColumn::HV4,
+                MainColumn::HV5,
+            ];
+            let sts = [MainColumn::ST13, MainColumn::ST14, MainColumn::ST15];
+            accesses = (0..num_words)
+                .map(|t| {
+                    let value = if t < 6 {
+                        prev_row[hvs[t].main_index()]
+                    } else {
+                        curr_row[sts[t - 6].main_index()]
+                    };
+                    (ptr - bfe!(t as u64), value)
+                })
+                .collect();
         }
         _ => unreachable!(),
     };
@@ -1725,6 +1755,123 @@ pub(crate) mod tests {
                 MainColumn::ST2,
                 MainColumn::ST3,
                 MainColumn::ST4,
+            ],
+        };
+        assert_constraints_for_rows_with_debug_info(&test_rows, debug_info);
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn transition_constraints_for_instruction_b_horner3() {
+        let z1 = xfe!([3, 5, 7]);
+        let z2 = xfe!([11, 13, 17]);
+        let z3 = xfe!([19, 23, 29]);
+        let acc = xfe!([30, 20, 10]);
+        let [c0, c1, c2] = bfe_array![2, 4, 6];
+        let expected = acc * z3 + z2 * c0 + z1 * c1 + c2;
+
+        let program = triton_program! {
+            push {z3.coefficients[2]} push {z3.coefficients[1]} push {z3.coefficients[0]}
+            push {z2.coefficients[2]} push {z2.coefficients[1]} push {z2.coefficients[0]}
+            push {z1.coefficients[2]} push {z1.coefficients[1]} push {z1.coefficients[0]}
+            push {acc.coefficients[2]} push {acc.coefficients[1]} push {acc.coefficients[0]}
+            push 42                     // pointer to c₀, with c₁ and c₂ below it
+            b_horner3
+            push 39 eq assert
+            push {expected.coefficients[0]} eq assert
+            push {expected.coefficients[1]} eq assert
+            push {expected.coefficients[2]} eq assert
+            halt
+        };
+
+        let mut ram = HashMap::new();
+        ram.insert(bfe!(42), c0);
+        ram.insert(bfe!(41), c1);
+        ram.insert(bfe!(40), c2);
+        let non_determinism = NonDeterminism::default().with_ram(ram);
+        let program = TestableProgram::new(program).with_non_determinism(non_determinism);
+        let test_rows = [test_row_from_testable_program(program, 13)];
+        let debug_info = TestRowsDebugInfo {
+            instruction: Instruction::BHorner3,
+            debug_cols_curr_row: vec![
+                MainColumn::ST0,
+                MainColumn::ST1,
+                MainColumn::ST2,
+                MainColumn::ST3,
+                MainColumn::HV0,
+                MainColumn::HV1,
+                MainColumn::HV2,
+            ],
+            debug_cols_next_row: vec![
+                MainColumn::ST0,
+                MainColumn::ST1,
+                MainColumn::ST2,
+                MainColumn::ST3,
+            ],
+        };
+        assert_constraints_for_rows_with_debug_info(&test_rows, debug_info);
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn transition_constraints_for_instruction_x_horner3() {
+        let z1 = xfe!([3, 5, 7]);
+        let z2 = xfe!([11, 13, 17]);
+        let z3 = xfe!([19, 23, 29]);
+        let acc = xfe!([30, 20, 10]);
+        // The word at the lowest of a coefficient's three addresses is its
+        // coefficient of x⁰; see the chapter “Instructions”.
+        let words = bfe_array![2, 4, 6, 8, 10, 12, 14, 16, 18];
+        let c0 = xfe!([words[2], words[1], words[0]]);
+        let c1 = xfe!([words[5], words[4], words[3]]);
+        let c2 = xfe!([words[8], words[7], words[6]]);
+        let expected = acc * z3 + z2 * c0 + z1 * c1 + c2;
+
+        let program = triton_program! {
+            push 0 push 0 push 0        // overwritten with words 8, 7, 6
+            push {z3.coefficients[2]} push {z3.coefficients[1]} push {z3.coefficients[0]}
+            push {z2.coefficients[2]} push {z2.coefficients[1]} push {z2.coefficients[0]}
+            push {z1.coefficients[2]} push {z1.coefficients[1]} push {z1.coefficients[0]}
+            push {acc.coefficients[2]} push {acc.coefficients[1]} push {acc.coefficients[0]}
+            push 42                     // pointer to the first of nine words
+            x_horner3
+            push 33 eq assert
+            push {expected.coefficients[0]} eq assert
+            push {expected.coefficients[1]} eq assert
+            push {expected.coefficients[2]} eq assert
+            pop 5 pop 4                 // z₁, z₂, z₃
+            push {words[6]} eq assert   // the words written back to st13..st15
+            push {words[7]} eq assert
+            push {words[8]} eq assert
+            halt
+        };
+
+        let ram = (0..9)
+            .map(|i| (bfe!(42 - i as u64), words[i]))
+            .collect::<HashMap<_, _>>();
+        let non_determinism = NonDeterminism::default().with_ram(ram);
+        let program = TestableProgram::new(program).with_non_determinism(non_determinism);
+        let test_rows = [test_row_from_testable_program(program, 16)];
+        let debug_info = TestRowsDebugInfo {
+            instruction: Instruction::XHorner3,
+            debug_cols_curr_row: vec![
+                MainColumn::ST0,
+                MainColumn::ST1,
+                MainColumn::ST2,
+                MainColumn::ST3,
+                MainColumn::HV0,
+                MainColumn::HV1,
+                MainColumn::HV2,
+                MainColumn::HV3,
+                MainColumn::HV4,
+                MainColumn::HV5,
+            ],
+            debug_cols_next_row: vec![
+                MainColumn::ST0,
+                MainColumn::ST1,
+                MainColumn::ST2,
+                MainColumn::ST3,
+                MainColumn::ST13,
+                MainColumn::ST14,
+                MainColumn::ST15,
             ],
         };
         assert_constraints_for_rows_with_debug_info(&test_rows, debug_info);

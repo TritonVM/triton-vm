@@ -345,7 +345,9 @@ fn an_instruction(s: &str) -> ParseResult<'_, AnInstruction<String>> {
     let xx_dot_step = instruction("xx_dot_step", AnInstruction::XxDotStep);
     let xb_dot_step = instruction("xb_dot_step", AnInstruction::XbDotStep);
 
-    let many_to_one = alt((xx_dot_step, xb_dot_step));
+    let b_horner3 = instruction("b_horner3", AnInstruction::BHorner3);
+    let x_horner3 = instruction("x_horner3", AnInstruction::XHorner3);
+    let many_to_one = alt((xx_dot_step, xb_dot_step, b_horner3, x_horner3));
 
     // Because of common prefixes, the following parsers are sensitive to order.
     // Successfully parsing "assert" before trying "assert_vector" can lead to

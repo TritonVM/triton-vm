@@ -36,7 +36,9 @@ over to the non-interactive proof that Triton VM actually produces.
 All bounds on Reed-Solomon codes that this page relies on are cited, not
 derived. They come in two kinds, and this page reports a number for each:
 
-- The *proven* soundness error uses only theorems.
+- The *proven* soundness error uses only theorems, with one exception: the
+  *Assumption (curves)* of the section [Proven Regime](#proven-regime), which
+  [Round 4](#round-4-deep-batching) alone needs.
 - The *conjectured* soundness error additionally assumes a conjecture about
   Reed-Solomon codes that is not refuted at the time of writing. The section [Status of the Conjecture](#status-of-the-conjecture)
   explains the choice.
@@ -138,9 +140,9 @@ a verifier challenge.
 2. The prover commits to the auxiliary table: a function $D \to \mathbb{E}$ for
    each auxiliary column, including the
    [batch randomizer](zero-knowledge.md#batch-randomizer), a random column that
-   serves zero-knowledge only. The verifier samples
-   $\boldsymbol{\kappa} \in \mathbb{E}^\mathsf{c}$, one weight for each of the
-   $\mathsf{c}$ AIR constraints.
+   serves zero-knowledge only. The verifier samples one $\kappa \in \mathbb{E}$;
+   the weight of AIR constraint $j$ is $\kappa^j$, for
+   $0 \leqslant j < \mathsf{c}$.
 3. The prover commits to the randomized quotient table: functions
    $\hat{s}_0, \ldots, \hat{s}_k \colon D \to \mathbb{E}$, the evaluations on $D$
    of $k + 1$ segment polynomials $s_0, \ldots, s_k$, with $k = 4$. The section
@@ -152,11 +154,10 @@ a verifier challenge.
    for $s_i(\alpha^k)$ with $0 \leqslant i < k$, and the values $\tau_i$ claimed
    for $s_i((\zeta\alpha)^k)$ with $1 \leqslant i \leqslant k$, for a fixed
    constant $\zeta \in \mathbb{F}$. The verifier checks the *quotient equation*
-   defined below and samples
-   $\boldsymbol{\mu}, \boldsymbol{\nu}, \boldsymbol{\gamma}$, the weights that
-   batch the DEEP quotients: one per trace column, one per randomized segment,
-   and one for each of the four points $\alpha$, $g\alpha$, $\alpha^k$,
-   $(\zeta\alpha)^k$.
+   defined below and samples $\mu, \nu, \gamma \in \mathbb{E}$, whose powers
+   batch the DEEP quotients: $\mu^i$ for trace column $i$, $\nu^i$ for
+   randomized segment $i$, and $\gamma^j$ for the $j$-th of the four points
+   $\alpha$, $g\alpha$, $\alpha^k$, $(\zeta\alpha)^k$.
 5. The prover and the verifier run FRI on the batched DEEP word $y$ defined in
    the section [Round 4](#round-4-deep-batching). FRI has a folding round for
    each of $R$ folding challenges, a query round in which the verifier samples
@@ -288,10 +289,12 @@ means fewer queries. Two other quantities grow with $\delta$:
 - the *list size* $\ell$, the maximum number of codewords within distance
   $\delta$ of one word;
 - the *false witness probability* $\varepsilon_\mathsf{fw}$, the maximum
-  probability, over uniformly random coefficients, that a linear combination of
-  words agrees with a codeword on a set of at least $(1 - \delta) \vert D \vert$
-  points while the words do not all agree with codewords on that same set. The
-  sections below make this precise for each regime.
+  probability, over one uniformly random scalar, that the combination
+  $u + zv$ of two words agrees with a codeword on a set of at least
+  $(1 - \delta) \vert D \vert$ points while $u$ and $v$ do not both agree with
+  codewords on that same set. The sections below make this precise for each
+  regime, and extend it from this combination of two words to the combinations
+  that the rounds use.
 
 The code is a Reed-Solomon code with *rate* $\rho$, the ratio of the number of
 coefficients of its polynomials to the length $\vert D \vert$. Bounds on $\ell$
@@ -360,7 +363,52 @@ combination agrees with a codeword on a set $\mathcal{A}$ of at least
 $(1 - \delta) \vert D \vert$ points, every $u_j$, including $u_0$, agrees with a
 codeword on $\mathcal{A}$. The bound does
 not grow with the number of words. The quantity $\theta$ is an auxiliary
-parameter of that theorem. The quantity $\ell$ is the Johnson bound
+parameter of that theorem.
+
+A *parametrized curve of degree $d_\mathsf{c}$* is the family
+$\sum_{j=0}^{d_\mathsf{c}} z^j u_j$, for words or tuples of words
+$u_0, \ldots, u_{d_\mathsf{c}}$ and a single uniformly random
+$z \in \mathbb{E}$. It is the restriction of the affine family through the same
+words to the coefficient vectors $(1, z, \ldots, z^{d_\mathsf{c}})$. The results
+above do not cover it. An affine family draws its $d_\mathsf{c} + 1$
+coefficients independently, so a bound on it says that few of the
+$\vert \mathbb{E} \vert^{d_\mathsf{c}+1}$ coefficient vectors are bad; a curve
+consists of $\vert \mathbb{E} \vert$ of those vectors, and every one of them
+could be among the bad ones.
+
+Curves have been studied, though.
+[BCIKS20, Theorem 1.5](https://eprint.iacr.org/2020/654) proves correlated
+agreement for a parametrized curve of degree $d_\mathsf{c}$ over
+$\mathsf{RS}_{\rho \vert D \vert - 1}$, for every radius below the Johnson
+radius, with a failure probability $d_\mathsf{c}$ times the one it proves for a
+line; its
+section 7 proves the same factor for weighted agreement. Three things keep that
+theorem from settling the matter here. Its conclusion is correlated agreement
+and not the mutual kind: it produces some set of at least
+$(1 - \delta) \vert D \vert$ points on which every $u_j$ agrees with a
+codeword, rather than agreement on the set $\mathcal{A}$ that the premise
+names. It is stated for words, not for tuples of words, so it does not reach an
+interleaved code. And the probability it proves for a line is larger than
+$\varepsilon_\mathsf{fw}$, so its factor $d_\mathsf{c}$ is a factor on its own
+bound and not on this one. This page therefore assumes the following.
+
+> **Assumption (curves).** Let $u_0, \ldots, u_{d_\mathsf{c}}$ be words, or
+> tuples of words, and let $z \in \mathbb{E}$ be uniformly random. Except with
+> probability $d_\mathsf{c} \, \varepsilon_\mathsf{fw}$ over $z$, the following
+> holds for every set $\mathcal{A} \subseteq D$ of at least
+> $(1 - \delta) \vert D \vert$ points:
+> if $\sum_{j=0}^{d_\mathsf{c}} z^j u_j$ agrees with a codeword of
+> $\mathsf{RS}_{\rho \vert D \vert - 1}$, or of the interleaving of it of the
+> matching width, on $\mathcal{A}$, then every $u_j$ agrees with a codeword on
+> all of $\mathcal{A}$.
+
+What the assumption adds to BCIKS20, Theorem 1.5 is that the factor
+$d_\mathsf{c}$ also
+holds for the mutual form of the conclusion, for interleaved codes, and against
+the smaller line bound of Dao–Kominers–Thaler. Only
+[Round 4](#round-4-deep-batching) uses it, so the proven columns of section
+[Concrete Numbers](#concrete-numbers) are proven except for this assumption.
+The quantity $\ell$ is the Johnson bound
 ([Dao–Kominers–Thaler, eq. (67)](https://eprint.iacr.org/2026/2056)) on the
 number of codewords of $\mathsf{RS}_{\rho \vert D \vert}$, or of any
 interleaving of it, within distance $\delta$ of a fixed word. (Note the degree
@@ -401,10 +449,13 @@ distance, and with their own symbols. They translate as follows.
 > witness probability of order $\vert D \vert/(\eta^5 \vert \mathbb{E} \vert)$
 > instead of $\vert D \vert/(\eta^3 \vert \mathbb{E} \vert)$. Replacing
 > $\theta^3$ by $\theta^5$ above and choosing $\eta$ anew makes the proven
-> result 4.2 bits worse at $N = 2^{28}$ and 4.5 bits worse at $N = 2^{21}$. The
-> terms with $\varepsilon_\mathsf{fw}$ grow by the factor $\theta^2$, and with
-> the optimal $\eta$ of about $2^{-4.3}$ to $2^{-4.6}$, the term
-> $\varepsilon_{\boldsymbol{\mu\nu\gamma}}$ is one of the largest.
+> result 0.03 bits worse at $N = 2^{28}$ and 0.01 bits worse at
+> $N = 2^{21}$. It costs so little because the proven result is pinned by
+> $\varepsilon_\mathsf{query}$, which contains no $\theta$, while raising $\eta$
+> lowers $\theta$ and costs $\varepsilon_\mathsf{query}$ almost nothing: the
+> optimal $\eta$ becomes $2^{-13.30}$ and $2^{-14.44}$ in place of $2^{-19.12}$
+> and $2^{-20.84}$, and there $\varepsilon_{\mu\nu\gamma}$ is $-92.2$, still
+> more than 8 bits below $\varepsilon_\mathsf{query}$.
 
 ### Conjectured Regime
 
@@ -457,7 +508,11 @@ sets $c_1 = 1$. The conjectured regime assumes this conjecture, and further assu
   $u + zv$ agrees. Every exceptional challenge is a failure, but not
   conversely, so this assumption is stronger than the conjecture;
 - both bounds extend to interleaved codes and to affine families in the same way
-  as the proven ones do.
+  as the proven ones do;
+- the count of challenges at which mutual correlated agreement fails grows by at
+  most the factor $d_\mathsf{c}$ for a parametrized curve of degree
+  $d_\mathsf{c}$, as the assumption of the section
+  [Proven Regime](#proven-regime) states.
 
 Dividing the count of exceptional challenges by $\vert \mathbb{E} \vert - 1$
 gives $\varepsilon_\mathsf{fw}$. This page uses $c_2 = 1.37$. The section
@@ -501,7 +556,7 @@ A partial transcript is *not* doomed exactly in the following cases.
 - **After round 1:** some list member of the main table, together with some
   auxiliary table, satisfies all AIR constraints on $H$.
 - **After round 2:** for some list member of the main and auxiliary tables,
-  $\sum_j \kappa_j C_j / Z_j$ is a polynomial.
+  $\sum_j \kappa^j C_j / Z_j$ is a polynomial.
 - **After round 3:** $\alpha$ is bad (defined in
   [Round 3](#round-3-out-of-domain-point)), or some list member of the three
   tables satisfies the quotient equation at $\alpha$ with its own values in
@@ -684,17 +739,22 @@ Let $\mathrm{rem}_j(X)$ be the remainder of $(Z_H(X) / Z_j(X)) C_j(X)$ modulo $Z
 Its degree is less than $N$, so its coefficient vector has length $N$. Let $M$
 be the $N \times \mathsf{c}$ matrix whose column $j$ is the coefficient vector
 of $\mathrm{rem}_j(X)$. Since
-$\sum_j \kappa_j C_j(X) / Z_j(X) = \frac{1}{Z_H(X)} \sum_j \kappa_j \frac{Z_H(X)}{Z_j(X)} C_j(X)$,
+$\sum_j \kappa^j C_j(X) / Z_j(X) = \frac{1}{Z_H(X)} \sum_j \kappa^j \frac{Z_H(X)}{Z_j(X)} C_j(X)$,
 this sum is a polynomial exactly if $Z_H(X)$ divides
-$\sum_j \kappa_j \frac{Z_H(X)}{Z_j(X)} C_j(X)$, that is, exactly if
-$M \boldsymbol{\kappa} = 0$.
+$\sum_j \kappa^j \frac{Z_H(X)}{Z_j(X)} C_j(X)$, that is, exactly if
+$M \boldsymbol{\kappa} = 0$, where
+$\boldsymbol{\kappa} := (1, \kappa, \ldots, \kappa^{\mathsf{c}-1})$ is the vector
+of weights.
 
 For a violated constraint $j$, $Z_j(X)$ does not divide $C_j(X)$. Multiplying
 both by $Z_H(X)/Z_j(X)$ shows that $Z_H(X)$ does not divide
-$(Z_H(X)/Z_j(X)) C_j(X)$, so $\mathrm{rem}_j(X) \neq 0$. Hence $M \neq 0$, and its kernel
-is a proper subspace of $\mathbb{E}^\mathsf{c}$. A uniformly random
-$\boldsymbol{\kappa}$ lies in that kernel with probability at most
-$1/\vert\mathbb{E}\vert$.
+$(Z_H(X)/Z_j(X)) C_j(X)$, so $\mathrm{rem}_j(X) \neq 0$. Hence $M \neq 0$: some row
+$i$ of $M$ is not the zero vector. Row $i$ of $M \boldsymbol{\kappa}$ is $P_i(\kappa)$ for the
+polynomial $P_i(Y) := \sum_j M_{ij} Y^j$, which is not the zero polynomial and
+has degree at most $\mathsf{c} - 1$, so it has at most $\mathsf{c} - 1$ roots in
+$\mathbb{E}$. A uniformly random $\kappa$ is one of them with probability at
+most $(\mathsf{c} - 1)/\vert\mathbb{E}\vert$, and outside that event
+$M \boldsymbol{\kappa} \neq 0$.
 
 In a doomed transcript after round 1, no list member of the main table satisfies
 all AIR constraints together with *any* auxiliary table. The main-table part of
@@ -703,13 +763,21 @@ table. So every list member of the main and auxiliary tables violates some
 constraint. A union bound over the at most $\ell$ list members shows that the
 round-by-round soundness error of round 2 is at most
 
-$$ \varepsilon_{\boldsymbol{\kappa}} := \frac{\ell}{\vert \mathbb{E} \vert} . $$
+$$ \varepsilon_\kappa := \frac{\ell \, (\mathsf{c} - 1)}{\vert \mathbb{E} \vert} . $$
+
+The factor $\mathsf{c} - 1$ comes from univariate batching. With one
+independently sampled weight per constraint, the kernel of $M$ is a proper
+subspace of $\mathbb{E}^\mathsf{c}$, which a uniformly random weight vector
+meets with probability at most $1/\vert \mathbb{E} \vert$, and the factor is
+absent. The argument above uses no result on Reed-Solomon codes, only the
+number of roots of a univariate polynomial, so this factor is proven, not
+assumed; [Round 4](#round-4-deep-batching) is where an assumption is needed.
 
 ### Round 3: Out-of-Domain Point
 
 #### The Quotient and Its Segments
 
-The *quotient* is $q(X) := \sum_j \kappa_j C_j(X) / Z_j(X)$, for the honest
+The *quotient* is $q(X) := \sum_j \kappa^j C_j(X) / Z_j(X)$, for the honest
 tables. It is a polynomial exactly when the condition of round 2 holds, and its
 degree is about $\mathsf{d} \rho \vert D \vert$, where $\mathsf{d}$ is the
 maximal degree of an AIR constraint. That exceeds the degree bound of the LDT,
@@ -747,7 +815,7 @@ $(\mathsf{a}_i)_i$ and $(\mathsf{b}_i)_i$, which gives a value
 $\bar{C}_j$, divides by $Z_j(\alpha)$, and checks the *quotient equation*
 
 $$
-\sum_{j} \kappa_j \frac{\bar{C}_j}{Z_j(\alpha)} = \sum_{i=0}^{k-1} \alpha^i \sigma_i + \sum_{i=0}^{k-1} (\zeta\alpha)^i \tau_{i+1} .
+\sum_{j} \kappa^j \frac{\bar{C}_j}{Z_j(\alpha)} = \sum_{i=0}^{k-1} \alpha^i \sigma_i + \sum_{i=0}^{k-1} (\zeta\alpha)^i \tau_{i+1} .
 $$
 
 Fix a list member: trace polynomials $T_i$ and segment polynomials
@@ -756,7 +824,7 @@ be as in round 2. Define
 
 $$
 \begin{aligned}
-\Phi(X) &:= Z_H(X) \sum_j \kappa_j \frac{C_j(X)}{Z_j(X)} , \\
+\Phi(X) &:= Z_H(X) \sum_j \kappa^j \frac{C_j(X)}{Z_j(X)} , \\
 \Psi(X) &:= Z_H(X) \left( \sum_{i=0}^{k-1} X^i S_i(X^k) + \sum_{i=0}^{k-1} (\zeta X)^i S_{i+1}\big((\zeta X)^k\big) \right) .
 \end{aligned}
 $$
@@ -778,7 +846,7 @@ $\mathsf{a}_i = T_i(\alpha)$, and $\mathsf{b}_i = T_i(g\alpha)$. Then, for
 $\alpha \notin H$, the quotient equation states $\Phi(\alpha) = \Psi(\alpha)$.
 If $\Phi(X) \neq \Psi(X)$, this happens with probability at most
 $d_\alpha / \vert \mathbb{E} \vert$. If $\Phi(X) = \Psi(X)$, then
-$\sum_j \kappa_j C_j(X) / Z_j(X)$ is a polynomial, and the list member passes
+$\sum_j \kappa^j C_j(X) / Z_j(X)$ is a polynomial, and the list member passes
 round 2's condition.
 
 #### The Error of Round 3
@@ -800,7 +868,7 @@ has probability at most $(N + (2k+2)\vert D \vert)/\vert\mathbb{E}\vert$, and it
 does not depend on the list. In the second, some list member satisfies the
 quotient equation at $\alpha$ with its own values. In a doomed transcript, no
 list member has $\Phi(X) = \Psi(X)$. Otherwise
-$\sum_j \kappa_j C_j(X) / Z_j(X)$ would be a polynomial for its main and
+$\sum_j \kappa^j C_j(X) / Z_j(X)$ would be a polynomial for its main and
 auxiliary part, which is a list member of those two tables, and the transcript
 would not be doomed after round 2. So each list member satisfies
 the equation with probability at most $d_\alpha/\vert\mathbb{E}\vert$, and a
@@ -824,10 +892,12 @@ $$
 > degree bound $\rho \vert D \vert - 1$ is about $2 \sqrt{\rho}\,\eta = \eta$,
 > while the denominator $(1 - \delta)^2 - \rho$ for the degree bound
 > $\rho \vert D \vert$ is about $\eta - 1/\vert D \vert$, because
-> $\rho - \rho_- = 1/\vert D \vert$. At $N = 2^{21}$, the optimal
-> $\eta = 2^{-23}$ equals $2/\vert D \vert$, so the denominator halves and $\ell$
-> doubles. The numbers in section [Concrete Numbers](#concrete-numbers) include
-> both effects.
+> $\rho - \rho_- = 1/\vert D \vert$. The effect is largest where $\eta$ is
+> smallest relative to $1/\vert D \vert$: at $N = 2^{21}$, where
+> $\vert D \vert = 2^{24}$, the optimal $\eta = 2^{-20.84}$ is about
+> $8.9/\vert D \vert$, so the denominator shrinks by about a ninth and $\ell$
+> grows by about an eighth. The numbers in section
+> [Concrete Numbers](#concrete-numbers) include both effects.
 
 ### Round 4: DEEP Batching
 
@@ -850,44 +920,56 @@ and the result is again a low-degree polynomial. Set $e_{2,k} := 0$ and
 $e_{3,0} := 0$. The word that FRI tests is
 
 $$
-y := \sum_{j=0}^{3} \gamma_j Y_j , \qquad
-Y_0 := \sum_i \mu_i e_{0,i} , \quad Y_1 := \sum_i \mu_i e_{1,i} , \quad
-Y_2 := \sum_{i=0}^{k} \nu_i e_{2,i} , \quad Y_3 := \sum_{i=0}^{k} \nu_i e_{3,i} .
+y := \sum_{j=0}^{3} \gamma^j Y_j , \qquad
+Y_0 := \sum_i \mu^i e_{0,i} , \quad Y_1 := \sum_i \mu^i e_{1,i} , \quad
+Y_2 := \sum_{i=0}^{k} \nu^i e_{2,i} , \quad Y_3 := \sum_{i=0}^{k} \nu^i e_{3,i} .
 $$
 
 The batching is nested: the effective weight of $e_{j,i}$ is a product,
-$\gamma_j \mu_i$ or $\gamma_j \nu_i$, and the same $\mu_i$ multiplies both DEEP
+$\gamma^j \mu^i$ or $\gamma^j \nu^i$, and the same $\mu^i$ multiplies both DEEP
 quotients of trace column $i$. This structure is specific to Triton VM.
 
-The analysis groups the elementary DEEP words by column. For a trace column $i$,
-let $\mathbf{e}_i := (e_{0,i}, e_{1,i}, 0, 0)$, and for a segment $i$, let
-$\mathbf{e}'_i := (0, 0, e_{2,i}, e_{3,i})$. Each is a 4-tuple of words, to be
-compared with the 4-fold interleaved code. Then
+The analysis pairs the two elementary DEEP words of each column and of each
+segment, since the two share a weight. For a trace column $i$,
+let $\mathbf{e}_i := (e_{0,i}, e_{1,i})$, and for a segment $i$, let
+$\mathbf{e}'_i := (e_{2,i}, e_{3,i})$. Each is a pair of words, to be compared
+with the twofold interleaved code. Then
 
-$$ (Y_0, Y_1, Y_2, Y_3) = \sum_i \mu_i \mathbf{e}_i + \sum_i \nu_i \mathbf{e}'_i $$
+$$ (Y_0, Y_1) = \sum_i \mu^i \mathbf{e}_i , \qquad (Y_2, Y_3) = \sum_i \nu^i \mathbf{e}'_i $$
 
-is an affine family over the interleaved code, with $u_0 = 0$ and one
-coefficient per trace column and per segment. Likewise,
-$y = \sum_j \gamma_j Y_j$ is an affine family over the code
-$\mathsf{RS}_{\rho\vert D\vert - 1}$ itself.
+are parametrized curves over that interleaved code. Write
+$\mathsf{n}_\mathsf{main}$ and $\mathsf{n}_\mathsf{aux}$ for the number of
+columns of the main and of the auxiliary table, so that $i$ runs over
+$\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux}$ trace columns in the
+first and over the $k + 1$ randomized segments in the second. The first curve
+then has degree $\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} - 1$ in
+$\mu$ and the second degree $k$ in $\nu$. Likewise,
+$y = \sum_j \gamma^j Y_j$ is a parametrized curve of degree
+$\mathsf{n}_\mathsf{deep} - 1 = 3$ in $\gamma$ over the code
+$\mathsf{RS}_{\rho\vert D\vert - 1}$ itself, where
+$\mathsf{n}_\mathsf{deep} = 4$ is the number of DEEP words, one per point.
 
-Apply mutual correlated agreement for affine families twice.
+Apply the *Assumption (curves)* of the section
+[Proven Regime](#proven-regime), or in the conjectured regime its counterpart
+there, three times. The
+indeterminates $\mu, \nu, \gamma$ are sampled together, and each step holds for
+every fixed value of the other two, so it also holds for random ones.
 
-The weights $\boldsymbol{\mu}, \boldsymbol{\nu}, \boldsymbol{\gamma}$ are
-sampled together. The first step holds for every fixed $\boldsymbol{\mu}$ and
-$\boldsymbol{\nu}$, so it also holds for random ones.
+1. Except with probability $3 \varepsilon_\mathsf{fw}$ over $\gamma$: if $y$
+   agrees with $\mathsf{RS}_{\rho\vert D\vert - 1}$ on a set $\mathcal{A}$ with
+   $\vert \mathcal{A} \vert \geqslant (1 - \delta) \vert D \vert$, then every $Y_j$
+   agrees with the code on $\mathcal{A}$.
+2. Except with probability
+   $(\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} - 1) \varepsilon_\mathsf{fw}$
+   over $\mu$: every $\mathbf{e}_i$ then agrees with that code on $\mathcal{A}$.
+3. Except with probability $k \, \varepsilon_\mathsf{fw}$ over $\nu$: every
+   $\mathbf{e}'_i$ then agrees with that code on $\mathcal{A}$.
 
-1. Except with probability $\varepsilon_\mathsf{fw}$ over $\boldsymbol{\gamma}$:
-   if $y$ agrees with $\mathsf{RS}_{\rho\vert D\vert - 1}$ on a set
-   $\mathcal{A}$ with $\vert \mathcal{A} \vert \geqslant (1 - \delta) \vert D \vert$,
-   then the interleaved word $(Y_0, \ldots, Y_3)$ agrees with the interleaved
-   code on $\mathcal{A}$.
-2. Except with probability $\varepsilon_\mathsf{fw}$ over
-   $\boldsymbol{\mu}, \boldsymbol{\nu}$: every $\mathbf{e}_i$ and every
-   $\mathbf{e}'_i$ then agrees with the interleaved code on $\mathcal{A}$.
-
-Since mutual correlated agreement preserves the agreement set exactly, the two
-steps compose. Outside these two events, every elementary DEEP word agrees on
+A word of the twofold interleaved code is a pair of codewords that agree with
+their words on one common set, so step 1's conclusion for $Y_0$ and $Y_1$ says
+that $(Y_0, Y_1)$ agrees with that code on $\mathcal{A}$, and likewise for
+$(Y_2, Y_3)$. Steps 2 and 3 take that as their premise. Since mutual correlated
+agreement preserves the agreement set exactly, the three steps compose. Outside these three events, every elementary DEEP word agrees on
 the one set $\mathcal{A}$ with a polynomial of degree at most
 $\rho \vert D \vert - 1$.
 
@@ -910,16 +992,27 @@ main-table part has coefficients in $\mathbb{F}$, by the argument in
 Now combine this with the state. Let the transcript be doomed after round 3,
 and suppose it is not doomed after round 4. Then the claimed values satisfy the
 quotient equation, and $y$ agrees with the code on some large set
-$\mathcal{A}$. Outside the two events above, the reconstructed list member
+$\mathcal{A}$. Outside the three events above, the reconstructed list member
 satisfies the quotient equation with its own values, since these are the
 claimed ones. That contradicts the doomed state after round 3. So the
-transition happens only inside one of the two events, and a union bound gives
+transition happens only inside one of the three events, and a union bound gives
 
-$$ \varepsilon_{\boldsymbol{\mu\nu\gamma}} := 2 \varepsilon_\mathsf{fw} . $$
+$$ \varepsilon_{\mu\nu\gamma} := \left( 3 + \mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} - 1 + k \right) \varepsilon_\mathsf{fw} . $$
 
-> **Note:** The batch randomizer is one more auxiliary column with its own
-> weight $\mu_i$. It is not constrained by the AIR, and nothing in the above
-> depends on its values.
+The factor 484 comes from univariate batching. With one independently sampled
+weight per batched word every family would be affine, each application would
+cost $\varepsilon_\mathsf{fw}$ whatever the number of words in it, and the
+factor would be the number of applications. The predecessor needs two of them,
+because it puts $\mathbf{e}_i$ and $\mathbf{e}'_i$ into one affine family of
+4-tuples; a curve in $\mu$ and a curve in $\nu$ are two different curves, so
+univariate batching splits that application in two and needs three.
+
+> **Note:** The batch randomizer is one of the
+> $\mathsf{n}_\mathsf{aux}$ auxiliary columns, batched with its own power of
+> $\mu$ like any other. It is not constrained by the AIR, and nothing in the
+> above depends on its values. The chapter
+> [Zero-Knowledge](zero-knowledge.md) counts the columns without it, so its
+> $\mathsf{w}$ is $\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} - 1$.
 
 ### FRI
 
@@ -1037,8 +1130,8 @@ The knowledge error of the IOP is the sum of the errors of all rounds, plus
 one more term:
 
 $$
-\varepsilon_\mathsf{IOP} := \varepsilon_{\boldsymbol{\chi}} + \varepsilon_{\boldsymbol{\kappa}}
-+ \varepsilon_\alpha + \varepsilon_{\boldsymbol{\mu\nu\gamma}} + \sum_{r=1}^{R} \varepsilon_{\mathsf{fold},r}
+\varepsilon_\mathsf{IOP} := \varepsilon_{\boldsymbol{\chi}} + \varepsilon_\kappa
++ \varepsilon_\alpha + \varepsilon_{\mu\nu\gamma} + \sum_{r=1}^{R} \varepsilon_{\mathsf{fold},r}
 + \varepsilon_\mathsf{query} + \varepsilon_\mathsf{last} + \varepsilon_\mathsf{Ext} .
 $$
 
@@ -1057,8 +1150,8 @@ sum exactly.
 The round-by-round error is the largest of them:
 
 $$
-\varepsilon_\mathsf{rbr} := \max\left( \varepsilon_{\boldsymbol{\chi}}, \varepsilon_{\boldsymbol{\kappa}},
-\varepsilon_\alpha, \varepsilon_{\boldsymbol{\mu\nu\gamma}}, \varepsilon_\mathsf{fold}, \varepsilon_\mathsf{query},
+\varepsilon_\mathsf{rbr} := \max\left( \varepsilon_{\boldsymbol{\chi}}, \varepsilon_\kappa,
+\varepsilon_\alpha, \varepsilon_{\mu\nu\gamma}, \varepsilon_\mathsf{fold}, \varepsilon_\mathsf{query},
 \varepsilon_\mathsf{last} \right) .
 $$
 
@@ -1164,7 +1257,7 @@ give the same bound for knowledge soundness, with a straight-line extractor.
 The first term dominates. Each factor of 2 in $Q$ costs one bit: for example, a
 prover that makes $Q = 2^{64}$ hash evaluations faces a soundness error of
 about $2^{64} \cdot 2^{-84.00} = 2^{-20.00}$ in the proven regime, and about
-$2^{64} \cdot 2^{-140.62} = 2^{-76.62}$ in the conjectured regime at
+$2^{64} \cdot 2^{-136.60} = 2^{-72.60}$ in the conjectured regime at
 $N = 2^{28}$, with the values of $\varepsilon_\mathsf{rbr}$ of section
 [Concrete Numbers](#concrete-numbers).
 
@@ -1185,8 +1278,11 @@ by the test `soundness_chapter_agrees_with_code`:
 | `num_quotient_segments` | $k$ | Quotient segments | 4 |
 | `air_fan_in` | | Rows per AIR constraint, hence the points $\alpha$ and $g\alpha$ | 2 |
 | `constraint_degree` | $\mathsf{d}$ | Maximal constraint degree | 4 |
-| `num_constraints` | $\mathsf{c}$ | AIR constraints | 613 |
+| `num_constraints` | $\mathsf{c}$ | AIR constraints | 620 |
 | `num_cascade_clients` | | Cascade lookups per hash-table row | 16 |
+| `num_main_columns` | $\mathsf{n}_\mathsf{main}$ | Columns of the main table | 384 |
+| `num_aux_columns` | $\mathsf{n}_\mathsf{aux}$ | Columns of the auxiliary table | 94 |
+| `num_deep_codeword_components` | $\mathsf{n}_\mathsf{deep}$ | DEEP words that $\gamma$ batches, one per point | 4 |
 | `max_log2_padded_height` | | Largest $\log_2 N$ the verifier accepts | 28 |
 | `last_fri_domain_len` | $\vert D_R \vert$ | Length of the last FRI codeword | 512 |
 | `stir_folding_factor` | $\mathsf{k}$ | Folding factor of STIR, see [STIR Soundness](stir-soundness.md) | 8 |
@@ -1207,19 +1303,19 @@ minimize $\varepsilon_\mathsf{IOP}$. All errors are given as $\log_2$:
 | Key | Quantity | Proven, $N = 2^{28}$ | Conjectured, $N = 2^{28}$ | Proven, $N = 2^{21}$ | Conjectured, $N = 2^{21}$ |
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | `num_folding_rounds` | $R$ | 22 | 22 | 15 | 15 |
-| `log2_eta` | $\log_2 \eta$ | -20.96 | -3.98 | -22.42 | -4.20 |
-| `log2_list_size` | $\log_2 \ell$ | 19.0 | 17.5 | 21.0 | 20.4 |
-| `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -140.0 | -141.4 | -144.9 | -145.5 |
-| `eps_quotient_weights` | $\varepsilon_{\boldsymbol{\kappa}}$ | -173.0 | -174.5 | -171.0 | -171.6 |
-| `eps_ood_point` | $\varepsilon_\alpha$ | -141.9 | -143.3 | -146.8 | -147.4 |
-| `eps_deep_weights` | $\varepsilon_{\boldsymbol{\mu\nu\gamma}}$ | -99.7 | -142.5 | -102.3 | -146.6 |
-| `eps_folding` | $\varepsilon_\mathsf{fold}$ | -101.7 | -144.5 | -104.3 | -148.6 |
-| `eps_folding_sum` | $\sum_r \varepsilon_{\mathsf{fold},r}$ | -100.7 | -143.5 | -103.3 | -147.6 |
-| `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -142.0 | -143.5 | -147.0 | -147.6 |
-| `eps_queries` | $\varepsilon_\mathsf{query}$ | -84.0 | -140.6 | -84.0 | -144.1 |
+| `log2_eta` | $\log_2 \eta$ | -19.12 | -3.80 | -20.84 | -4.02 |
+| `log2_list_size` | $\log_2 \ell$ | 17.1 | 15.5 | 19.0 | 18.0 |
+| `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -141.8 | -143.4 | -146.9 | -147.9 |
+| `eps_quotient_weights` | $\varepsilon_\kappa$ | -165.6 | -167.2 | -163.7 | -164.7 |
+| `eps_ood_point` | $\varepsilon_\alpha$ | -143.7 | -145.3 | -148.8 | -149.8 |
+| `eps_deep_weights` | $\varepsilon_{\mu\nu\gamma}$ | -97.3 | -136.6 | -99.1 | -141.0 |
+| `eps_folding` | $\varepsilon_\mathsf{fold}$ | -107.2 | -146.5 | -109.1 | -151.0 |
+| `eps_folding_sum` | $\sum_r \varepsilon_{\mathsf{fold},r}$ | -106.2 | -145.5 | -108.1 | -150.0 |
+| `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -143.9 | -145.5 | -149.0 | -150.0 |
+| `eps_queries` | $\varepsilon_\mathsf{query}$ | -84.0 | -137.4 | -84.0 | -141.3 |
 | `eps_last_round` | $\varepsilon_\mathsf{last}$ | -183.0 | -183.0 | -183.0 | -183.0 |
-| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -84.00 | -140.62 | -84.00 | -144.14 |
-| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -84.00 | -139.41 | -84.00 | -143.24 |
+| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -84.00 | -136.60 | -84.00 | -141.05 |
+| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -84.00 | -135.93 | -84.00 | -140.15 |
 <!-- soundness-results stop -->
 
 The last row is the result of this page: the knowledge error of Triton VM's
@@ -1296,41 +1392,6 @@ optimistic choice that this one attack allows. Reading the benchmark's bad-chall
 count as a lower bound on the conjecture's threshold assumes that the two count
 the same objects. Larger constants remain unrefuted and give fewer bits.
 
-### Sensitivity to the Form of the Conjecture
-
-The attack is a single data point, at one code length $n = 2^{18}$ and one
-$\eta$. It fixes one inequality between the constants of a conjecture, but not
-how the bound grows with $n$. Triton VM's domains are up to $2^{13}$ times
-longer than the attack's, so the form of the conjecture matters as much as its
-constants. The following table compares the form used on this page with the
-form of [BCIKS20, Conjecture 8.4](https://eprint.iacr.org/2020/654), whose
-bound is $n^{e_n} / (\eta \rho)^{e_\eta}$ exceptional challenges per line, with
-exponents $e_\eta$ and $e_n$. BCIKS20
-does not bound the list size; the table assumes $n^{e_n - 1} / (\eta\rho)^{e_\eta}$,
-so that the count of exceptional challenges is the list size times $n$, as in the
-S-two form. BCIKS20 suggests
-$e_\eta = e_n = 2$, which the attack refutes.
-
-In each row, the free constant is the smallest value, rounded up to two
-decimals, that the attack does not refute; the exponential form fixes $c_1 = 1$,
-and the polynomial forms fix $e_n$ or set $e_\eta = e_n$. The last two columns give
-$\log_2 \varepsilon_\mathsf{IOP}$, with $\eta$ chosen anew for each row.
-
-<!-- soundness-sensitivity start -->
-| Key | Form | $c_1$ or $e_\eta$ | $c_2$ or $e_n$ | $N = 2^{28}$ | $N = 2^{21}$ |
-| :--- | :--- | ---: | ---: | ---: | ---: |
-| `exponential` | S-two, $n \cdot c_1 2^{c_2 \mathcal{H}_2(\rho)/\eta}$ (this page) | 1 | 1.37 | -139.4 | -143.2 |
-| `polynomial_linear` | BCIKS20, $n^{e_n} / (\eta\rho)^{e_\eta}$, linear in $n$ | 6.94 | 1 | -121.5 | -126.9 |
-| `polynomial_en_1.5` | BCIKS20 | 5.42 | 1.5 | -115.2 | -123.9 |
-| `polynomial_quadratic` | BCIKS20, quadratic in $n$ | 3.89 | 2 | -108.2 | -120.6 |
-| `polynomial_equal` | BCIKS20, $e_\eta = e_n$ | 2.47 | 2.47 | -101.0 | -117.0 |
-<!-- soundness-sensitivity stop -->
-
-Every form agrees with the attack, yet the results differ by up to 39 bits at
-$N = 2^{28}$ and 27 bits at $N = 2^{21}$.
-Until attacks at other code lengths are known, the conjectured number reflects
-the choice of form as much as the evidence.
-
 On the proven side, the same benchmark contains a Lean-checked proof of
 correlated agreement beyond the Johnson radius for its one parameter set
 ([submission #627](https://github.com/proximity-prize/proximity-prize/pull/627)):
@@ -1341,11 +1402,11 @@ page ends at the Johnson radius.
 
 ## Verifier Checks
 
-This section lists every check that the Rust verifier, `Verifier::verify` in `triton-vm/src/stark.rs`, performs on a proof. A *check* is a place where `Verifier::verify` returns an error, either directly or by propagating one with `?`. The error type is `VerificationError`. It has 16 variants: `Log2PaddedHeightTooLarge`, which enforces the bound on the padded height, and 15 others. One of the 15, `LdtVerificationError`, stands for the checks of the low-degree test. For FRI, whose verifier is in `triton-vm/src/low_degree_test/fri.rs`, they are listed individually below. For STIR, the chapter on [STIR Soundness](stir-soundness.md) lists them. For each check, the table gives the error it returns, the function that performs it, and the part of this page that relies on it. Functions of the FRI verifier belong to `FriVerifier` in `triton-vm/src/low_degree_test/fri.rs`.
+This section lists every check that the Rust verifier, `Verifier::verify` in `triton-vm/src/stark.rs`, performs on a proof. A *check* is a place where `Verifier::verify` returns an error, either directly or by propagating one with `?`. The error type is `VerificationError`. It is `#[non_exhaustive]` and has 16 variants: `Log2PaddedHeightTooLarge`, which enforces the bound on the padded height, and 15 others. One of the 15, `LdtVerificationError`, stands for the checks of the low-degree test. For FRI, whose verifier is in `triton-vm/src/low_degree_test/fri.rs`, they are listed individually below. For STIR, the chapter on [STIR Soundness](stir-soundness.md) lists them. For each check, the table gives the error it returns, the function that performs it, and the part of this page that relies on it. Functions of the FRI verifier belong to `FriVerifier` in `triton-vm/src/low_degree_test/fri.rs`.
 
 | Check | Error | Function | Relied on by |
 | :--- | :--- | :--- | :--- |
-| The proof decodes to a sequence of proof items. | `ProofStreamError::DecodingError`, also wrapped in `LdtVerificationError` | `ProofStream::try_from` | every round: each message has the type the round prescribes |
+| The proof decodes to a sequence of proof items. | `ProofStreamError::DecodingError` | `ProofStream::try_from` | every round: each message has the type the round prescribes |
 | Each item is of the kind the protocol expects next. Rows and segment values are fixed-size arrays, so this also fixes their widths. | `ProofStreamError::UnexpectedItem`, also wrapped in `LdtVerificationError` | `ProofItem::try_into_*` | every round, as above |
 | No item is missing. | `ProofStreamError::EmptyQueue`, also wrapped in `LdtVerificationError` | `ProofStream::dequeue` | every round, as above |
 | $\log_2 N \leqslant 28$ | `Log2PaddedHeightTooLarge` | `Verifier::verify` | [the note on $N$](#the-interactive-oracle-proof); [Query Round](#query-round), where $\vert D \vert \leqslant 2^{31}$ makes the indices uniform; [Concrete Numbers](#concrete-numbers) |
@@ -1365,7 +1426,7 @@ This section lists every check that the Rust verifier, `Verifier::verify` in `tr
 The following checks are not relied on by this page.
 
 - `LdtParameterError`, and `ArithmeticDomainError`, also when wrapped in `LdtVerificationError`. They depend on the parameters and on $\log_2 N$ only, and cannot fail for the default parameters and $\log_2 N \leqslant 28$.
-- `IncorrectNumberOfRowIndices` and `IncorrectNumberOfLowDegTestValues`. The FRI verifier returns exactly $t$ indices and $t$ values, so these checks cannot fail.
+- `IncorrectNumberOfRowIndices` and `IncorrectNumberOfLowDegTestValues`. Either low-degree test returns exactly $t$ indices and $t$ values, so these checks cannot fail. For FRI this is immediate. For STIR, which is the default, `Stir::extract_inclusion_proof` samples exactly as many indices as the first round has queries and `Postscript::first_round_indices` returns all of them, while `Stir::partial_codeword` emits one value per query.
 - `LdtVerificationError::MerkleTreeError`. It arises when the verifier builds the Merkle tree of the last codeword, which cannot fail once the length of that codeword is checked.
 - `SuperfluousProofItems`. Items after the last one the protocol reads influence no challenge and no check.
 
@@ -1374,4 +1435,6 @@ The verifier differs from the protocol on this page in the following four respec
 - **FRI consistency.** The section [Query Round](#query-round) assumes that, for each query $x$, the verifier checks $f_0(\pm x) = y(\pm x)$ and $f_r(x^{2^r}) = \mathrm{fold}(f_{r-1}, z_r)(x^{2^r})$ for every $1 \leqslant r \leqslant R$, with the folding challenges $z_r$ and the fold defined in [FRI](#fri). The verifier compares $f_0$ with $y$ only at $x$, not at $-x$. For $1 \leqslant r < R$, it opens $f_r$ only at $-x^{2^r}$. At $x^{2^r}$, it uses the value it folded from round $r - 1$ in place of $f_r(x^{2^r})$, and it compares a folded value with a committed value only once, for $f_R$ at $x^{2^R}$. Every transcript that passes the assumed checks passes the verifier's checks, but not conversely. The bound $(1 - \delta)^t$, cited from [Block et al., Theorem 4.2](https://eprint.iacr.org/2023/1071), therefore does not apply directly to the verifier as implemented. The soundness of this variant of FRI is the subject of the chapter on [FRI Soundness](fri-soundness.md). It is out of scope for this page, which uses the errors $\varepsilon_{\mathsf{fold},r}$ and $\varepsilon_\mathsf{query}$ as derived for the checks described in [FRI](#fri).
 - **Version.** The verifier absorbs the claim, including `Claim::version`, into the sponge, but does not compare the version with `CURRENT_VERSION`. It checks every claim against the AIR of the current version, whatever version the claim names. So the version binds the proof to the claim only through the transcript, and the soundness error on this page is for claims about the current version of Triton VM.
 - **Bad out-of-domain points.** The verifier does not check whether $\alpha$ is bad in the sense of [Round 3](#round-3-out-of-domain-point). If $\alpha \in H$, `XFieldElement::inverse` panics while computing the zerofiers. If a queried point of $D$ equals $\alpha$, $g\alpha$, $\alpha^k$, or $(\zeta\alpha)^k$, the division in `Stark::deep_update` panics. A panic does not accept. The probability of a bad $\alpha$ is part of $\varepsilon_\alpha$, because the state function counts a bad $\alpha$ as escaping doom, so the soundness error needs no check for it.
+
+  Two further panics are not checks either, and no bound on this page depends on them. `barycentric_evaluate`, which the check on the last polynomial uses, inverts a batch of differences and panics if the sampled point coincides with a point of the evaluation domain of the last codeword; for FRI that domain has 512 points, so this happens with probability about $2^{-183}$. `ProofStream::sample_indices` asserts that the length it samples below is a power of two that fits in a `u32`, which holds for every $\log_2 N \leqslant 28$ at the default expansion factor. Neither accepts a proof.
 - **Length of the public input and output.** The verifier does not bound the length $L$ of the public input or output. The bound $\varepsilon_{\boldsymbol{\chi}}$ holds for $L \leqslant 34N$; the note at the end of [Round 1](#round-1-table-linking-challenges) gives the error for larger $L$.

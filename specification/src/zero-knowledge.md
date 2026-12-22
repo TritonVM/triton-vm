@@ -75,9 +75,16 @@ where:
    quotient segment polynomials.
  - $b(D)$ is the batch randomizer. It is a column of the auxiliary table – the column of index $\mathsf{w}$, which the
    count $\mathsf{w}$ does not include – trace-randomized differently from the trace columns, as detailed in the note
-   under "Determining $h$" below. The weight
-   $w_\mathsf{w}$ multiplying it is zero with probability at most $1/\vert{}\mathbb{E}\vert{}$, which is folded directly
-   into the soundness error.
+   under "Determining $h$" below. The weights are built from the indeterminates that the verifier samples in round 4,
+   as the chapter [Soundness](soundness.md) describes. That round gives each trace polynomial two DEEP
+   quotients, one per out-of-domain point, with weights $\gamma^j \mu^i$; the weight $w_i$ of the equation
+   above is the weight of that pair, and $w_\mathsf{w}$ is the one of the batch randomizer. Each is a product
+   of powers of sampled field elements, so it is zero only if one of those elements is zero, which happens
+   with probability at most $2/\vert{}\mathbb{E}\vert{}$. The argument below assumes $w_\mathsf{w} \neq 0$
+   and establishes witness-independence for every transcript in which it holds; it is not part of the
+   soundness error of the chapter [Soundness](soundness.md), which has no such summand. The argument needs
+   only that $w_\mathsf{w} \neq 0$ and that the right hand side is a codeword, so it does not depend on the
+   weights being sampled independently of each other.
 
 The right hand side, $\boldsymbol{c}$, must be a Reed-Solomon codeword because it is a linear combination of
 Reed-Solomon codewords. Consequently, there must be some low degree polynomial $c(X)$ that agrees with $\boldsymbol{c}$
