@@ -19,8 +19,10 @@ use twenty_first::prelude::*;
 use crate::arithmetic_domain::ArithmeticDomain;
 use crate::low_degree_test::stir::Stir;
 
-/// The largest base-2 logarithm of the length of an obligation's domain.
-pub const MAX_LOG2_DOMAIN_LENGTH: u32 = 32;
+/// The largest base-2 logarithm of the length of an obligation's domain. The
+/// node indices of a Merkle tree over the domain are then less than `2^32`,
+/// as the instruction `merkle_step` of the recursive verifier requires.
+pub const MAX_LOG2_DOMAIN_LENGTH: u32 = 31;
 
 /// An evaluation obligation.
 ///

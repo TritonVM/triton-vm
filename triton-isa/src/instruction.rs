@@ -300,7 +300,6 @@ pub enum AnInstruction<Dest: PartialEq + Default> {
     // Read/write
     ReadIo(NumberOfWords),
     WriteIo(NumberOfWords),
-    WritePcs(NumberOfWords),
 
     // Many-in-One
     MerkleStep,
@@ -311,6 +310,10 @@ pub enum AnInstruction<Dest: PartialEq + Default> {
     // Horner steps
     BHorner3,
     XHorner3,
+
+    // Obligations; last, so that the derived `Hash` of the other variants is
+    // unchanged
+    WritePcs(NumberOfWords),
 }
 
 impl<Dest: PartialEq + Default> AnInstruction<Dest> {
