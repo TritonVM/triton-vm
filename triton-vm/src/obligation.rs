@@ -2,10 +2,10 @@
 //! that a program writes with instruction `write_pcs`, and that the proof of
 //! the program decides.
 //!
-//! An [`Obligation`] states that the function under a Merkle root, on a coset
-//! `L` of a subgroup of order a power of 2, is close to the evaluation of a
-//! polynomial of degree less than a bound `d` that takes prescribed values at
-//! prescribed points. No AIR applies to it.
+//! An [`Obligation`] states that the functions under a Merkle root, on a coset
+//! `L` of a subgroup of order a power of 2, are close, on a common set of
+//! points, to the evaluations of polynomials of degree less than a bound `d`
+//! that take prescribed values at prescribed points. No AIR applies to it.
 
 use arbitrary::Arbitrary;
 use get_size2::GetSize;
@@ -27,17 +27,20 @@ pub const MAX_LOG2_DOMAIN_LENGTH: u32 = 31;
 
 /// An evaluation obligation.
 ///
-/// It states that the function `u : L → 𝔼` committed under [`root`][root] is
-/// close to the evaluation of a polynomial `P` of degree less than
-/// [`degree_bound`][d] with `P(x) = v` for every pair `(x, v)` of
-/// [`evaluations`][e]. The domain `L` is the coset of the subgroup of order
+/// It states that the tuple `u = (u_0, …, u_{c-1})` of functions `L → 𝔼`
+/// committed under [`root`][root] is close to the evaluations of polynomials
+/// `P_0, …, P_{c-1}` of degree less than [`degree_bound`][d] with
+/// `P_l(x_i) = v_{i,l}`, where `c` is the [`width`][c], `x_i` the `i`-th of
+/// the [`points`][x], and `v_{i,l}` entry `i·c + l` of the [`values`][v].
+/// The domain `L` is the coset of the subgroup of order
 /// `2^log2_domain_length` with offset [`domain_offset`][o]. Leaf `r` of the
-/// Merkle tree is `u(o · ω^r)` itself: its three coefficients followed by two
-/// zeros, see [`Obligation::leaf`].
+/// Merkle tree is the hash of the row `u(o · ω^r)`, see [`Obligation::leaf`].
 ///
 /// [root]: Self::root
 /// [d]: Self::degree_bound
-/// [e]: Self::evaluations
+/// [c]: Self::width
+/// [x]: Self::points
+/// [v]: Self::values
 /// [o]: Self::domain_offset
 #[derive(
     Debug, Clone, Eq, PartialEq, Hash, Serialize, Deserialize, GetSize, BFieldCodec, Arbitrary,
@@ -47,7 +50,9 @@ pub struct Obligation {
     pub domain_offset: BFieldElement,
     pub log2_domain_length: u32,
     pub degree_bound: u32,
-    pub evaluations: Vec<(XFieldElement, XFieldElement)>,
+    pub width: u32,
+    pub points: Vec<XFieldElement>,
+    pub values: Vec<XFieldElement>,
 }
 
 impl Obligation {
@@ -62,24 +67,37 @@ impl Obligation {
 
     /// Whether the obligation is well formed: its domain exists and does not
     /// contain 0, the degree bound `d` satisfies `d ≤ |L|/2`, the number `m`
-    /// of evaluations satisfies `1 ≤ m < d`, and the points are distinct and
-    /// lie outside `L`.
+    /// of points satisfies `1 ≤ m < d`, the points are distinct and lie
+    /// outside `L`, and there are `c·m` values for a width `c ≥ 1`.
     pub fn is_well_formed(&self) -> bool {
         let Some(domain) = self.domain() else {
             return false;
         };
         let d = self.degree_bound as usize;
+        let m = self.points.len();
         let len = domain.len();
         let offset_power = self.domain_offset.mod_pow(len as u64);
         self.domain_offset != BFieldElement::new(0)
             && d <= len / 2
-            && !self.evaluations.is_empty()
-            && self.evaluations.len() < d
+            && m >= 1
+            && m < d
+            && self.width >= 1
+            && self.values.len() == self.width as usize * m
             && self
-                .evaluations
+                .points
                 .iter()
-                .all(|&(x, _)| x.mod_pow_u64(len as u64) != offset_power.lift())
-            && self.evaluations.iter().map(|&(x, _)| x).all_unique()
+                .all(|&x| x.mod_pow_u64(len as u64) != offset_power.lift())
+            && self.points.iter().all_unique()
+    }
+
+    /// The values `v_{i,l}` of column `l`, for all points `x_i`.
+    fn column_values(&self, l: usize) -> Vec<XFieldElement> {
+        self.values
+            .iter()
+            .skip(l)
+            .step_by(self.width as usize)
+            .copied()
+            .collect()
     }
 
     /// The obligation stream that a list of obligations corresponds to: the
@@ -104,31 +122,34 @@ impl Obligation {
     }
 
     /// Whether the proof batches the obligation directly into the DEEP word,
-    /// without a STIR round of its own: its domain is `ldt_domain` and the
-    /// degree of its quotient is below `degree_bound`, the degree bound of the
-    /// DEEP word.
+    /// without a round of its own: its domain is `ldt_domain` and the degree
+    /// of its quotient is below `degree_bound`, the degree bound of the DEEP
+    /// word.
     pub fn is_direct(&self, ldt_domain: ArithmeticDomain, degree_bound: usize) -> bool {
-        let quotient_degree_bound = self.degree_bound as usize - self.evaluations.len();
+        let quotient_degree_bound = self.degree_bound as usize - self.points.len();
         self.domain() == Some(ldt_domain) && quotient_degree_bound <= degree_bound
     }
 
-    /// The leaf of the Merkle tree for the value `value`: the value itself,
-    /// padded with zeros. The map is injective, so the root binds the values
-    /// as well as hashed leaves would, and verifying an opening touches no
-    /// sponge.
-    pub fn leaf(value: XFieldElement) -> Digest {
-        let [c0, c1, c2] = value.coefficients;
-        Digest::new([c0, c1, c2, BFieldElement::new(0), BFieldElement::new(0)])
+    /// The leaf of the Merkle tree for the row `row`: the hash of the
+    /// coefficients of its values.
+    pub fn leaf(row: &[XFieldElement]) -> Digest {
+        Tip5::hash_varlen(&row.iter().flat_map(|v| v.coefficients).collect_vec())
     }
+}
+
+/// Row `i` of the codewords `columns`.
+pub(crate) fn row(columns: &[Vec<XFieldElement>], i: usize) -> Vec<XFieldElement> {
+    columns.iter().map(|c| c[i]).collect()
 }
 
 /// A batch of obligations' quotients, as prover and verifier both compute it.
 ///
-/// For each obligation `j` about the function `u_j`, the quotient
-/// `q_j = (u_j - Ans_j) / Z_j` has degree less than `d_j - m_j` if the
-/// obligation holds. Degree correction with randomness `ψ` raises the bound
-/// to a common bound. The batch is the sum of the corrected quotients,
-/// weighted with `θ, θ², …`.
+/// For each obligation `j` about the tuple `u_j` of width `c_j`, the quotient
+/// `q_j = Σ_l θ^l·(u_{j,l} - Ans_{j,l}) / Z_j` has degree less than `d_j - m_j`
+/// if the obligation holds. Degree correction with randomness `ψ` raises the
+/// bound to a common bound. The batch is `Σ_j θ^(1 + s_j)·q_j`, corrected,
+/// with `s_j = c_0 + … + c_{j-1}`: column `l` of obligation `j` has weight
+/// `θ^(1 + s_j + l)`, and no two columns have the same weight.
 #[derive(Debug, Clone)]
 pub(crate) struct QuotientBatch {
     obligations: Vec<QuotientMember>,
@@ -139,7 +160,7 @@ pub(crate) struct QuotientBatch {
 
 #[derive(Debug, Clone)]
 struct QuotientMember {
-    answer: Polynomial<'static, XFieldElement>,
+    answers: Vec<Polynomial<'static, XFieldElement>>,
     zerofier: Polynomial<'static, XFieldElement>,
     num_correction_terms: u64,
 }
@@ -154,12 +175,12 @@ impl QuotientBatch {
         let obligations = obligations
             .into_iter()
             .map(|o| {
-                let quotient_degree_bound = o.degree_bound as usize - o.evaluations.len();
+                let quotient_degree_bound = o.degree_bound as usize - o.points.len();
                 QuotientMember {
-                    answer: Polynomial::lagrange_interpolate_zipped(&o.evaluations),
-                    zerofier: Polynomial::zerofier(
-                        &o.evaluations.iter().map(|&(x, _)| x).collect::<Vec<_>>(),
-                    ),
+                    answers: (0..o.width as usize)
+                        .map(|l| Polynomial::lagrange_interpolate(&o.points, &o.column_values(l)))
+                        .collect(),
+                    zerofier: Polynomial::zerofier(&o.points),
                     num_correction_terms: (degree_bound - quotient_degree_bound) as u64,
                 }
             })
@@ -172,27 +193,34 @@ impl QuotientBatch {
         }
     }
 
-    /// The polynomial of the batch, given the polynomials `P_j` of the
-    /// obligations, in their order.
+    /// The widths of the batch's obligations, in their order.
+    pub(crate) fn widths(&self) -> impl Iterator<Item = usize> + '_ {
+        self.obligations.iter().map(|o| o.answers.len())
+    }
+
+    /// The polynomial of the batch, given the polynomials `P_{j,l}` of the
+    /// obligations, column by column, in the order of the obligations.
     pub(crate) fn polynomial<'a>(
         &self,
-        polynomials: impl IntoIterator<Item = &'a Polynomial<'static, XFieldElement>>,
+        polynomials: impl IntoIterator<Item = &'a Vec<Polynomial<'static, XFieldElement>>>,
     ) -> Polynomial<'static, XFieldElement> {
         let mut weight = XFieldElement::ONE;
         let mut sum = Polynomial::new(vec![]);
-        for (member, polynomial) in self.obligations.iter().zip(polynomials) {
-            weight *= self.theta;
-            let (quotient, _) =
-                (polynomial.clone() - member.answer.clone()).divide(&member.zerofier);
+        for (member, columns) in self.obligations.iter().zip(polynomials) {
+            let mut combination = Polynomial::new(vec![]);
+            for (answer, polynomial) in member.answers.iter().zip_eq(columns) {
+                weight *= self.theta;
+                combination += (polynomial.clone() - answer.clone()).scalar_mul(weight);
+            }
+            let (quotient, _) = combination.divide(&member.zerofier);
             let num_points = usize::try_from(member.num_correction_terms).unwrap();
-            let corrected = Stir::degree_correct(&quotient, self.psi, num_points);
-            sum += corrected.scalar_mul(weight);
+            sum += Stir::degree_correct(&quotient, self.psi, num_points);
         }
         sum
     }
 
-    /// The value of the batch at `x`, given the values `u_j(x)` of the
-    /// obligations' functions, in the order of the obligations.
+    /// The value of the batch at `x`, given the rows `u_j(x)` of the
+    /// obligations, concatenated in the order of the obligations.
     pub(crate) fn value(
         &self,
         x: BFieldElement,
@@ -203,17 +231,21 @@ impl QuotientBatch {
         let psi_x = self.psi * x;
         let mut weight = XFieldElement::ONE;
         let mut sum = XFieldElement::ZERO;
-        for (obligation, &u) in self.obligations.iter().zip(function_values) {
-            weight *= self.theta;
-            let quotient = (u - obligation.answer.evaluate_in_same_field(x))
-                / obligation.zerofier.evaluate_in_same_field(x);
+        let mut function_values = function_values.iter();
+        for obligation in &self.obligations {
+            let mut combination = XFieldElement::ZERO;
+            for (answer, &u) in obligation.answers.iter().zip(&mut function_values) {
+                weight *= self.theta;
+                combination += weight * (u - answer.evaluate_in_same_field(x));
+            }
+            let quotient = combination / obligation.zerofier.evaluate_in_same_field(x);
             let geometric_sum = if psi_x == XFieldElement::ONE {
                 XFieldElement::from(obligation.num_correction_terms + 1)
             } else {
                 (XFieldElement::ONE - psi_x.mod_pow_u64(obligation.num_correction_terms + 1))
                     / (XFieldElement::ONE - psi_x)
             };
-            sum += weight * geometric_sum * quotient;
+            sum += geometric_sum * quotient;
         }
         sum
     }
@@ -221,19 +253,23 @@ impl QuotientBatch {
 
 /// What the prover needs for an [`Obligation`], in the
 /// [`NonDeterminism`](crate::vm::NonDeterminism) of the program that writes
-/// it: the coefficients of its polynomial, its domain, and its points.
+/// it: the coefficients of its polynomials, one list per column, its domain,
+/// and its points.
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize, Arbitrary)]
 pub struct ObligationWitness {
-    pub coefficients: Vec<XFieldElement>,
+    pub coefficients: Vec<Vec<XFieldElement>>,
     pub domain_offset: BFieldElement,
     pub log2_domain_length: u32,
     pub points: Vec<XFieldElement>,
 }
 
 impl ObligationWitness {
-    /// The polynomial of the witness.
-    pub fn polynomial(&self) -> Polynomial<'static, XFieldElement> {
-        Polynomial::new(self.coefficients.clone())
+    /// The polynomials of the witness, one per column.
+    pub fn polynomials(&self) -> Vec<Polynomial<'static, XFieldElement>> {
+        self.coefficients
+            .iter()
+            .map(|c| Polynomial::new(c.clone()))
+            .collect()
     }
 
     /// The domain of the witness, or `None` if it does not exist.
@@ -245,14 +281,23 @@ impl ObligationWitness {
         Some(domain.with_offset(self.domain_offset))
     }
 
-    /// The codeword of the witness on its domain.
-    pub fn codeword(&self) -> Option<Vec<XFieldElement>> {
-        Some(self.domain()?.par_evaluate(&self.polynomial()))
+    /// The codewords of the witness on its domain, one per column.
+    pub fn codewords(&self) -> Option<Vec<Vec<XFieldElement>>> {
+        let domain = self.domain()?;
+        Some(
+            self.polynomials()
+                .iter()
+                .map(|p| domain.par_evaluate(p))
+                .collect(),
+        )
     }
 
-    /// The Merkle tree over the codeword.
-    pub fn merkle_tree(codeword: &[XFieldElement]) -> Option<MerkleTree> {
-        let leaves: Vec<_> = codeword.iter().map(|&v| Obligation::leaf(v)).collect();
+    /// The Merkle tree over the rows of the codewords `columns`, all of length
+    /// `len`.
+    pub fn merkle_tree(columns: &[Vec<XFieldElement>], len: usize) -> Option<MerkleTree> {
+        let leaves: Vec<_> = (0..len)
+            .map(|i| Obligation::leaf(&row(columns, i)))
+            .collect();
         MerkleTree::par_new(&leaves).ok()
     }
 
@@ -263,28 +308,30 @@ impl ObligationWitness {
     }
 
     /// The obligation that the witness discharges, with degree bound
-    /// `degree_bound`, together with the codeword and its Merkle tree.
+    /// `degree_bound`, together with the codewords and their Merkle tree.
     pub fn commit(
         &self,
         degree_bound: u32,
-    ) -> Option<(Obligation, Vec<XFieldElement>, MerkleTree)> {
-        let codeword = self.codeword()?;
-        let merkle_tree = Self::merkle_tree(&codeword)?;
+    ) -> Option<(Obligation, Vec<Vec<XFieldElement>>, MerkleTree)> {
+        let codewords = self.codewords()?;
+        let merkle_tree = Self::merkle_tree(&codewords, self.domain()?.len())?;
         let root = merkle_tree.root();
-        let polynomial = self.polynomial();
-        let evaluations = self
+        let polynomials = self.polynomials();
+        let values = self
             .points
             .iter()
-            .map(|&x| (x, polynomial.evaluate(x)))
+            .flat_map(|&x| polynomials.iter().map(move |p| p.evaluate(x)))
             .collect();
         let obligation = Obligation {
             root,
             domain_offset: self.domain_offset,
             log2_domain_length: self.log2_domain_length,
             degree_bound,
-            evaluations,
+            width: u32::try_from(polynomials.len()).ok()?,
+            points: self.points.clone(),
+            values,
         };
-        Some((obligation, codeword, merkle_tree))
+        Some((obligation, codewords, merkle_tree))
     }
 }
 
@@ -308,15 +355,33 @@ mod tests {
     #[macro_rules_attr::apply(test)]
     fn obligation_with_a_repeated_point_is_malformed() {
         let x = xfe!([3, 1, 4]);
-        let obligation = |evaluations| Obligation {
+        let obligation = |points: Vec<_>| Obligation {
             root: Digest::default(),
             domain_offset: bfe!(1),
             log2_domain_length: 4,
             degree_bound: 8,
-            evaluations,
+            width: 1,
+            values: vec![xfe!(1); points.len()],
+            points,
         };
-        assert!(obligation(vec![(x, xfe!(1))]).is_well_formed());
-        assert!(!obligation(vec![(x, xfe!(1)), (x, xfe!(1))]).is_well_formed());
+        assert!(obligation(vec![x]).is_well_formed());
+        assert!(!obligation(vec![x, x]).is_well_formed());
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn obligation_needs_width_times_points_values() {
+        let obligation = |width, num_values| Obligation {
+            root: Digest::default(),
+            domain_offset: bfe!(1),
+            log2_domain_length: 4,
+            degree_bound: 8,
+            width,
+            points: vec![xfe!([3, 1, 4]), xfe!([1, 5, 9])],
+            values: vec![xfe!(1); num_values],
+        };
+        assert!(obligation(3, 6).is_well_formed());
+        assert!(!obligation(3, 5).is_well_formed());
+        assert!(!obligation(0, 0).is_well_formed());
     }
 
     #[macro_rules_attr::apply(proptest)]
@@ -346,7 +411,9 @@ mod tests {
             domain_offset: bfe!(1),
             log2_domain_length: 0,
             degree_bound: 0,
-            evaluations: vec![(xfe!(0), xfe!(0)); num_points],
+            width: 2,
+            points: vec![xfe!(0); num_points],
+            values: vec![xfe!(0); 2 * num_points],
         };
         let stream_len = Obligation::stream(&vec![dummy; num_obligations]).len();
         let program = copy_input_to_obligations(stream_len);
@@ -374,7 +441,9 @@ mod tests {
         let mut rng = rand::rng();
         let witnesses = (0..num_obligations)
             .map(|_| ObligationWitness {
-                coefficients: (0..degree_bound).map(|_| rng.random()).collect(),
+                coefficients: (0..2)
+                    .map(|_| (0..degree_bound).map(|_| rng.random()).collect())
+                    .collect(),
                 domain_offset: domain.offset(),
                 log2_domain_length: domain.len().ilog2(),
                 points: (0..num_points).map(|_| rng.random()).collect(),
@@ -400,7 +469,7 @@ mod tests {
         stark.verify(&claim, &proof).unwrap();
 
         let mut wrong_claim = claim.clone();
-        wrong_claim.obligations[1].evaluations[2].1 += xfe!(1);
+        wrong_claim.obligations[1].values[5] += xfe!(1);
         assert!(stark.verify(&wrong_claim, &proof).is_err());
     }
 
@@ -409,11 +478,14 @@ mod tests {
     fn witness_on_subgroup(
         log2_len: u32,
         degree_bound: usize,
+        width: usize,
         num_points: usize,
     ) -> ObligationWitness {
         let mut rng = rand::rng();
         ObligationWitness {
-            coefficients: (0..degree_bound).map(|_| rng.random()).collect(),
+            coefficients: (0..width)
+                .map(|_| (0..degree_bound).map(|_| rng.random()).collect())
+                .collect(),
             domain_offset: bfe!(1),
             log2_domain_length: log2_len,
             points: (0..num_points).map(|_| rng.random()).collect(),
@@ -423,8 +495,8 @@ mod tests {
     #[macro_rules_attr::apply(test)]
     fn obligations_with_and_without_a_round_are_proven_and_verified() {
         let stark = Stark::default();
-        let rounds = [(1 << 9, 4), (300, 1)].map(|(degree_bound, num_points)| {
-            let witness = witness_on_subgroup(12, degree_bound, num_points);
+        let rounds = [(1 << 9, 3, 4), (300, 1, 1)].map(|(degree_bound, width, num_points)| {
+            let witness = witness_on_subgroup(12, degree_bound, width, num_points);
             let obligation = witness.obligation(degree_bound as u32).unwrap();
             (witness, obligation)
         });
@@ -436,7 +508,9 @@ mod tests {
             rounds[0].1.clone(),
             rounds[1].1.clone(),
         ];
-        dummies[0].evaluations.truncate(2);
+        dummies[0].points.truncate(2);
+        dummies[0].width = 2;
+        dummies[0].values.truncate(4);
         let stream_len = Obligation::stream(&dummies).len();
         let program = copy_input_to_obligations(stream_len);
         let (mut witnesses, mut obligations) =
@@ -451,8 +525,12 @@ mod tests {
         assert_eq!(obligations, claim.obligations);
         stark.verify(&claim, &proof).unwrap();
 
+        let mut wrong_claim = claim.clone();
+        wrong_claim.obligations[1].values[10] += xfe!(1);
+        assert!(stark.verify(&wrong_claim, &proof).is_err());
+
         let mut wrong_claim = claim;
-        wrong_claim.obligations[2].evaluations[0].1 += xfe!(1);
+        wrong_claim.obligations[2].values[0] += xfe!(1);
         assert!(stark.verify(&wrong_claim, &proof).is_err());
     }
 

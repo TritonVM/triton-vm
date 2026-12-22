@@ -944,10 +944,10 @@ impl Prover {
         profiler!(stop "open trace leafs");
 
         profiler!(start "open obligations");
-        for (codeword, merkle_tree) in obligation_openings {
+        for (codewords, merkle_tree) in obligation_openings {
             let values = revealed_current_row_indices
                 .iter()
-                .map(|&i| codeword[i])
+                .flat_map(|&i| crate::obligation::row(&codewords, i))
                 .collect();
             let authentication_structure =
                 merkle_tree.authentication_structure(&revealed_current_row_indices)?;
@@ -959,7 +959,7 @@ impl Prover {
         Ok(proof_stream.into())
     }
 
-    /// The codeword, the Merkle tree and the polynomial of each of the claim's
+    /// The codewords, the Merkle tree and the polynomials of each of the claim's
     /// obligations, from the witnesses in the execution trace. Fails if an
     /// obligation does not match its witness.
     fn obligation_commitments(
@@ -981,16 +981,17 @@ impl Prover {
             .enumerate()
             .map(|(j, (obligation, witness))| {
                 let mismatch = || ProvingError::ObligationWitnessMismatch(j);
-                if witness.coefficients.len() > obligation.degree_bound as usize {
+                let degree_bound = obligation.degree_bound as usize;
+                if witness.coefficients.iter().any(|c| c.len() > degree_bound) {
                     return Err(mismatch());
                 }
-                let (expected, codeword, merkle_tree) = witness
+                let (expected, codewords, merkle_tree) = witness
                     .commit(obligation.degree_bound)
                     .ok_or_else(mismatch)?;
                 if &expected != obligation {
                     return Err(mismatch());
                 }
-                Ok((codeword, merkle_tree, witness.polynomial()))
+                Ok((codewords, merkle_tree, witness.polynomials()))
             })
             .collect()
     }
