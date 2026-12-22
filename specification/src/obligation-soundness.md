@@ -372,7 +372,7 @@ times $\varepsilon_{\mu\nu\gamma}$.
 | Check | Error | Function | Relied on by |
 | :--- | :--- | :--- | :--- |
 | Each obligation is well formed. | `MalformedObligation` | `ObligationPlan::new` | [Obligations](#obligations): the lemma on quotients |
-| Each obligation that is not direct is supported. | `UnsupportedObligation` | `ObligationPlan::new` | [Fold Rounds](#fold-rounds) |
+| The low-degree test is STIR, and each obligation that is not direct is supported. | `UnsupportedObligation` | `ObligationPlan::new` | [Fold Rounds](#fold-rounds) |
 | Each fold round sends $\mathsf{s}$ out-of-domain values and $\mathsf{k}$ values per distinct queried point, and each committed word is opened at every first-round query. | `IncorrectNumberOfObligationValues` | `ObligationPlan::verify`, `ObligationCheck::read_openings` | [Fold Rounds](#fold-rounds), [Low-Degree Test](#low-degree-test) |
 | The opened values are in the trees of the obligations' functions and of the words $g$. | `ObligationAuthenticationFailure` | `ObligationPlan::verify`, `ObligationCheck::read_openings` | every value of $u_j$ and $g$ the analysis uses |
 | $f_0(x) = y'(x)$ at the point $x$ of each first-round query | `CombinationCodewordMismatch` | `Verifier::verify`, with `ObligationCheck::value` | [Batch](#batch), [Low-Degree Test](#low-degree-test) |
