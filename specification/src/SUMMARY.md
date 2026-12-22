@@ -31,6 +31,7 @@
 - [Soundness](soundness.md)
     + [FRI Soundness](fri-soundness.md)
     + [STIR Soundness](stir-soundness.md)
+    + [Obligation Soundness](obligation-soundness.md)
 - [Completeness](completeness.md)
 
 ---

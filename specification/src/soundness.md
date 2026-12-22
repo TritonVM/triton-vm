@@ -6,7 +6,9 @@ system is *sound with soundness error $\varepsilon$* if, for every false claim,
 every prover convinces the verifier with probability at most $\varepsilon$.
 
 For Triton VM, the claim consists of the program digest, the version of Triton
-VM, the public input, and the public output. A witness for the claim consists of
+VM, the public input, the public output, and a list of obligations. This page
+treats claims without obligations; the chapter on
+[Obligation Soundness](obligation-soundness.md) extends it to the others. A witness for the claim consists of
 a program whose digest is the one in the claim, together with the secret input
 (the non-determinism) and the initial RAM under which that program, run on the
 claim's public input, halts and produces the claim's public output.
@@ -166,6 +168,10 @@ a verifier challenge.
 
 The verifier also checks, at each queried index of the first FRI round, that $y$
 is consistent with the opened rows of the main, auxiliary, and quotient tables.
+
+For a claim with obligations, obligation rounds follow round 4, and the
+low-degree test runs on a word $y'$ that adds words of the obligations to $y$.
+The chapter on [Obligation Soundness](obligation-soundness.md) describes them.
 
 > **Note:** The prover chooses $N$, and the verifier rejects $\log_2 N > 28$.
 > This page reports the error for $N = 2^{28}$, the largest accepted trace
