@@ -621,7 +621,7 @@ impl StirParameters {
     //
     // Since 0 < δ < 1, we know that log₂(1 - δ) < 0:
     //             t ⩾ -security_level / log₂(1-δ)
-    fn num_in_domain_queries(&self, log2_expansion_factor: usize) -> SetupResult<usize> {
+    pub(crate) fn num_in_domain_queries(&self, log2_expansion_factor: usize) -> SetupResult<usize> {
         let rs_code = ReedSolomonCode::new(log2_expansion_factor).with_soundness(self.soundness);
         let proximity_parameter = rs_code.proximity_parameter()?;
         let num_queries = -(self.security_level as f64) / (1.0 - proximity_parameter).log2();
@@ -688,7 +688,7 @@ impl StirParameters {
     //
     // Long story short:
     //   s ⩾ (security_level - 1 + 2·log₂(ℓ)) / (log₂(|𝔽|) - log₂(d))
-    fn num_ood_queries(
+    pub(crate) fn num_ood_queries(
         &self,
         log2_poly_degree: u32,
         log2_expansion_factor: usize,
@@ -1013,7 +1013,7 @@ impl Stir {
     /// # Panics
     ///
     /// Panics if the folding factor is 0.
-    fn fold_polynomial<FF>(
+    pub(crate) fn fold_polynomial<FF>(
         poly: &Polynomial<FF>,
         folding_factor: usize,
         folding_randomness: FF,
@@ -1036,7 +1036,7 @@ impl Stir {
     /// `c_j = r·c_(j-1) + p_j - r^(num_points+1)·p_(j-num_points-1)`, which
     /// takes time linear in the length of `poly` instead of the product of
     /// both lengths.
-    fn degree_correct(
+    pub(crate) fn degree_correct(
         poly: &Polynomial<XFieldElement>,
         randomness: XFieldElement,
         num_points: usize,

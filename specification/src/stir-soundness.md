@@ -163,9 +163,9 @@ The protocol constants are those of section [Concrete Numbers](soundness.md#conc
 | `eps_shift_fold` | $\max_i \mathrm{err}^\star(d_i / \mathsf{k}, \rho_i, \delta_i, \mathsf{k})$ | -105.0 | -148.4 | -115.8 | -152.2 |
 | `eps_shift` | $\max_i \varepsilon_{\mathsf{shift},i}$ | -84.0 | -137.3 | -84.0 | -140.9 |
 | `eps_final` | $\varepsilon_\mathsf{fin}$ | -104.0 | -164.5 | -85.0 | -152.1 |
-| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -84.00 | -136.60 | -84.00 | -140.90 |
-| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -81.54 | -135.50 | -81.83 | -140.04 |
-| `eps_iop_theorem_4_1` | $\varepsilon_\mathsf{IOP}$ with $\mathrm{err}^\star_{4.1}$ in the proven regime | -80.79 | -135.50 | -81.60 | -140.04 |
+| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -84.00 | -136.59 | -84.00 | -140.90 |
+| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -81.54 | -135.49 | -81.83 | -140.04 |
+| `eps_iop_theorem_4_1` | $\varepsilon_\mathsf{IOP}$ with $\mathrm{err}^\star_{4.1}$ in the proven regime | -80.79 | -135.49 | -81.60 | -140.04 |
 <!-- stir-soundness-results stop -->
 
 The row `eps_iop` is the knowledge error of Triton VM's IOP with STIR as the low-degree test, under the two assumptions on curves in both regimes and, in the conjectured regime, the assumptions of the chapter on Soundness. The last row replaces $\mathrm{err}^\star$ by the proven $\mathrm{err}^\star_{4.1}$ of the STIR paper, Theorem 4.1, in the proven regime, with $\eta$ and the $\eta'_i$ chosen anew; it needs only the mutual assumption for the first fold. In the conjectured regime, it equals `eps_iop`.

@@ -147,6 +147,10 @@ proof_items!(
     // the tables' rows apply.
     FriResponse(FriResponse) => false, try_into_fri_response,
     StirResponse(StirResponse) => false, try_into_stir_response,
+
+    // The values of an obligation's function at the queried indices. Like the
+    // tables' rows, they are authenticated against a root in the claim.
+    ObligationValues(Vec<XFieldElement>) => false, try_into_obligation_values,
 );
 
 #[cfg(test)]

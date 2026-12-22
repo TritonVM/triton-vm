@@ -211,7 +211,9 @@ impl TestableProgram {
 
         let claim = Claim::about_program(&program).with_input(public_input.clone());
         let (aet, stdout) = VM::trace_execution(program, public_input, non_determinism).unwrap();
-        let claim = claim.with_output(stdout);
+        let obligations = crate::obligation::Obligation::decode_stream(&aet.obligation_stream)
+            .unwrap_or_default();
+        let claim = claim.with_output(stdout).with_obligations(obligations);
 
         // construct master main table
         let padded_height = aet.padded_height();
