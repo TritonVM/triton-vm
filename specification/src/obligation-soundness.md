@@ -170,8 +170,9 @@ The first condition makes every queried point lie outside $D$. The second makes
 $\mathsf{RS}[D, B/\mathsf{k}]$ a subcode of $\mathsf{RS}[D, d_y]$, so that every
 word on $D$ has at most $\ell$ codewords of $\mathsf{RS}[D, B/\mathsf{k}]$
 within distance $\delta$, and it keeps the degree correction of $h$
-non-negative. The third keeps the degree bound $B/\mathsf{k} - \vert G \vert$ of
-the quotient positive.
+non-negative. The condition $t + \mathsf{s} < B/\mathsf{k}$ keeps the degree bound
+$B/\mathsf{k} - \vert G \vert$ of the quotient positive. The analysis below does
+not use $t \leqslant \vert L \vert / \mathsf{k}$.
 
 ## The State Function
 
@@ -334,7 +335,9 @@ it takes any member $Q$ and outputs the witness $P_j := A_j + Z_j Q$. In the
 proven regime, $\delta_j$ lies below the Johnson radius of that code, whose rate
 is at most $\rho$ for a direct obligation and at most $\rho_j$ for the others,
 so the step runs in polynomial time. In the conjectured regime, it needs the
-decoder that the note of that section assumes. The step uses no randomness.
+decoder that the note of that section assumes, extended to the codes of the
+obligations: an efficient decoder up to the Elias radius for every code
+$\mathsf{RS}[L_j, d_j - m_j]$. The step uses no randomness.
 
 By the lemma on quotients, this step finds a witness of $\mathsf{C}_j$ if and
 only if $\mathsf{C}_j$ holds at radius $\delta_j$, that is, if and only if the
@@ -383,8 +386,8 @@ times $\varepsilon_{\mu\nu\gamma}$, up to a factor between 3/4 and 1.
 | Check | Error | Function | Relied on by |
 | :--- | :--- | :--- | :--- |
 | Each obligation is well formed. | `MalformedObligation` | `ObligationPlan::new` | [Obligations](#obligations): the lemma on quotients |
-| The low-degree test is STIR, and each obligation that is not direct is supported. | `UnsupportedObligation` | `ObligationPlan::new` | [Fold Rounds](#fold-rounds) |
-| Each fold round sends $\mathsf{s}$ out-of-domain values and $\mathsf{k}$ values per distinct queried point, and each committed word is opened at every first-round query. | `IncorrectNumberOfObligationValues` | `ObligationPlan::verify`, `ObligationCheck::read_openings` | [Fold Rounds](#fold-rounds), [Low-Degree Test](#low-degree-test) |
+| The low-degree test is STIR, and each obligation that is not direct is supported. | `UnsupportedObligation` | `ObligationPlan::new` | [Fold Rounds](#fold-rounds); the requirement of STIR, for [Batch](#batch) and [Low-Degree Test](#low-degree-test) |
+| Each fold round sends $\mathsf{s}$ out-of-domain values and $\mathsf{k}$ values per distinct queried point, and the function of each direct obligation and each word $g$ are opened at every first-round query. | `IncorrectNumberOfObligationValues` | `ObligationPlan::verify`, `ObligationCheck::read_openings` | [Fold Rounds](#fold-rounds), [Low-Degree Test](#low-degree-test) |
 | The opened values are in the trees of the obligations' functions and of the words $g$. | `ObligationAuthenticationFailure` | `ObligationPlan::verify`, `ObligationCheck::read_openings` | every value of $u_j$ and $g$ the analysis uses |
 | $f_0(x) = y'(x)$ at the point $x$ of each first-round query | `CombinationCodewordMismatch` | `Verifier::verify`, with `ObligationCheck::value` | [Batch](#batch), [Low-Degree Test](#low-degree-test) |
 
