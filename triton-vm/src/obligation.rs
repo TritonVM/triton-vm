@@ -9,6 +9,7 @@
 
 use arbitrary::Arbitrary;
 use get_size2::GetSize;
+use itertools::Itertools;
 use num_traits::ConstOne;
 use num_traits::ConstZero;
 use serde::Deserialize;
@@ -61,8 +62,8 @@ impl Obligation {
 
     /// Whether the obligation is well formed: its domain exists and does not
     /// contain 0, the degree bound `d` satisfies `folding_factor ≤ d ≤ |L|/2`,
-    /// the number `m` of evaluations satisfies `1 ≤ m < d`, and no point lies
-    /// in `L`.
+    /// the number `m` of evaluations satisfies `1 ≤ m < d`, and the points are
+    /// distinct and lie outside `L`.
     pub fn is_well_formed(&self, folding_factor: usize) -> bool {
         let Some(domain) = self.domain() else {
             return false;
@@ -79,6 +80,7 @@ impl Obligation {
                 .evaluations
                 .iter()
                 .all(|&(x, _)| x.mod_pow_u64(len as u64) != offset_power.lift())
+            && self.evaluations.iter().map(|&(x, _)| x).all_unique()
     }
 
     /// The obligation stream that a list of obligations corresponds to: the
@@ -303,6 +305,20 @@ mod tests {
     use crate::prelude::*;
     use crate::tests::proptest;
     use crate::tests::test;
+
+    #[macro_rules_attr::apply(test)]
+    fn obligation_with_a_repeated_point_is_malformed() {
+        let x = xfe!([3, 1, 4]);
+        let obligation = |evaluations| Obligation {
+            root: Digest::default(),
+            domain_offset: bfe!(1),
+            log2_domain_length: 4,
+            degree_bound: 8,
+            evaluations,
+        };
+        assert!(obligation(vec![(x, xfe!(1))]).is_well_formed(8));
+        assert!(!obligation(vec![(x, xfe!(1)), (x, xfe!(1))]).is_well_formed(8));
+    }
 
     #[macro_rules_attr::apply(proptest)]
     fn stream_decodes_to_the_obligations(
