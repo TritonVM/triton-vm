@@ -180,7 +180,9 @@ pub enum ProvingError {
     #[error("obligation {0} is not well formed")]
     MalformedObligation(usize),
 
-    #[error("obligation {0} is not on the domain of the low-degree test")]
+    #[error(
+        "obligation {0} is unsupported, or the claim has more obligations than {0}, or the low-degree test is FRI"
+    )]
     UnsupportedObligation(usize),
 
     #[error("expected row of length {expected_len} but got {actual_len}")]
@@ -235,7 +237,9 @@ pub enum VerificationError {
     #[error("obligation {0} is not well formed")]
     MalformedObligation(usize),
 
-    #[error("obligation {0} is not on the domain of the low-degree test")]
+    #[error(
+        "obligation {0} is unsupported, or the claim has more obligations than {0}, or the low-degree test is FRI"
+    )]
     UnsupportedObligation(usize),
 
     #[error("received the wrong number of values of an obligation's function")]

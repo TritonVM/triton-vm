@@ -126,7 +126,10 @@ the program writes the obligations, and every $\mathsf{C}_j$ holds at radius
 $\delta_j$. A witness of the claim is a witness in the sense of that chapter
 together with a witness of each obligation.
 
-An obligation is *direct* if $L = D$ and $d - m \leqslant d_y$. Let $J_D$ be the
+An obligation is *direct* if its domain has the offset and the length of $D$,
+$o = o_D$ and $\vert L \vert = \vert D \vert$, and $d - m \leqslant d_y$. A
+different offset of the same coset is not direct, and $L \cap D \neq \emptyset$
+makes it unsupported. Let $J_D$ be the
 set of the indices of the direct obligations, $n_D := \vert J_D \vert$, and
 $J_R$ the set of the others. Each direct obligation gets the radius
 $\delta_j := \delta$. Its code $\mathsf{RS}[D, d_j - m_j]$ has rate

@@ -76,10 +76,13 @@ impl RoundGroup {
 
 impl ObligationPlan {
     /// Classify the obligations and derive the parameters of every group.
-    /// Fails with the index of an obligation the proof cannot decide: one that
-    /// is not well formed, or one of a group whose `L` meets `D`, whose degree
-    /// bound `B` exceeds that of the DEEP word, or whose `B` leaves no room for
-    /// the quotient of `g` by its out-of-domain points and queries.
+    /// Fails if the low-degree test is FRI (index 0), if there are more than
+    /// [`MAX_NUM_OBLIGATIONS`] obligations (index `MAX_NUM_OBLIGATIONS`), or
+    /// with the index of the first obligation the proof cannot decide: one that
+    /// is not well formed, or one of a round whose `L` meets `D`, whose degree
+    /// bound `B` exceeds that of the DEEP word, whose `t` exceeds `|L|`, or
+    /// whose `B` leaves no room for the quotient of `g` by its out-of-domain
+    /// points and queries.
     pub(super) fn new(
         stark: &Stark,
         obligations: &[Obligation],
