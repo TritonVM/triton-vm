@@ -258,7 +258,7 @@ impl ObligationPlan {
                 .expect("the domain of the low-degree test has a valid length");
             proof_stream.enqueue(ProofItem::MerkleRoot(tree.root()));
 
-            let ood_points = proof_stream.sample_scalars(group.num_ood_points);
+            let ood_points = proof_stream.sample_points_outside_base_field(group.num_ood_points);
             let ood_values = ood_points
                 .iter()
                 .map(|&x| combination.evaluate_in_same_field(x))
@@ -461,7 +461,7 @@ impl ObligationPlan {
             let batch = QuotientBatch::new(members, challenges, group.quotient_degree_bound);
             let root = proof_stream.dequeue()?.try_into_merkle_root()?;
 
-            let ood_points = proof_stream.sample_scalars(group.num_ood_points);
+            let ood_points = proof_stream.sample_points_outside_base_field(group.num_ood_points);
             let ood_values = proof_stream.dequeue()?.try_into_stir_ood_values()?;
             if ood_values.len() != ood_points.len() {
                 return Err(VerificationError::IncorrectNumberOfObligationValues);

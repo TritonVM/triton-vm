@@ -634,7 +634,7 @@ impl Prover {
 
         profiler!(start "out-of-domain rows");
         let trace_domain_generator = master_main_table.domains().trace.generator();
-        let out_of_domain_point_curr_row = proof_stream.sample_scalars(1)[0];
+        let out_of_domain_point_curr_row = Stark::sample_out_of_domain_point(&mut proof_stream);
         let out_of_domain_point_next_row = trace_domain_generator * out_of_domain_point_curr_row;
 
         let out_of_domain_points = [out_of_domain_point_curr_row, out_of_domain_point_next_row];
@@ -1945,7 +1945,7 @@ impl Verifier {
         profiler!(start "dequeue ood point and rows" ("hash"));
         let trace_domain_generator =
             ArithmeticDomain::generator_for_length(trace_domain_len as u64)?;
-        let out_of_domain_point_curr_row = proof_stream.sample_scalars(1)[0];
+        let out_of_domain_point_curr_row = Stark::sample_out_of_domain_point(&mut proof_stream);
         let out_of_domain_point_next_row = trace_domain_generator * out_of_domain_point_curr_row;
         let ood_point_curr_row_pow_num_segments =
             out_of_domain_point_curr_row.mod_pow_u32(NUM_QUOTIENT_SEGMENTS as u32);
@@ -2712,6 +2712,15 @@ impl Stark {
     /// out-of-domain evaluation `f(α)`, and the out-of-domain domain point
     /// `α`, apply the DEEP update: `(f(x) - f(α)) / (x - α)`.
     #[inline]
+    /// The out-of-domain point α, sampled again until `α^k` lies outside the
+    /// base field, for `k` the number of quotient segments. Then α, gα, `α^k`
+    /// and `(ζα)^k` all lie outside the base field, which contains every
+    /// domain, so no zerofier vanishes at α and no DEEP update divides by 0.
+    pub fn sample_out_of_domain_point(proof_stream: &mut ProofStream) -> XFieldElement {
+        let k = NUM_QUOTIENT_SEGMENTS as u32;
+        proof_stream.sample_scalars_until(1, |a| a[0].mod_pow_u32(k).unlift().is_none())[0]
+    }
+
     fn deep_update(
         in_domain_point: BFieldElement,
         in_domain_value: XFieldElement,
