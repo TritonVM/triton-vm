@@ -88,7 +88,8 @@ impl RoundGroup {
 
 impl ObligationPlan {
     /// Classify the obligations and derive the parameters of every group.
-    /// Fails if the low-degree test is FRI (index 0), if there are more than
+    /// Fails if the claim has obligations and the low-degree test is FRI (index
+    /// 0), if there are more than
     /// [`MAX_NUM_OBLIGATIONS`] obligations (index `MAX_NUM_OBLIGATIONS`), or
     /// with the index of the first obligation the proof cannot decide: one that
     /// is not well formed apart from repeated points, which
