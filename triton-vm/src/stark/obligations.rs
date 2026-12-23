@@ -93,9 +93,9 @@ impl ObligationPlan {
     /// [`MAX_NUM_OBLIGATIONS`] obligations (index `MAX_NUM_OBLIGATIONS`), or
     /// with the index of the first obligation the proof cannot decide: one that
     /// is not well formed apart from repeated points, which
-    /// [`ObligationPlan::verify`] finds, one whose proof items could reach
-    /// [`MAX_OBLIGATION_ITEM_LEN`] words or together
-    /// [`MAX_OBLIGATIONS_PROOF_LEN`], or one of a round whose degree
+    /// [`ObligationPlan::verify`] finds, one whose bound
+    /// [`obligation_proof_len`] reaches [`MAX_OBLIGATION_ITEM_LEN`] or takes the
+    /// sum of the bounds so far past [`MAX_OBLIGATIONS_PROOF_LEN`], or one of a round whose degree
     /// bound `B` exceeds that of the DEEP word, whose `t` exceeds `|L|`, or
     /// whose `B` leaves no room for the quotient of `g` by its out-of-domain
     /// points and queries, or for which the number of queries or out-of-domain
@@ -196,9 +196,9 @@ impl ObligationPlan {
     }
 
     /// Add the bound on the words of the proof items of the obligation, with
-    /// `t` queries and `s` out-of-domain points, to `proof_len`. Fails if an
-    /// item or all items of the obligations could exceed the size that the
-    /// recursive verifier reads.
+    /// `t` queries and `s` out-of-domain points, to `proof_len`. Fails if the
+    /// bound is at least [`MAX_OBLIGATION_ITEM_LEN`] or the sum exceeds
+    /// [`MAX_OBLIGATIONS_PROOF_LEN`].
     fn fits(
         obligation_index: usize,
         obligation: &Obligation,
