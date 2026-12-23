@@ -125,7 +125,7 @@ outside the domain.
 
 For $o' \in \mathbb{F} \setminus \{0\}$, the obligation *relabeled to $o'$*
 has the domain $L' := o' \langle \omega_L \rangle$, the points
-$x'_i := \rho x_i$ with $\rho := o'/o$, and otherwise the same root, degree
+$x'_i := \kappa x_i$ with $\kappa := o'/o$, and otherwise the same root, degree
 bound, width and values. It reads the committed words as words
 $u'_l \colon L' \to \mathbb{E}$ with $u'_l(o' \omega_L^k) := u_l(o \omega_L^k)$.
 
@@ -133,11 +133,11 @@ $u'_l \colon L' \to \mathbb{E}$ with $u'_l(o' \omega_L^k) := u_l(o \omega_L^k)$.
 the obligation relabeled to $o'$ does, and it is well formed if and only if the
 relabeled obligation is.
 
-*Proof.* $P \mapsto P'$ with $P'(X) := P(X / \rho)$ is a bijection of the
+*Proof.* $P \mapsto P'$ with $P'(X) := P(X / \kappa)$ is a bijection of the
 polynomials of degree less than $d$ onto themselves. $u'_l$ agrees with $P'_l$ at
 $o' \omega_L^k$ if and only if $u_l$ agrees with $P_l$ at $o \omega_L^k$, and
 $P'_l(x'_i) = P_l(x_i)$. So the witnesses of the two obligations correspond,
-with the same agreement sets of indices. Multiplication by $\rho$ maps $L$ onto
+with the same agreement sets of indices. Multiplication by $\kappa$ maps $L$ onto
 $L'$ and keeps distinct points distinct, so $x_i \notin L$ if and only if
 $x'_i \notin L'$. ∎
 
@@ -156,7 +156,11 @@ does not divide $2^k \leqslant 2^{31}$.
 A claim with obligations $\mathsf{C}_1, \ldots, \mathsf{C}_n$ is *true at radii*
 $(\delta_j)_j$ if it is true in the sense of the chapter on Soundness, so that
 the program writes the obligations, and every $\mathsf{C}_j$ holds at radius
-$\delta_j$. A witness of the claim is a witness in the sense of that chapter
+$\delta_j$. The radii, and which obligations are direct, depend on the padded
+height $N$, which the prover chooses (chapter on Soundness), through $D$ and
+$\delta$; the relation is the one for the $N$ of the proof. A consumer of an
+obligation may rely only on the largest radius it gets over the $N$ that the
+verifier accepts. A witness of the claim is a witness in the sense of that chapter
 together with a witness of each obligation.
 
 An obligation is *direct* if $\vert L \vert = \vert D \vert$ and
@@ -286,7 +290,8 @@ $\varepsilon_{\mathsf{out},j}$.
 
 If the claim has an obligation that is not well formed, or is rejected with
 `UnsupportedObligation`, every partial transcript is doomed. These conditions
-depend on the claim alone, and the verifier rejects every such transcript, so
+depend on the claim and on $\log_2 N$, which the prover sends before the first
+challenge, and the verifier rejects every such transcript, so
 the rest of this page assumes that every obligation is well formed and
 supported.
 
@@ -418,7 +423,9 @@ set of that size. Each kept tuple is a codeword within distance $\delta_j$ of
 the interleaved code $\mathsf{RS}[L_j, d_j - m_j]^{l + 1}$, whose relative
 distance is that of $\mathsf{RS}[L_j, d_j - m_j]$, so at most the Johnson list
 size of that code are kept. If a tuple of all $c_j$ columns is kept, the
-extractor outputs the witness $P_l := A_{j,l} + Z_j Q_l$. In the proven regime,
+extractor outputs the witness $P_l := A_{j,l} + Z_j Q_l$ of the relabeled
+obligation, and $P_l(\kappa_j X)$, with $\kappa_j$ the factor of its
+relabeling, is one of the obligation itself, by the lemma on relabeling. In the proven regime,
 $\delta_j$ lies below the Johnson radius of that code, whose rate is at most
 $\rho$ for a direct obligation and at most $\rho_j$ for the others, so the step
 runs in polynomial time. In the conjectured regime, it needs the decoder that
