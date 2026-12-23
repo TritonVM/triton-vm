@@ -2728,7 +2728,6 @@ impl Stark {
     /// out-of-domain evaluation `f(α)`, and the out-of-domain domain point
     /// `α`, apply the DEEP update: `(f(x) - f(α)) / (x - α)`.
     #[inline]
-
     fn deep_update(
         in_domain_point: BFieldElement,
         in_domain_value: XFieldElement,
