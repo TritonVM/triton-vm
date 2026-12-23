@@ -2714,11 +2714,6 @@ impl Stark {
             + 1
     }
 
-    /// Given `f(x)` (the in-domain evaluation of polynomial `f` in `x`), the
-    /// domain point `x` at which polynomial `f` was evaluated, the
-    /// out-of-domain evaluation `f(α)`, and the out-of-domain domain point
-    /// `α`, apply the DEEP update: `(f(x) - f(α)) / (x - α)`.
-    #[inline]
     /// The out-of-domain point α, sampled again until `α^k` lies outside the
     /// base field, for `k` the number of quotient segments. Then α, gα, `α^k`
     /// and `(ζα)^k` all lie outside the base field, which contains every
@@ -2727,6 +2722,12 @@ impl Stark {
         let k = NUM_QUOTIENT_SEGMENTS as u32;
         proof_stream.sample_scalars_until(1, |a| a[0].mod_pow_u32(k).unlift().is_none())[0]
     }
+
+    /// Given `f(x)` (the in-domain evaluation of polynomial `f` in `x`), the
+    /// domain point `x` at which polynomial `f` was evaluated, the
+    /// out-of-domain evaluation `f(α)`, and the out-of-domain domain point
+    /// `α`, apply the DEEP update: `(f(x) - f(α)) / (x - α)`.
+    #[inline]
 
     fn deep_update(
         in_domain_point: BFieldElement,

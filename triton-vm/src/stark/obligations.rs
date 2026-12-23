@@ -91,7 +91,10 @@ impl ObligationPlan {
     /// Fails if the low-degree test is FRI (index 0), if there are more than
     /// [`MAX_NUM_OBLIGATIONS`] obligations (index `MAX_NUM_OBLIGATIONS`), or
     /// with the index of the first obligation the proof cannot decide: one that
-    /// is not well formed, or one of a round whose degree
+    /// is not well formed apart from repeated points, which
+    /// [`ObligationPlan::verify`] finds, one whose proof items could exceed
+    /// [`MAX_OBLIGATION_ITEM_LEN`] words or together
+    /// [`MAX_OBLIGATIONS_PROOF_LEN`], or one of a round whose degree
     /// bound `B` exceeds that of the DEEP word, whose `t` exceeds `|L|`, or
     /// whose `B` leaves no room for the quotient of `g` by its out-of-domain
     /// points and queries, or for which the number of queries or out-of-domain
