@@ -605,7 +605,7 @@ impl ObligationCheck {
     /// Authenticate the openings that the obligation rounds read, then read the
     /// openings of the committed words at the first-round indices `indices`
     /// and authenticate them. Returns, for each index, the values in the order
-    /// of [`Self::value`], and the openings in the order in which it
+    /// of `value`, and the openings in the order in which it
     /// authenticated them.
     pub fn read_openings(
         &self,
