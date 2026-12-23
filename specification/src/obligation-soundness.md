@@ -88,9 +88,12 @@ $(P_l)_l$ is a *witness* of the obligation.
 
 An obligation is *well formed* if $\log_2 \vert L \vert \leqslant 31$, so that
 $\omega_L \in \mathbb{F}$ exists, $o \in \mathbb{F}$ is not 0,
-$d \leqslant \vert L \vert / 2$, $1 \leqslant m < d$, $c \geqslant 1$, there
+$d \leqslant \vert L \vert / 2$, $1 \leqslant m \leqslant d - 2$, $c \geqslant 1$, there
 are $c \cdot m$ values, and the points $x_i$ are distinct and lie outside $L$.
-The verifier rejects a claim with an obligation that is not well formed. For a
+The bound $m \leqslant d - 2$ makes $\mathsf{RS}[L, d - m]$ more than the code
+of constants, for which the bound on the exceptional challenges of a line that
+$\mathrm{err}^\star$ uses is not defined. The verifier rejects a claim with an
+obligation that is not well formed. For a
 well-formed obligation, let $A_l$ be the polynomial of degree less than $m$
 with $A_l(x_i) = v_{i,l}$, let $Z := \prod_i (X - x_i)$, and let
 
@@ -186,8 +189,10 @@ $\mu, \nu, \gamma$, the IOP continues as follows.
 
 The numbers $t$ and $\mathsf{s}$ of an obligation round are those of
 `Stark::obligation_num_queries` and `Stark::obligation_num_ood_points`. The
-verifier rejects an obligation $j \in J_R$ unless these functions return
-numbers and all of the following hold (`UnsupportedObligation`):
+verifier rejects a claim with more than `MAX_NUM_OBLIGATIONS` $= 2^{16}$
+obligations, a bound of the recursive verifier's memory, and it rejects an
+obligation $j \in J_R$ unless these functions return numbers and all of the
+following hold (`UnsupportedObligation`):
 
 - $L \cap D = \emptyset$;
 - $B \leqslant d_y$;
@@ -205,7 +210,8 @@ positive. The analysis below does not use $t \leqslant \vert L \vert$.
 The state function has one *component* for the claim without its obligations,
 one for the direct obligations if $n_D > 0$, and one for each obligation in
 $J_R$. Up to the challenge $\xi$, a partial transcript is not doomed if and only
-if no component is doomed. Each component is defined as follows.
+if some earlier out-of-domain point of an obligation round is bad (see below),
+or no component is doomed. Each component is defined as follows.
 
 - **Claim without obligations.** The state function of section
   [Conditions](soundness.md#conditions) of the chapter on Soundness, up to round
@@ -243,9 +249,11 @@ challenge, so the prover's messages do not change the state. A false claim
 starts doomed: either the component of the claim without obligations is doomed,
 or some obligation does not hold, and its component is doomed.
 
-Before $\xi$, a challenge of one component cannot lift the doom of another. So if
-a challenge lifts the doom of the transcript, it lifts the doom of its own
-component, and the error of each round below is the probability of that.
+Apart from a bad out-of-domain point, whose probability
+$\varepsilon_{\mathsf{out},j}$ bounds whatever the state of the components, a
+challenge of one component cannot lift the doom of another before $\xi$. So if
+a challenge lifts the doom of the transcript otherwise, it lifts the doom of its
+own component, and the error of each round below is the probability of that.
 
 ## Round-by-Round Errors
 
@@ -433,7 +441,8 @@ cover them.
 
 The verifier does not check whether an out-of-domain point of an obligation
 round is bad. If one equals another point of $G$, the verifier panics in
-`QuotientBatch::new`, during the obligation round; if one lies in $D$ and the
-low-degree test reads $g$ there, it panics in the division by the zerofier. A
+`QuotientBatch::new`, during the obligation round; if one lies in $D$ and is a
+first-round query of the low-degree test, it panics in the division by the
+zerofier, in `QuotientBatch::value`, when it computes $y'$ there. A
 panic does not accept. The
 probability of a bad point is part of $\varepsilon_{\mathsf{out},j}$.

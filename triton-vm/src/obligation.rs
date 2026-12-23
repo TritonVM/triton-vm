@@ -25,6 +25,11 @@ use crate::low_degree_test::stir::Stir;
 /// as the instruction `merkle_step` of the recursive verifier requires.
 pub const MAX_LOG2_DOMAIN_LENGTH: u32 = 31;
 
+/// The largest number of obligations of a claim that a proof decides. The
+/// recursive verifier keeps the state of each obligation in a table of fixed
+/// size.
+pub const MAX_NUM_OBLIGATIONS: usize = 1 << 16;
+
 /// An evaluation obligation.
 ///
 /// It states that the tuple `u = (u_0, …, u_{c-1})` of functions `L → 𝔼`
@@ -67,8 +72,11 @@ impl Obligation {
 
     /// Whether the obligation is well formed: its domain exists and does not
     /// contain 0, the degree bound `d` satisfies `d ≤ |L|/2`, the number `m`
-    /// of points satisfies `1 ≤ m < d`, the points are distinct and lie
-    /// outside `L`, and there are `c·m` values for a width `c ≥ 1`.
+    /// of points satisfies `1 ≤ m ≤ d - 2`, the points are distinct and lie
+    /// outside `L`, and there are `c·m` values for a width `c ≥ 1`. With
+    /// `m ≤ d - 2`, the code of the quotients is not the code of constants,
+    /// for which the soundness bound of the columns' combination is not
+    /// defined.
     pub fn is_well_formed(&self) -> bool {
         let Some(domain) = self.domain() else {
             return false;
@@ -80,7 +88,7 @@ impl Obligation {
         self.domain_offset != BFieldElement::new(0)
             && d <= len / 2
             && m >= 1
-            && m < d
+            && m + 2 <= d
             && self.width >= 1
             && self.values.len() == self.width as usize * m
             && self
@@ -384,6 +392,11 @@ mod tests {
             values: vec![xfe!(1); num_values],
         };
         assert!(obligation(3, 6).is_well_formed());
+        let constants = Obligation {
+            degree_bound: 3,
+            ..obligation(3, 6)
+        };
+        assert!(!constants.is_well_formed());
         assert!(!obligation(3, 5).is_well_formed());
         assert!(!obligation(0, 0).is_well_formed());
     }

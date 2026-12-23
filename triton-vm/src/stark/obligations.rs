@@ -24,6 +24,7 @@ use crate::error::ProvingError;
 use crate::error::VerificationError;
 use crate::low_degree_test::LowDegreeTest;
 use crate::low_degree_test::stir::StirParameters;
+use crate::obligation::MAX_NUM_OBLIGATIONS;
 use crate::obligation::Obligation;
 use crate::obligation::ObligationWitness;
 use crate::obligation::QuotientBatch;
@@ -94,6 +95,12 @@ impl ObligationPlan {
             return Err(PlanError::Unsupported(0));
         }
 
+        if obligations.len() > MAX_NUM_OBLIGATIONS {
+            return Err(PlanError::Unsupported(MAX_NUM_OBLIGATIONS));
+        }
+
+        // Each obligation is checked completely before the next, in the order
+        // of the recursive verifier.
         let mut direct = vec![];
         let mut groups: Vec<RoundGroup> = vec![];
         for (j, obligation) in obligations.iter().enumerate() {
@@ -106,17 +113,14 @@ impl ObligationPlan {
             }
             let domain = obligation.domain().ok_or(PlanError::Malformed(j))?;
             let quotient_degree_bound = obligation.degree_bound as usize - obligation.points.len();
-            groups.push(RoundGroup {
+            let mut group = RoundGroup {
                 domain,
                 members: vec![j],
                 quotient_degree_bound,
                 num_queries: 0,
                 num_ood_points: 0,
-            });
-        }
-
-        for group in &mut groups {
-            let unsupported = PlanError::Unsupported(group.members[0]);
+            };
+            let unsupported = PlanError::Unsupported(j);
             if !Self::domains_are_disjoint(group.domain, ldt_domain) {
                 return Err(unsupported);
             }
@@ -144,6 +148,7 @@ impl ObligationPlan {
             if group.num_queries > group.domain.len() || num_quotient_points >= bound {
                 return Err(unsupported);
             }
+            groups.push(group);
         }
 
         Ok(Self {
@@ -694,6 +699,27 @@ mod tests {
         assert!(ObligationPlan::new(&stark, &[obligation(degree_bound)], &*ldt).is_ok());
         let plan = ObligationPlan::new(&stark, &[obligation(degree_bound + 1)], &*ldt);
         assert!(matches!(plan, Err(PlanError::Unsupported(0))));
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn too_many_obligations_are_unsupported() {
+        let obligation = Obligation {
+            root: Digest::default(),
+            domain_offset: bfe!(1),
+            log2_domain_length: 4,
+            degree_bound: 8,
+            width: 1,
+            points: vec![xfe!([3, 1, 4])],
+            values: vec![xfe!(1)],
+        };
+        let stark = Stark::default();
+        let ldt = stark.ldt(1 << 10).unwrap();
+        let obligations = vec![obligation; MAX_NUM_OBLIGATIONS + 1];
+        let plan = ObligationPlan::new(&stark, &obligations, &*ldt);
+        assert!(matches!(
+            plan,
+            Err(PlanError::Unsupported(MAX_NUM_OBLIGATIONS))
+        ));
     }
 
     #[macro_rules_attr::apply(test)]
