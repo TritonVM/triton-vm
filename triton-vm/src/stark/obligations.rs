@@ -8,8 +8,8 @@
 //! its own: the combination of its columns' quotients with the powers of a
 //! challenge `τ` is the word `f` on its domain `L`, the prover commits
 //! to the evaluation `g` on `D` of the polynomial of `f`, and the verifier
-//! checks `g` against `f` at out-of-domain points and at queried points of
-//! `L`. The round's word `h_G` on `D` is the degree-corrected quotient of
+//! checks `g` against the prover's values at out-of-domain points and against
+//! `f` at queried points of `L`. The round's word `h_G` on `D` is the degree-corrected quotient of
 //! `g`. The low-degree test
 //! then decides `y' = y + Σ_b ξ^(b+1)·h_b` instead of the DEEP word `y`.
 
@@ -50,7 +50,8 @@ pub(super) struct RoundGroup {
     /// largest of their degree bounds. It is also the degree bound of `g`.
     quotient_degree_bound: usize,
 
-    /// The number of queried points of `L`.
+    /// The number `t` of sampled indices into `L`; the distinct ones are the
+    /// queried points.
     num_queries: usize,
 
     /// The number of out-of-domain points of `g`.
@@ -82,7 +83,8 @@ impl ObligationPlan {
     /// is not well formed, or one of a round whose `L` meets `D`, whose degree
     /// bound `B` exceeds that of the DEEP word, whose `t` exceeds `|L|`, or
     /// whose `B` leaves no room for the quotient of `g` by its out-of-domain
-    /// points and queries.
+    /// points and queries, or for which the number of queries or out-of-domain
+    /// points is undefined.
     pub(super) fn new(
         stark: &Stark,
         obligations: &[Obligation],
@@ -372,7 +374,7 @@ pub struct ObligationCheck {
 
 impl Stark {
     /// The number of queries of the obligation round of an obligation whose domain
-    /// `L` and quotient degree bound `B` satisfy `log2(|L|/B) =
+    /// `L` and quotient degree bound `B` satisfy `⌊log2(|L|/B)⌋ =
     /// log2_expansion`, or `None` if there is no such number.
     pub fn obligation_num_queries(&self, log2_expansion: usize) -> Option<usize> {
         self.obligation_stir_parameters()
