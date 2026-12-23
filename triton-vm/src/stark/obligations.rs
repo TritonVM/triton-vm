@@ -92,7 +92,7 @@ impl ObligationPlan {
     /// [`MAX_NUM_OBLIGATIONS`] obligations (index `MAX_NUM_OBLIGATIONS`), or
     /// with the index of the first obligation the proof cannot decide: one that
     /// is not well formed apart from repeated points, which
-    /// [`ObligationPlan::verify`] finds, one whose proof items could exceed
+    /// [`ObligationPlan::verify`] finds, one whose proof items could reach
     /// [`MAX_OBLIGATION_ITEM_LEN`] words or together
     /// [`MAX_OBLIGATIONS_PROOF_LEN`], or one of a round whose degree
     /// bound `B` exceeds that of the DEEP word, whose `t` exceeds `|L|`, or
@@ -208,6 +208,7 @@ impl ObligationPlan {
     ) -> Result<(), PlanError> {
         let len = obligation_proof_len(
             obligation.width as usize,
+            obligation.points.len(),
             t,
             s,
             obligation.log2_domain_length as usize,

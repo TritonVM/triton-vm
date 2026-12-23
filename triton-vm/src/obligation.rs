@@ -45,9 +45,12 @@ pub const MAX_OBLIGATIONS_PROOF_LEN: usize = 1 << 25;
 /// of length `2^log2_len`, `s` out-of-domain values, and, for every word on
 /// `D` of length `2^log2_ldt_len`, its rows and authentication structures of
 /// the `t0` queries of the low-degree test. Every item header has fewer than 6
-/// words.
+/// words. The bound adds `9m` words for the `m` points, which the recursive
+/// verifier stores, with their barycentric weights, in a region of memory that
+/// these bounds keep within its page.
 pub fn obligation_proof_len(
     c: usize,
+    m: usize,
     t: usize,
     s: usize,
     log2_len: usize,
@@ -56,7 +59,7 @@ pub fn obligation_proof_len(
 ) -> usize {
     let rows = 3 * c * (t + t0) + 3 * (s + t0);
     let digests = Digest::LEN * (t * log2_len + 2 * t0 * log2_ldt_len + 1);
-    rows + digests + 6 * 6
+    rows + digests + 6 * 6 + 9 * m
 }
 
 /// An evaluation obligation.
