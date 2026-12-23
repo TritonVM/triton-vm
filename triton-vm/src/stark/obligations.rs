@@ -90,7 +90,6 @@ impl ObligationPlan {
     ) -> Result<Self, PlanError> {
         let ldt_domain = ldt.initial_domain();
         let degree_bound = stark.ldt_degree_bound(ldt);
-        let stir_parameters = stark.obligation_stir_parameters();
 
         // The bound of the chapter Obligation Soundness holds for STIR only.
         #[allow(deprecated)]
@@ -136,15 +135,15 @@ impl ObligationPlan {
             }
             let log2_expansion = (group.domain.len() / bound).ilog2();
             let log2_ldt_expansion = (ldt_domain.len() / bound).ilog2();
-            group.num_queries = stir_parameters
-                .num_in_domain_queries(log2_expansion as usize)
-                .map_err(|_| unsupported)?;
-            group.num_ood_points = stir_parameters
-                .num_ood_queries(
+            group.num_queries = stark
+                .obligation_num_queries(log2_expansion as usize)
+                .ok_or(unsupported)?;
+            group.num_ood_points = stark
+                .obligation_num_ood_points(
                     bound.next_power_of_two().ilog2(),
                     log2_ldt_expansion as usize,
                 )
-                .map_err(|_| unsupported)?;
+                .ok_or(unsupported)?;
             // The quotient set has at most `num_quotient_points` points; its
             // quotient's degree bound must stay positive.
             let num_quotient_points = group.num_queries + group.num_ood_points;
