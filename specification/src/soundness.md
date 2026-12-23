@@ -621,6 +621,30 @@ finds it there. The sections below give the error of each round.
 
 ## Round-by-Round Errors
 
+**Challenges outside the base field.** The verifier samples some challenges
+again until they lie in a set $S \subseteq \mathbb{E}$, so that no division by
+the distance of the challenge from a point of a domain fails; every domain is a
+subset of $\mathbb{F}$. Such a challenge is uniform in $S$:
+
+- $\alpha$ (Round 3), with $S$ the set of $\alpha$ with $\alpha^k \notin \mathbb{F}$;
+- the folding challenges, the out-of-domain points and the degree-correction
+  challenges of STIR, and the out-of-domain points of the obligation rounds,
+  with $S = \mathbb{E} \setminus \mathbb{F}$ for one point, and the tuples
+  of distinct points of $\mathbb{E} \setminus \mathbb{F}$ for several.
+
+An event of probability $\varepsilon$ for a uniform challenge in $\mathbb{E}$
+(or $\mathbb{E}^\mathsf{s}$) has probability at most
+$\varepsilon \cdot \vert \mathbb{E} \vert / \vert S \vert$ for a uniform
+challenge in $S$. Since $\alpha^k \in \mathbb{F}$ has at most $k \vert \mathbb{F} \vert$
+solutions, and $\mathsf{s} \leqslant 2^{10}$ points miss $\mathbb{F}$ and each
+other except with probability at most
+$\mathsf{s} (\vert \mathbb{F} \vert + \mathsf{s}) / \vert \mathbb{E} \vert$,
+every $S$ has $\vert S \vert \geqslant (1 - 2^{-117}) \vert \mathbb{E} \vert$
+(or the same for $\mathbb{E}^\mathsf{s}$). So every bound below, stated for
+uniform challenges, holds for the verifier up to a factor $1 + 2^{-116}$, which
+changes no security level by more than $2^{-115}$ bits. The bounds keep their
+terms for *bad* challenges, which now have probability 0, as upper bounds.
+
 ### Round 1: Table-Linking Challenges
 
 Fix a list member of the main table that does not encode a valid execution. If
@@ -1419,7 +1443,7 @@ This section lists every check that the Rust verifier, `Verifier::verify` in `tr
 | The proof decodes to a sequence of proof items. | `ProofStreamError::DecodingError` | `ProofStream::try_from` | every round: each message has the type the round prescribes |
 | Each item is of the kind the protocol expects next. Rows and segment values are fixed-size arrays, so this also fixes their widths. | `ProofStreamError::UnexpectedItem`, also wrapped in `LdtVerificationError` | `ProofItem::try_into_*` | every round, as above |
 | No item is missing. | `ProofStreamError::EmptyQueue`, also wrapped in `LdtVerificationError` | `ProofStream::dequeue` | every round, as above |
-| $\log_2 N \leqslant 28$ | `Log2PaddedHeightTooLarge` | `Verifier::verify` | [the note on $N$](#the-interactive-oracle-proof); [Query Round](#query-round), where $\vert D \vert \leqslant 2^{31}$ makes the indices uniform; [Concrete Numbers](#concrete-numbers) |
+| $8 \leqslant \log_2 N \leqslant 28$ | `Log2PaddedHeightTooLarge`, `Log2PaddedHeightTooSmall` | `Verifier::verify` | [the note on $N$](#the-interactive-oracle-proof); [Query Round](#query-round), where $\vert D \vert \leqslant 2^{31}$ makes the indices uniform; [Concrete Numbers](#concrete-numbers) |
 | The quotient equation holds. The claim enters it through `Challenges::new`, which computes the terminals of the program digest, the public input, the public output, and the obligation stream. | `OutOfDomainQuotientValueMismatch` | `Verifier::verify` | [Round 3](#round-3-out-of-domain-point); the [conditions](#conditions) after round 4 |
 | The last FRI codeword has $\vert D_R \vert$ entries. | `LdtVerificationError::LastCodewordMismatch` | `initialize` | [Final Round](#final-round) |
 | Each FRI opening reveals $t$ values. | `LdtVerificationError::IncorrectNumberOfRevealedLeaves` | `assert_enough_leaves_were_received` | [Query Round](#query-round): $t$ queries |
@@ -1444,7 +1468,7 @@ The verifier differs from the protocol on this page in the following four respec
 
 - **FRI consistency.** The section [Query Round](#query-round) assumes that, for each query $x$, the verifier checks $f_0(\pm x) = y(\pm x)$ and $f_r(x^{2^r}) = \mathrm{fold}(f_{r-1}, z_r)(x^{2^r})$ for every $1 \leqslant r \leqslant R$, with the folding challenges $z_r$ and the fold defined in [FRI](#fri). The verifier compares $f_0$ with $y$ only at $x$, not at $-x$. For $1 \leqslant r < R$, it opens $f_r$ only at $-x^{2^r}$. At $x^{2^r}$, it uses the value it folded from round $r - 1$ in place of $f_r(x^{2^r})$, and it compares a folded value with a committed value only once, for $f_R$ at $x^{2^R}$. Every transcript that passes the assumed checks passes the verifier's checks, but not conversely. The bound $(1 - \delta)^t$, cited from [Block et al., Theorem 4.2](https://eprint.iacr.org/2023/1071), therefore does not apply directly to the verifier as implemented. The soundness of this variant of FRI is the subject of the chapter on [FRI Soundness](fri-soundness.md). It is out of scope for this page, which uses the errors $\varepsilon_{\mathsf{fold},r}$ and $\varepsilon_\mathsf{query}$ as derived for the checks described in [FRI](#fri).
 - **Version.** The verifier absorbs the claim, including `Claim::version`, into the sponge, but does not compare the version with `CURRENT_VERSION`. It checks every claim against the AIR of the current version, whatever version the claim names. So the version binds the proof to the claim only through the transcript, and the soundness error on this page is for claims about the current version of Triton VM.
-- **Bad out-of-domain points.** The verifier does not check whether $\alpha$ is bad in the sense of [Round 3](#round-3-out-of-domain-point). If $\alpha \in H$, `XFieldElement::inverse` panics while computing the zerofiers. If a queried point of $D$ equals $\alpha$, $g\alpha$, $\alpha^k$, or $(\zeta\alpha)^k$, the division in `Stark::deep_update` panics. A panic does not accept. The probability of a bad $\alpha$ is part of $\varepsilon_\alpha$, because the state function counts a bad $\alpha$ as escaping doom, so the soundness error needs no check for it.
+- **Bad out-of-domain points.** `Stark::sample_out_of_domain_point` samples $\alpha$ again until $\alpha^k \notin \mathbb{F}$ (section [Round-by-Round Errors](#round-by-round-errors)). Then $\alpha$, $g\alpha$, $\alpha^k$ and $(\zeta\alpha)^k$ lie outside $\mathbb{F}$, since $g, \zeta \in \mathbb{F}$, so no zerofier vanishes at $\alpha$ and no queried point of $D$ equals one of them: $\alpha$ is never bad, and neither the zerofiers nor `Stark::deep_update` divide by 0.
 
-  Two further panics are not checks either, and no bound on this page depends on them. `barycentric_evaluate`, which the check on the last polynomial uses, inverts a batch of differences and panics if the sampled point coincides with a point of the evaluation domain of the last codeword; for FRI that domain has 512 points, so this happens with probability about $2^{-183}$. `ProofStream::sample_indices` asserts that the length it samples below is a power of two that fits in a `u32`, which holds for every $\log_2 N \leqslant 28$ at the default expansion factor. Neither accepts a proof.
+  Two panics are not checks, and no bound on this page depends on them. `barycentric_evaluate`, which the check on the last polynomial uses, inverts a batch of differences and panics if the sampled point coincides with a point of the evaluation domain of the last codeword; for FRI that domain has 512 points, so this happens with probability about $2^{-183}$. `ProofStream::sample_indices` asserts that the length it samples below is a power of two that fits in a `u32`, which holds for every $\log_2 N \leqslant 28$ at the default expansion factor. Neither accepts a proof.
 - **Length of the public input, output and obligation stream.** The verifier does not bound the length $L$ of the public input, output or obligation stream. The bound $\varepsilon_{\boldsymbol{\chi}}$ holds for $L \leqslant 34N$; the note at the end of [Round 1](#round-1-table-linking-challenges) gives the error for larger $L$.

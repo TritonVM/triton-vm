@@ -93,7 +93,12 @@ are $c \cdot m$ values, and the points $x_i$ are distinct and lie outside $L$.
 The bound $m \leqslant d - 2$ makes $\mathsf{RS}[L, d - m]$ more than the code
 of constants, for which the bound on the exceptional challenges of a line that
 $\mathrm{err}^\star$ uses is not defined. The verifier rejects a claim with an
-obligation that is not well formed. For a
+obligation that is not well formed. It checks every condition but the
+distinctness of the points in the plan, obligation by obligation, and the
+distinctness where it computes the obligation's quotients: in the direct batch,
+or in the obligation round after the rows. The recursive verifier finds
+repeated points only there, in the barycentric weights, which take quadratic
+time. For a
 well-formed obligation, let $A_l$ be the polynomial of degree less than $m$
 with $A_l(x_i) = v_{i,l}$, let $Z := \prod_i (X - x_i)$, and let
 
@@ -225,6 +230,12 @@ following hold (`UnsupportedObligation`):
 
 - $B \leqslant d_y$;
 - $t \leqslant \vert L \vert$ and $t + \mathsf{s} < B$.
+
+It also rejects an obligation, direct or not, whose proof items could exceed the
+sizes that the recursive verifier reads: the bound `obligation_proof_len` on the
+words of its items must be below `MAX_OBLIGATION_ITEM_LEN` $= 2^{22}$, and the
+sum of the bounds of the obligations so far at most
+`MAX_OBLIGATIONS_PROOF_LEN` $= 2^{25}$.
 
 Relabeling makes $L$ disjoint from $D$, so every queried point lies outside
 $D$. The first condition makes
@@ -468,10 +479,10 @@ first three rows of the table of section
 [Verifier Checks](soundness.md#verifier-checks) of the chapter on Soundness
 cover them.
 
-The verifier does not check whether an out-of-domain point of an obligation
-round is bad. If one equals another point of $G$, the verifier panics in
-`QuotientBatch::new`, during the obligation round; if one lies in $D$ and is a
-first-round query of the low-degree test, it panics in the division by the
-zerofier, in `QuotientBatch::value`, when it computes $y'$ there. A
-panic does not accept. The
-probability of a bad point is part of $\varepsilon_{\mathsf{out},j}$.
+No out-of-domain point of an obligation round is bad: the verifier samples them
+distinct and outside $\mathbb{F}$, which contains $D$, $L$ and every queried
+point (section [Round-by-Round Errors](soundness.md#round-by-round-errors) of
+the chapter on Soundness). So the points of $G$ are distinct and lie outside
+$D$, and neither `QuotientBatch::new` nor `QuotientBatch::value` divides by 0.
+The term of $\varepsilon_{\mathsf{out},j}$ for bad points is an upper bound on
+an event of probability 0.

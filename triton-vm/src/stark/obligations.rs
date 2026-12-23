@@ -25,9 +25,12 @@ use crate::error::VerificationError;
 use crate::low_degree_test::LowDegreeTest;
 use crate::low_degree_test::stir::StirParameters;
 use crate::obligation::MAX_NUM_OBLIGATIONS;
+use crate::obligation::MAX_OBLIGATION_ITEM_LEN;
+use crate::obligation::MAX_OBLIGATIONS_PROOF_LEN;
 use crate::obligation::Obligation;
 use crate::obligation::ObligationWitness;
 use crate::obligation::QuotientBatch;
+use crate::obligation::obligation_proof_len;
 use crate::obligation::row;
 use crate::proof_item::ProofItem;
 use crate::proof_stream::ProofStream;
@@ -114,15 +117,17 @@ impl ObligationPlan {
         // Each obligation is checked completely before the next, in the order
         // of the recursive verifier.
         let mut relabeled = vec![];
+        let mut proof_len = 0;
         let mut direct = vec![];
         let mut groups: Vec<RoundGroup> = vec![];
         for (j, obligation) in obligations.iter().enumerate() {
-            if !obligation.is_well_formed() {
+            if !obligation.is_well_formed_apart_from_repeated_points() {
                 return Err(PlanError::Malformed(j));
             }
             if obligation.is_direct(ldt_domain, degree_bound) {
                 relabeled.push(obligation.relabeled(ldt_domain.offset()));
                 direct.push(j);
+                Self::fits(j, obligation, 0, 0, ldt, &mut proof_len)?;
                 continue;
             }
             relabeled.push(obligation.relabeled(BFieldElement::ONE));
@@ -161,6 +166,8 @@ impl ObligationPlan {
             if group.num_queries > group.domain.len() || num_quotient_points >= bound {
                 return Err(unsupported);
             }
+            let (t, s) = (group.num_queries, group.num_ood_points);
+            Self::fits(j, obligation, t, s, ldt, &mut proof_len)?;
             groups.push(group);
         }
 
@@ -171,6 +178,44 @@ impl ObligationPlan {
             direct,
             groups,
         })
+    }
+
+    /// Fails with the first of `members` whose points repeat.
+    fn check_distinct_points(&self, members: &[usize]) -> Result<(), PlanError> {
+        match members
+            .iter()
+            .find(|&&j| !self.obligations[j].has_distinct_points())
+        {
+            Some(&j) => Err(PlanError::Malformed(j)),
+            None => Ok(()),
+        }
+    }
+
+    /// Add the bound on the words of the proof items of the obligation, with
+    /// `t` queries and `s` out-of-domain points, to `proof_len`. Fails if an
+    /// item or all items of the obligations could exceed the size that the
+    /// recursive verifier reads.
+    fn fits(
+        obligation_index: usize,
+        obligation: &Obligation,
+        t: usize,
+        s: usize,
+        ldt: &dyn LowDegreeTest,
+        proof_len: &mut usize,
+    ) -> Result<(), PlanError> {
+        let len = obligation_proof_len(
+            obligation.width as usize,
+            t,
+            s,
+            obligation.log2_domain_length as usize,
+            ldt.num_first_round_queries(),
+            ldt.initial_domain().len().ilog2() as usize,
+        );
+        *proof_len += len;
+        if len >= MAX_OBLIGATION_ITEM_LEN || *proof_len > MAX_OBLIGATIONS_PROOF_LEN {
+            return Err(PlanError::Unsupported(obligation_index));
+        }
+        Ok(())
     }
 }
 
@@ -227,6 +272,7 @@ impl ObligationPlan {
 
         if !self.direct.is_empty() {
             let challenges = proof_stream.sample_scalars(3).try_into().unwrap();
+            self.check_distinct_points(&self.direct)?;
             let members = self.direct.iter().map(|&j| &self.obligations[j]);
             let batch = QuotientBatch::new(members, challenges, self.degree_bound);
             let codewords = self.direct.iter().map(|&j| &commitments[j].0).collect_vec();
@@ -239,6 +285,7 @@ impl ObligationPlan {
 
         for group in &self.groups {
             let tau = proof_stream.sample_scalars(1)[0];
+            self.check_distinct_points(&group.members)?;
             let members = group.members.iter().map(|&j| &self.obligations[j]);
             let challenges = [XFieldElement::ONE, XFieldElement::ZERO, tau];
             let batch = QuotientBatch::new(members, challenges, group.quotient_degree_bound);
@@ -374,8 +421,10 @@ pub struct ObligationCheck {
     /// from, and its weight `ξ^(b+1)`.
     words: Vec<(QuotientBatch, Vec<Digest>, XFieldElement)>,
 
-    /// The openings that the obligation rounds authenticated, in order.
+    /// The openings that the obligation rounds read, in order, and the roots
+    /// against which [`Self::read_openings`] authenticates them.
     round_openings: Vec<MerkleTreeInclusionProof>,
+    round_roots: Vec<Digest>,
 
     /// The height of the Merkle trees of the committed words, all on `D`.
     tree_height: u32,
@@ -441,9 +490,11 @@ impl ObligationPlan {
     ) -> Result<ObligationCheck, VerificationError> {
         let mut words = vec![];
         let mut round_openings = vec![];
+        let mut round_roots = vec![];
 
         if !self.direct.is_empty() {
             let challenges = proof_stream.sample_scalars(3).try_into().unwrap();
+            self.check_distinct_points(&self.direct)?;
             let members = self.direct.iter().map(|&j| &self.obligations[j]);
             let batch = QuotientBatch::new(members, challenges, self.degree_bound);
             let roots = self
@@ -456,9 +507,6 @@ impl ObligationPlan {
 
         for group in &self.groups {
             let tau = proof_stream.sample_scalars(1)[0];
-            let members = group.members.iter().map(|&j| &self.obligations[j]);
-            let challenges = [XFieldElement::ONE, XFieldElement::ZERO, tau];
-            let batch = QuotientBatch::new(members, challenges, group.quotient_degree_bound);
             let root = proof_stream.dequeue()?.try_into_merkle_root()?;
 
             let ood_points = proof_stream.sample_points_outside_base_field(group.num_ood_points);
@@ -487,12 +535,19 @@ impl ObligationPlan {
                         .collect(),
                     authentication_structure,
                 };
-                if !inclusion_proof.clone().verify(self.obligations[j].root) {
-                    return Err(VerificationError::ObligationAuthenticationFailure);
-                }
+                // authenticated after the last challenge, in `read_openings`,
+                // as the recursive verifier does
                 round_openings.push(inclusion_proof);
+                round_roots.push(self.obligations[j].root);
                 member_values.push((values, width));
             }
+
+            // the recursive verifier finds repeated points here, in the
+            // barycentric weights of the member's quotient
+            self.check_distinct_points(&group.members)?;
+            let members = group.members.iter().map(|&j| &self.obligations[j]);
+            let challenges = [XFieldElement::ONE, XFieldElement::ZERO, tau];
+            let batch = QuotientBatch::new(members, challenges, group.quotient_degree_bound);
 
             let degree_correction_randomness = proof_stream.sample_scalars(1)[0];
             let query_points = queries.iter().map(|&q| group.point(q)).collect_vec();
@@ -530,26 +585,34 @@ impl ObligationPlan {
         Ok(ObligationCheck {
             words,
             round_openings,
+            round_roots,
             tree_height: self.ldt_domain.len().ilog2(),
         })
     }
 }
 
 impl ObligationCheck {
-    /// The openings that the obligation rounds authenticated, in order.
+    /// The openings that the obligation rounds read, in order.
     pub fn round_openings(&self) -> &[MerkleTreeInclusionProof] {
         &self.round_openings
     }
 
-    /// Read the openings of the committed words at the first-round indices
-    /// `indices` and authenticate them. Returns, for each index, the values in
-    /// the order of [`Self::value`], and the openings in the order in which it
+    /// Authenticate the openings that the obligation rounds read, then read the
+    /// openings of the committed words at the first-round indices `indices`
+    /// and authenticate them. Returns, for each index, the values in the order
+    /// of [`Self::value`], and the openings in the order in which it
     /// authenticated them.
     pub fn read_openings(
         &self,
         proof_stream: &mut ProofStream,
         indices: &[usize],
     ) -> Result<(Vec<Vec<XFieldElement>>, Vec<MerkleTreeInclusionProof>), VerificationError> {
+        for (opening, &root) in self.round_openings.iter().zip_eq(&self.round_roots) {
+            if !opening.clone().verify(root) {
+                return Err(VerificationError::ObligationAuthenticationFailure);
+            }
+        }
+
         let tree_height = self.tree_height;
         let mut columns = vec![];
         let mut openings = vec![];

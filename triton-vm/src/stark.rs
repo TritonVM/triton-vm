@@ -71,6 +71,10 @@ use crate::table::master_table::offset_rng_seed;
 /// are no longer `u32`s.
 pub(crate) const MAX_LOG2_PADDED_HEIGHT: u32 = 28;
 
+/// The smallest log₂ of the padded height that the verifier accepts. A prover
+/// never pads to less; the recursive verifier of tasm-lib needs this bound.
+pub const MIN_LOG2_PADDED_HEIGHT: u32 = 8;
+
 /// The number of segments the quotient polynomial is split into.
 /// Helps keeping the low-degree test domain small.
 ///
@@ -1909,6 +1913,9 @@ impl Verifier {
         if log2_padded_height > MAX_LOG2_PADDED_HEIGHT {
             return Err(VerificationError::Log2PaddedHeightTooLarge);
         };
+        if log2_padded_height < MIN_LOG2_PADDED_HEIGHT {
+            return Err(VerificationError::Log2PaddedHeightTooSmall);
+        };
 
         let padded_height = 1 << log2_padded_height;
         let ldt = self.parameters.ldt(padded_height)?;
@@ -3203,6 +3210,28 @@ pub(crate) mod tests {
             02382607863065253819,\
             01728085515932184674",
         );
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn too_low_padded_height_results_in_immediate_verification_failure() {
+        let program = triton_program!(halt);
+        let claim = Claim::about_program(&program);
+        let (aet, _) =
+            VM::trace_execution(program, PublicInput::default(), NonDeterminism::default())
+                .unwrap();
+        assert!(aet.padded_height() >= 1 << MIN_LOG2_PADDED_HEIGHT);
+
+        let stark = Stark::low_security();
+        let proof = stark.prove(&claim, &aet).unwrap();
+        let mut proof_stream = ProofStream::try_from(&proof).unwrap();
+        for proof_item in &mut proof_stream.items {
+            if let ProofItem::Log2PaddedHeight(h) = proof_item {
+                *h = MIN_LOG2_PADDED_HEIGHT - 1
+            };
+        }
+        let proof = Proof::from(proof_stream);
+        let verdict = stark.verify(&claim, &proof);
+        let_assert!(Err(VerificationError::Log2PaddedHeightTooSmall) = verdict);
     }
 
     #[macro_rules_attr::apply(proptest)]

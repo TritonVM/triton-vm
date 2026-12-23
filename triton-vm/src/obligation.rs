@@ -30,6 +30,35 @@ pub const MAX_LOG2_DOMAIN_LENGTH: u32 = 31;
 /// size.
 pub const MAX_NUM_OBLIGATIONS: usize = 1 << 16;
 
+/// A bound on the number of words of every proof item of an obligation: the
+/// recursive verifier reads items of fewer words only.
+pub const MAX_OBLIGATION_ITEM_LEN: usize = 1 << 22;
+
+/// A bound on the number of words of all proof items of the obligations of a
+/// claim together. With the items of a proof without obligations, fewer than
+/// 2^20 words for every padded height, it keeps a proof below the 2^26 words
+/// that the recursive verifier reads.
+pub const MAX_OBLIGATIONS_PROOF_LEN: usize = 1 << 25;
+
+/// A bound on the number of words of the proof items of an obligation of
+/// width `c`: rows and authentication structures of `t` queries into a domain
+/// of length `2^log2_len`, `s` out-of-domain values, and, for every word on
+/// `D` of length `2^log2_ldt_len`, its rows and authentication structures of
+/// the `t0` queries of the low-degree test. Every item header has fewer than 6
+/// words.
+pub fn obligation_proof_len(
+    c: usize,
+    t: usize,
+    s: usize,
+    log2_len: usize,
+    t0: usize,
+    log2_ldt_len: usize,
+) -> usize {
+    let rows = 3 * c * (t + t0) + 3 * (s + t0);
+    let digests = Digest::LEN * (t * log2_len + 2 * t0 * log2_ldt_len + 1);
+    rows + digests + 6 * 6
+}
+
 /// An evaluation obligation.
 ///
 /// It states that the tuple `u = (u_0, …, u_{c-1})` of functions `L → 𝔼`
@@ -78,6 +107,19 @@ impl Obligation {
     /// for which the soundness bound of the columns' combination is not
     /// defined.
     pub fn is_well_formed(&self) -> bool {
+        self.is_well_formed_apart_from_repeated_points() && self.has_distinct_points()
+    }
+
+    /// Whether the points are distinct.
+    pub fn has_distinct_points(&self) -> bool {
+        self.points.iter().all_unique()
+    }
+
+    /// Whether the obligation is [well formed](Self::is_well_formed) if its
+    /// points are distinct. The verifiers check this first and the
+    /// distinctness of the points later, where the recursive verifier computes
+    /// the barycentric weights, which takes quadratic time.
+    pub fn is_well_formed_apart_from_repeated_points(&self) -> bool {
         let Some(domain) = self.domain() else {
             return false;
         };
@@ -95,7 +137,6 @@ impl Obligation {
                 .points
                 .iter()
                 .all(|&x| x.mod_pow_u64(len as u64) != offset_power.lift())
-            && self.points.iter().all_unique()
     }
 
     /// The values `v_{i,l}` of column `l`, for all points `x_i`.
@@ -146,6 +187,7 @@ impl Obligation {
     /// `ρ = offset/o`, the polynomial of a column becomes `P'(X) = P(X/ρ)`, so
     /// its value at `ρ·x` is the value of `P` at `x`, and its distance from the
     /// code is unchanged.
+    #[must_use]
     pub fn relabeled(&self, offset: BFieldElement) -> Self {
         let rho = offset / self.domain_offset;
         Self {

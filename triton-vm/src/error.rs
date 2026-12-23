@@ -219,6 +219,9 @@ pub enum VerificationError {
     #[error("received a log₂ padded height larger than 28")]
     Log2PaddedHeightTooLarge,
 
+    #[error("received a log₂ padded height smaller than 8")]
+    Log2PaddedHeightTooSmall,
+
     #[error("received and computed out-of-domain quotient values don't match")]
     OutOfDomainQuotientValueMismatch,
 
