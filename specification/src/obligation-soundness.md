@@ -429,7 +429,7 @@ false witness probability of the code of the obligation.
 | Check | Error | Function | Relied on by |
 | :--- | :--- | :--- | :--- |
 | Each obligation is well formed. | `MalformedObligation` | `ObligationPlan::new` | [Obligations](#obligations): the lemma on quotients |
-| The low-degree test is STIR, and each obligation that is not direct is supported. | `UnsupportedObligation` | `ObligationPlan::new` | [Obligation Rounds](#obligation-rounds); the requirement of STIR, for [Batch](#batch) and [Low-Degree Test](#low-degree-test) |
+| The low-degree test is STIR, there are at most `MAX_NUM_OBLIGATIONS` obligations, and each obligation that is not direct is supported. | `UnsupportedObligation` | `ObligationPlan::new` | [Obligation Rounds](#obligation-rounds); the requirement of STIR, for [Batch](#batch) and [Low-Degree Test](#low-degree-test) |
 | Each obligation round sends $\mathsf{s}$ out-of-domain values and a row of $c$ values per distinct queried point, and the rows of each direct obligation and the values of each word $g$ are opened at every first-round query. | `IncorrectNumberOfObligationValues` | `ObligationPlan::verify`, `ObligationCheck::read_openings` | [Obligation Rounds](#obligation-rounds), [Low-Degree Test](#low-degree-test) |
 | The opened rows are in the trees of the obligations and of the words $g$. | `ObligationAuthenticationFailure` | `ObligationPlan::verify`, `ObligationCheck::read_openings` | every value of the functions of the obligations and of $g$ the analysis uses |
 | $f_0(x) = y'(x)$ at the point $x$ of each first-round query | `CombinationCodewordMismatch` | `Verifier::verify`, with `ObligationCheck::value` | [Batch](#batch), [Low-Degree Test](#low-degree-test) |
