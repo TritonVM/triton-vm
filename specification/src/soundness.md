@@ -636,10 +636,15 @@ An event of probability $\varepsilon$ for a uniform challenge in $\mathbb{E}$
 (or $\mathbb{E}^\mathsf{s}$) has probability at most
 $\varepsilon \cdot \vert \mathbb{E} \vert / \vert S \vert$ for a uniform
 challenge in $S$. Since $\alpha^k \in \mathbb{F}$ has at most $k \vert \mathbb{F} \vert$
-solutions, and $\mathsf{s} \leqslant 2^{10}$ points miss $\mathbb{F}$ and each
+solutions, and $\mathsf{s}$ points miss $\mathbb{F}$ and each
 other except with probability at most
 $\mathsf{s} (\vert \mathbb{F} \vert + \mathsf{s}) / \vert \mathbb{E} \vert$,
-every $S$ has $\vert S \vert \geqslant (1 - 2^{-117}) \vert \mathbb{E} \vert$
+every $S$ has $\vert S \vert \geqslant (1 - 2^{-117}) \vert \mathbb{E} \vert$,
+given $\mathsf{s} \leqslant 2^{10}$. That holds: `num_ood_queries` gives
+$\mathsf{s} = \lceil (\lambda - 1 + 2 \log_2 \ell) / (192 - \log_2 B) \rceil$
+for a code of degree bound $B \leqslant 2^{31}$, which is below $2^{10}$
+whenever $\lambda + 2 \log_2 \ell < 161 \cdot 2^{10}$, far beyond every
+parameter set in use
 (or the same for $\mathbb{E}^\mathsf{s}$). So every bound below, stated for
 uniform challenges, holds for the verifier up to a factor $1 + 2^{-116}$, which
 changes no security level by more than $2^{-115}$ bits. The bounds keep their

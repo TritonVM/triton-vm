@@ -284,6 +284,12 @@ and $y'$ are defined on all of $D$. This counts a bad point as escaping doom,
 as the chapter on STIR Soundness does; its probability is part of
 $\varepsilon_{\mathsf{out},j}$.
 
+If the claim has an obligation that is not well formed, or is rejected with
+`UnsupportedObligation`, every partial transcript is doomed. These conditions
+depend on the claim alone, and the verifier rejects every such transcript, so
+the rest of this page assumes that every obligation is well formed and
+supported.
+
 Each condition depends only on the messages before its challenge and on the
 challenge, so the prover's messages do not change the state. A false claim
 starts doomed: either the component of the claim without obligations is doomed,
