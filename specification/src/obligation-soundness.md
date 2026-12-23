@@ -495,7 +495,8 @@ cover them.
 No out-of-domain point of an obligation round is bad: the verifier samples them
 distinct and outside $\mathbb{F}$, which contains $D$, $L$ and every queried
 point (section [Round-by-Round Errors](soundness.md#round-by-round-errors) of
-the chapter on Soundness). So the points of $G$ are distinct and lie outside
-$D$, and neither `QuotientBatch::new` nor `QuotientBatch::value` divides by 0.
+the chapter on Soundness). The queried points are distinct, since prover and
+verifier remove repeated indices, and lie in $L$, which relabeling makes
+disjoint from $D$. So the points of $G$ are distinct and lie outside $D$, and neither `QuotientBatch::new` nor `QuotientBatch::value` divides by 0.
 The term of $\varepsilon_{\mathsf{out},j}$ for bad points is an upper bound on
 an event of probability 0.
