@@ -130,12 +130,29 @@ impl Obligation {
     }
 
     /// Whether the proof batches the obligation directly into the DEEP word,
-    /// without a round of its own: its domain is `ldt_domain` and the degree
-    /// of its quotient is below `degree_bound`, the degree bound of the DEEP
-    /// word.
+    /// without a round of its own: its domain is as long as `ldt_domain`, so
+    /// that [relabeling](Self::relabeled) puts it on `ldt_domain`, and the
+    /// degree of its quotient is below `degree_bound`, the degree bound of the
+    /// DEEP word.
     pub fn is_direct(&self, ldt_domain: ArithmeticDomain, degree_bound: usize) -> bool {
         let quotient_degree_bound = self.degree_bound as usize - self.points.len();
-        self.domain() == Some(ldt_domain) && quotient_degree_bound <= degree_bound
+        1_usize.checked_shl(self.log2_domain_length) == Some(ldt_domain.len())
+            && quotient_degree_bound <= degree_bound
+    }
+
+    /// The same obligation about the same committed codewords, read as
+    /// codewords on the coset of the same subgroup with offset `offset`: the
+    /// value at index `i` is a value at `offset·ω^i` instead of `o·ω^i`. With
+    /// `ρ = offset/o`, the polynomial of a column becomes `P'(X) = P(X/ρ)`, so
+    /// its value at `ρ·x` is the value of `P` at `x`, and its distance from the
+    /// code is unchanged.
+    pub fn relabeled(&self, offset: BFieldElement) -> Self {
+        let rho = offset / self.domain_offset;
+        Self {
+            domain_offset: offset,
+            points: self.points.iter().map(|&x| rho * x).collect(),
+            ..self.clone()
+        }
     }
 
     /// The leaf of the Merkle tree for the row `row`: the hash of the
@@ -461,7 +478,8 @@ mod tests {
                 coefficients: (0..2)
                     .map(|_| (0..degree_bound).map(|_| rng.random()).collect())
                     .collect(),
-                domain_offset: domain.offset(),
+                // another offset than that of `D`: relabeling puts it on `D`
+                domain_offset: bfe!(3),
                 log2_domain_length: domain.len().ilog2(),
                 points: (0..num_points).map(|_| rng.random()).collect(),
             })
@@ -491,8 +509,9 @@ mod tests {
     }
 
     /// A witness of a random polynomial of degree less than `degree_bound`
-    /// on the subgroup of length `2^log2_len`.
-    fn witness_on_subgroup(
+    /// on the coset of length `2^log2_len` with the offset of `D`, which lies
+    /// inside `D` until relabeling moves it.
+    fn witness_inside_ldt_domain(
         log2_len: u32,
         degree_bound: usize,
         width: usize,
@@ -503,7 +522,7 @@ mod tests {
             coefficients: (0..width)
                 .map(|_| (0..degree_bound).map(|_| rng.random()).collect())
                 .collect(),
-            domain_offset: bfe!(1),
+            domain_offset: BFieldElement::generator(),
             log2_domain_length: log2_len,
             points: (0..num_points).map(|_| rng.random()).collect(),
         }
@@ -513,7 +532,7 @@ mod tests {
     fn obligations_with_and_without_a_round_are_proven_and_verified() {
         let stark = Stark::default();
         let rounds = [(1 << 9, 3, 4), (300, 1, 1)].map(|(degree_bound, width, num_points)| {
-            let witness = witness_on_subgroup(12, degree_bound, width, num_points);
+            let witness = witness_inside_ldt_domain(12, degree_bound, width, num_points);
             let obligation = witness.obligation(degree_bound as u32).unwrap();
             (witness, obligation)
         });

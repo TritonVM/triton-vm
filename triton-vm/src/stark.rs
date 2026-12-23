@@ -869,12 +869,7 @@ impl Prover {
         } else {
             let plan = ObligationPlan::new(&self.parameters, &claim.obligations, &*ldt)?;
             let commitments = self.obligation_commitments(claim, aet)?;
-            plan.prove(
-                &claim.obligations,
-                &commitments,
-                &mut proof_stream,
-                &mut combination_codeword,
-            )?
+            plan.prove(&commitments, &mut proof_stream, &mut combination_codeword)?
         };
         profiler!(stop "obligations");
 

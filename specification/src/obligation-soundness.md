@@ -118,6 +118,34 @@ $P_l$ is one on which all $q_l$ agree with their $Q_l$. ∎
 The same argument applies to every quotient on this page whose points lie
 outside the domain.
 
+For $o' \in \mathbb{F} \setminus \{0\}$, the obligation *relabeled to $o'$*
+has the domain $L' := o' \langle \omega_L \rangle$, the points
+$x'_i := \rho x_i$ with $\rho := o'/o$, and otherwise the same root, degree
+bound, width and values. It reads the committed words as words
+$u'_l \colon L' \to \mathbb{E}$ with $u'_l(o' \omega_L^k) := u_l(o \omega_L^k)$.
+
+**Lemma (relabeling).** An obligation holds at radius $\delta'$ if and only if
+the obligation relabeled to $o'$ does, and it is well formed if and only if the
+relabeled obligation is.
+
+*Proof.* $P \mapsto P'$ with $P'(X) := P(X / \rho)$ is a bijection of the
+polynomials of degree less than $d$ onto themselves. $u'_l$ agrees with $P'_l$ at
+$o' \omega_L^k$ if and only if $u_l$ agrees with $P_l$ at $o \omega_L^k$, and
+$P'_l(x'_i) = P_l(x_i)$. So the witnesses of the two obligations correspond,
+with the same agreement sets of indices. Multiplication by $\rho$ maps $L$ onto
+$L'$ and keeps distinct points distinct, so $x_i \notin L$ if and only if
+$x'_i \notin L'$. ∎
+
+The verifier decides every obligation relabeled: a direct one to $o_D$, so that
+its domain is $D$, and every other one to $1$. The rest of this page writes
+$L$, $x_i$ and $u_l$ for the relabeled domain, points and words. The relabeled
+domain $\langle \omega_L \rangle$ of an obligation that is not direct is
+disjoint from $D = o_D \langle \omega_D \rangle$: the two are cosets of
+subgroups of order a power of 2, one of which contains the other, so they meet
+only if $o_D^{2^k} = 1$ for $2^k = \max(\vert L \vert, \vert D \vert)$,
+and $o_D = 7$ generates $\mathbb{F}^\times$, whose order $2^{32}(2^{32} - 1)$
+does not divide $2^k \leqslant 2^{31}$.
+
 ## The Relation
 
 A claim with obligations $\mathsf{C}_1, \ldots, \mathsf{C}_n$ is *true at radii*
@@ -126,10 +154,8 @@ the program writes the obligations, and every $\mathsf{C}_j$ holds at radius
 $\delta_j$. A witness of the claim is a witness in the sense of that chapter
 together with a witness of each obligation.
 
-An obligation is *direct* if its domain has the offset and the length of $D$,
-$o = o_D$ and $\vert L \vert = \vert D \vert$, and $d - m \leqslant d_y$. A
-different offset of the same coset is not direct, and $L \cap D \neq \emptyset$
-makes it unsupported. Let $J_D$ be the
+An obligation is *direct* if $\vert L \vert = \vert D \vert$ and
+$d - m \leqslant d_y$, whatever its offset. Let $J_D$ be the
 set of the indices of the direct obligations, $n_D := \vert J_D \vert$, and
 $J_R$ the set of the others. Each direct obligation gets the radius
 $\delta_j := \delta$. Its code $\mathsf{RS}[D, d_j - m_j]$ has rate
@@ -197,11 +223,11 @@ obligations, a bound of the recursive verifier's memory, and it rejects an
 obligation $j \in J_R$ unless these functions return numbers and all of the
 following hold (`UnsupportedObligation`):
 
-- $L \cap D = \emptyset$;
 - $B \leqslant d_y$;
 - $t \leqslant \vert L \vert$ and $t + \mathsf{s} < B$.
 
-The first condition makes every queried point lie outside $D$. The second makes
+Relabeling makes $L$ disjoint from $D$, so every queried point lies outside
+$D$. The first condition makes
 $\mathsf{RS}[D, B]$ a subcode of $\mathsf{RS}[D, d_y]$, so that every word on
 $D$ has at most $\ell$ codewords of $\mathsf{RS}[D, B]$ within distance
 $\delta$, and it keeps the degree correction of $h$ non-negative. The condition

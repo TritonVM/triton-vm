@@ -40,8 +40,13 @@ use crate::stark::Stark;
 // several obligations on one domain become common.
 #[derive(Debug, Clone)]
 pub(super) struct RoundGroup {
-    /// The domain `L` of the group.
+    /// The domain `L` of the group, relabeled to offset 1, which makes it
+    /// disjoint from `D`.
     domain: ArithmeticDomain,
+
+    /// The offset of `L` in the claim: the polynomial of a column on the
+    /// relabeled domain is `X ↦ P(o·X)`.
+    original_offset: BFieldElement,
 
     /// The indices of the group's obligations in the claim.
     members: Vec<usize>,
@@ -62,6 +67,9 @@ pub(super) struct RoundGroup {
 /// it identically.
 #[derive(Debug, Clone)]
 pub(super) struct ObligationPlan {
+    /// The obligations of the claim, each relabeled to the domain on which
+    /// the proof decides it: `D` if it is direct, offset 1 otherwise.
+    obligations: Vec<Obligation>,
     ldt_domain: ArithmeticDomain,
     degree_bound: usize,
     direct: Vec<usize>,
@@ -80,7 +88,7 @@ impl ObligationPlan {
     /// Fails if the low-degree test is FRI (index 0), if there are more than
     /// [`MAX_NUM_OBLIGATIONS`] obligations (index `MAX_NUM_OBLIGATIONS`), or
     /// with the index of the first obligation the proof cannot decide: one that
-    /// is not well formed, or one of a round whose `L` meets `D`, whose degree
+    /// is not well formed, or one of a round whose degree
     /// bound `B` exceeds that of the DEEP word, whose `t` exceeds `|L|`, or
     /// whose `B` leaves no room for the quotient of `g` by its out-of-domain
     /// points and queries, or for which the number of queries or out-of-domain
@@ -105,6 +113,7 @@ impl ObligationPlan {
 
         // Each obligation is checked completely before the next, in the order
         // of the recursive verifier.
+        let mut relabeled = vec![];
         let mut direct = vec![];
         let mut groups: Vec<RoundGroup> = vec![];
         for (j, obligation) in obligations.iter().enumerate() {
@@ -112,22 +121,22 @@ impl ObligationPlan {
                 return Err(PlanError::Malformed(j));
             }
             if obligation.is_direct(ldt_domain, degree_bound) {
+                relabeled.push(obligation.relabeled(ldt_domain.offset()));
                 direct.push(j);
                 continue;
             }
-            let domain = obligation.domain().ok_or(PlanError::Malformed(j))?;
+            relabeled.push(obligation.relabeled(BFieldElement::ONE));
+            let domain = relabeled[j].domain().ok_or(PlanError::Malformed(j))?;
             let quotient_degree_bound = obligation.degree_bound as usize - obligation.points.len();
             let mut group = RoundGroup {
                 domain,
+                original_offset: obligation.domain_offset,
                 members: vec![j],
                 quotient_degree_bound,
                 num_queries: 0,
                 num_ood_points: 0,
             };
             let unsupported = PlanError::Unsupported(j);
-            if !Self::domains_are_disjoint(group.domain, ldt_domain) {
-                return Err(unsupported);
-            }
             // With `B ≤ d_y`, the word `g` is a codeword of a subcode of the
             // code of the DEEP word, so that the radius and the list size of
             // that code apply to it.
@@ -156,20 +165,12 @@ impl ObligationPlan {
         }
 
         Ok(Self {
+            obligations: relabeled,
             ldt_domain,
             degree_bound,
             direct,
             groups,
         })
-    }
-
-    /// Whether `L` and `D` are disjoint. Both are cosets of subgroups of order
-    /// a power of 2, one of which contains the other, so they meet if and only
-    /// if the quotient of their offsets lies in the larger subgroup.
-    fn domains_are_disjoint(domain: ArithmeticDomain, ldt_domain: ArithmeticDomain) -> bool {
-        let larger_len = domain.len().max(ldt_domain.len()) as u64;
-        let offset_quotient = domain.offset() / ldt_domain.offset();
-        offset_quotient.mod_pow(larger_len) != BFieldElement::ONE
     }
 }
 
@@ -217,7 +218,6 @@ impl ObligationPlan {
     /// low-degree test, in the order in which the verifier reads them.
     pub(super) fn prove(
         &self,
-        obligations: &[Obligation],
         commitments: &[Commitment],
         proof_stream: &mut ProofStream,
         combination_codeword: &mut [XFieldElement],
@@ -227,7 +227,7 @@ impl ObligationPlan {
 
         if !self.direct.is_empty() {
             let challenges = proof_stream.sample_scalars(3).try_into().unwrap();
-            let members = self.direct.iter().map(|&j| &obligations[j]);
+            let members = self.direct.iter().map(|&j| &self.obligations[j]);
             let batch = QuotientBatch::new(members, challenges, self.degree_bound);
             let codewords = self.direct.iter().map(|&j| &commitments[j].0).collect_vec();
             words.push(self.word_on_ldt_domain(&batch, &codewords));
@@ -239,11 +239,20 @@ impl ObligationPlan {
 
         for group in &self.groups {
             let tau = proof_stream.sample_scalars(1)[0];
-            let members = group.members.iter().map(|&j| &obligations[j]);
+            let members = group.members.iter().map(|&j| &self.obligations[j]);
             let challenges = [XFieldElement::ONE, XFieldElement::ZERO, tau];
             let batch = QuotientBatch::new(members, challenges, group.quotient_degree_bound);
-            let polynomials = group.members.iter().map(|&j| &commitments[j].2);
-            let combination = batch.polynomial(polynomials);
+            let polynomials = group
+                .members
+                .iter()
+                .map(|&j| {
+                    let columns = commitments[j].2.iter();
+                    columns
+                        .map(|p| p.scale(group.original_offset))
+                        .collect_vec()
+                })
+                .collect_vec();
+            let combination = batch.polynomial(polynomials.iter());
             let codeword = vec![self.ldt_domain.par_evaluate(&combination)];
             let tree = ObligationWitness::merkle_tree(&codeword, self.ldt_domain.len())
                 .expect("the domain of the low-degree test has a valid length");
@@ -420,7 +429,7 @@ impl Stark {
             return Ok(None);
         }
         let plan = ObligationPlan::new(self, obligations, ldt)?;
-        plan.verify(obligations, proof_stream).map(Some)
+        plan.verify(proof_stream).map(Some)
     }
 }
 
@@ -428,7 +437,6 @@ impl ObligationPlan {
     /// The obligation rounds of the verifier.
     pub(super) fn verify(
         &self,
-        obligations: &[Obligation],
         proof_stream: &mut ProofStream,
     ) -> Result<ObligationCheck, VerificationError> {
         let mut words = vec![];
@@ -436,15 +444,19 @@ impl ObligationPlan {
 
         if !self.direct.is_empty() {
             let challenges = proof_stream.sample_scalars(3).try_into().unwrap();
-            let members = self.direct.iter().map(|&j| &obligations[j]);
+            let members = self.direct.iter().map(|&j| &self.obligations[j]);
             let batch = QuotientBatch::new(members, challenges, self.degree_bound);
-            let roots = self.direct.iter().map(|&j| obligations[j].root).collect();
+            let roots = self
+                .direct
+                .iter()
+                .map(|&j| self.obligations[j].root)
+                .collect();
             words.push((batch, roots));
         }
 
         for group in &self.groups {
             let tau = proof_stream.sample_scalars(1)[0];
-            let members = group.members.iter().map(|&j| &obligations[j]);
+            let members = group.members.iter().map(|&j| &self.obligations[j]);
             let challenges = [XFieldElement::ONE, XFieldElement::ZERO, tau];
             let batch = QuotientBatch::new(members, challenges, group.quotient_degree_bound);
             let root = proof_stream.dequeue()?.try_into_merkle_root()?;
@@ -458,7 +470,7 @@ impl ObligationPlan {
             let queries = Self::sample_queries(proof_stream, group);
             let mut member_values = vec![];
             for &j in &group.members {
-                let width = obligations[j].width as usize;
+                let width = self.obligations[j].width as usize;
                 let values = proof_stream.dequeue()?.try_into_obligation_values()?;
                 if values.len() != queries.len() * width {
                     return Err(VerificationError::IncorrectNumberOfObligationValues);
@@ -467,7 +479,7 @@ impl ObligationPlan {
                     .dequeue()?
                     .try_into_authentication_structure()?;
                 let inclusion_proof = MerkleTreeInclusionProof {
-                    tree_height: obligations[j].log2_domain_length,
+                    tree_height: self.obligations[j].log2_domain_length,
                     indexed_leafs: queries
                         .iter()
                         .copied()
@@ -475,7 +487,7 @@ impl ObligationPlan {
                         .collect(),
                     authentication_structure,
                 };
-                if !inclusion_proof.clone().verify(obligations[j].root) {
+                if !inclusion_proof.clone().verify(self.obligations[j].root) {
                     return Err(VerificationError::ObligationAuthenticationFailure);
                 }
                 round_openings.push(inclusion_proof);
@@ -648,7 +660,7 @@ mod tests {
         assert_eq!(1, plan.groups.len());
         let mut word = vec![XFieldElement::from(0_u64); ldt_domain.len()];
         let mut proof_stream = ProofStream::new();
-        plan.prove(&obligations, &commitments, &mut proof_stream, &mut word)
+        plan.prove(&commitments, &mut proof_stream, &mut word)
             .unwrap();
         (word, ldt_domain, degree_bound)
     }
