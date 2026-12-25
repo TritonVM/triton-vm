@@ -213,6 +213,7 @@ static GLOBAL_ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemall
 static JEMALLOC_CONF: &[u8] = b"thp:always,metadata_thp:always,background_thread:true,narenas:32\0";
 
 pub mod aet;
+pub mod air_circuit;
 pub mod arithmetic_domain;
 pub mod challenges;
 pub mod config;
