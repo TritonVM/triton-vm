@@ -2506,6 +2506,15 @@ impl Stark {
         max_degree_supported_by_that_smallest_arithmetic_domain as isize
     }
 
+    /// The length of the trace domain of a proof with padded height
+    /// `padded_height`: half the length of the randomized trace domain. It is
+    /// larger than `padded_height` if the number of trace randomizers is.
+    pub fn trace_domain_len(&self, padded_height: usize) -> Result<usize, LdtParameterError> {
+        let ldt = self.ldt(padded_height)?;
+        let num_trace_randomizers = Self::num_trace_randomizers(&*ldt);
+        Ok(Self::randomized_trace_len(padded_height, num_trace_randomizers) / 2)
+    }
+
     /// The degree bound of the codeword that the low-degree test `ldt` of this
     /// STARK decides: polynomials of smaller degree are low.
     pub fn ldt_degree_bound(&self, ldt: &dyn LowDegreeTest) -> usize {
