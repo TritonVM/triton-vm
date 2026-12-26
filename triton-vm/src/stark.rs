@@ -872,8 +872,13 @@ impl Prover {
             vec![]
         } else {
             let plan = ObligationPlan::new(&self.parameters, &claim.obligations, &*ldt)?;
+            profiler!(start "commit to the witnesses");
             let commitments = self.obligation_commitments(claim, aet)?;
-            plan.prove(&commitments, &mut proof_stream, &mut combination_codeword)?
+            profiler!(stop "commit to the witnesses");
+            profiler!(start "rounds");
+            let openings = plan.prove(commitments, &mut proof_stream, &mut combination_codeword)?;
+            profiler!(stop "rounds");
+            openings
         };
         profiler!(stop "obligations");
 

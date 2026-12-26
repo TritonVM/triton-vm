@@ -268,10 +268,13 @@ impl ObligationPlan {
     /// low-degree test, in the order in which the verifier reads them.
     pub(super) fn prove(
         &self,
-        commitments: &[Commitment],
+        commitments: Vec<Commitment>,
         proof_stream: &mut ProofStream,
         combination_codeword: &mut [XFieldElement],
     ) -> Result<Vec<Opening>, ProvingError> {
+        // The codewords and trees of the direct obligations move into the
+        // openings, without a copy.
+        let mut commitments = commitments.into_iter().map(Some).collect_vec();
         let mut words: Vec<Vec<XFieldElement>> = vec![];
         let mut openings = vec![];
 
@@ -280,11 +283,15 @@ impl ObligationPlan {
             self.check_distinct_points(&self.direct)?;
             let members = self.direct.iter().map(|&j| &self.obligations[j]);
             let batch = QuotientBatch::new(members, challenges, self.degree_bound);
-            let codewords = self.direct.iter().map(|&j| &commitments[j].0).collect_vec();
+            let codewords = self
+                .direct
+                .iter()
+                .map(|&j| &commitments[j].as_ref().unwrap().0)
+                .collect_vec();
             words.push(self.word_on_ldt_domain(&batch, &codewords));
             for &j in &self.direct {
-                let (codeword, tree, _) = &commitments[j];
-                openings.push((codeword.clone(), tree.clone()));
+                let (codeword, tree, _) = commitments[j].take().unwrap();
+                openings.push((codeword, tree));
             }
         }
 
@@ -298,7 +305,7 @@ impl ObligationPlan {
                 .members
                 .iter()
                 .map(|&j| {
-                    let columns = commitments[j].2.iter();
+                    let columns = commitments[j].as_ref().unwrap().2.iter();
                     columns
                         .map(|p| p.scale(group.original_offset))
                         .collect_vec()
@@ -319,7 +326,7 @@ impl ObligationPlan {
 
             let queries = Self::sample_queries(proof_stream, group);
             for &j in &group.members {
-                let (member_codeword, member_tree, _) = &commitments[j];
+                let (member_codeword, member_tree, _) = commitments[j].as_ref().unwrap();
                 let values = queries
                     .iter()
                     .flat_map(|&i| row(member_codeword, i))
@@ -728,7 +735,7 @@ mod tests {
         assert_eq!(1, plan.groups.len());
         let mut word = vec![XFieldElement::from(0_u64); ldt_domain.len()];
         let mut proof_stream = ProofStream::new();
-        plan.prove(&commitments, &mut proof_stream, &mut word)
+        plan.prove(commitments, &mut proof_stream, &mut word)
             .unwrap();
         (word, ldt_domain, degree_bound)
     }

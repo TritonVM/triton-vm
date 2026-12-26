@@ -12,6 +12,7 @@ use get_size2::GetSize;
 use itertools::Itertools;
 use num_traits::ConstOne;
 use num_traits::ConstZero;
+use rayon::prelude::*;
 use serde::Deserialize;
 use serde::Serialize;
 use twenty_first::math::traits::ModPowU64;
@@ -313,7 +314,10 @@ impl QuotientBatch {
                 tau_power *= self.tau;
             }
             let quotient = combination / obligation.zerofier.evaluate_in_same_field(x);
-            let geometric_sum = if psi_x == XFieldElement::ONE {
+            // Without correction terms, the sum is 1, and needs no inversion.
+            let geometric_sum = if obligation.num_correction_terms == 0 {
+                XFieldElement::ONE
+            } else if psi_x == XFieldElement::ONE {
                 XFieldElement::from(obligation.num_correction_terms + 1)
             } else {
                 (XFieldElement::ONE - psi_x.mod_pow_u64(obligation.num_correction_terms + 1))
@@ -370,6 +374,7 @@ impl ObligationWitness {
     /// `len`.
     pub fn merkle_tree(columns: &[Vec<XFieldElement>], len: usize) -> Option<MerkleTree> {
         let leaves: Vec<_> = (0..len)
+            .into_par_iter()
             .map(|i| Obligation::leaf(&row(columns, i)))
             .collect();
         MerkleTree::par_new(&leaves).ok()
