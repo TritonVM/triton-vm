@@ -30,6 +30,7 @@ use crate::obligation::MAX_OBLIGATIONS_PROOF_LEN;
 use crate::obligation::Obligation;
 use crate::obligation::ObligationWitness;
 use crate::obligation::QuotientBatch;
+use crate::obligation::Rows;
 use crate::obligation::obligation_proof_len;
 use crate::obligation::row;
 use crate::proof_item::ProofItem;
@@ -73,6 +74,8 @@ pub(super) struct ObligationPlan {
     /// The obligations of the claim, each relabeled to the domain on which
     /// the proof decides it: `D` if it is direct, offset 1 otherwise.
     obligations: Vec<Obligation>,
+    /// The offset of the domain of each obligation in the claim.
+    original_offsets: Vec<BFieldElement>,
     ldt_domain: ArithmeticDomain,
     degree_bound: usize,
     direct: Vec<usize>,
@@ -177,6 +180,7 @@ impl ObligationPlan {
 
         Ok(Self {
             obligations: relabeled,
+            original_offsets: obligations.iter().map(|o| o.domain_offset).collect(),
             ldt_domain,
             degree_bound,
             direct,
@@ -252,15 +256,11 @@ impl From<PlanError> for VerificationError {
 /// A committed word on `D` that the proof opens at the first-round indices
 /// of the low-degree test: the function of a direct obligation, or the word
 /// `g` of a group.
-pub(super) type Opening = (Vec<Vec<XFieldElement>>, MerkleTree);
+pub(super) type Opening = (Rows, MerkleTree);
 
-/// The witness codewords, their Merkle tree and the polynomials of every
-/// obligation, one codeword and one polynomial per column.
-pub(super) type Commitment = (
-    Vec<Vec<XFieldElement>>,
-    MerkleTree,
-    Vec<Polynomial<'static, XFieldElement>>,
-);
+/// The rows of the witness codewords, their Merkle tree and the polynomials
+/// of every obligation, one polynomial per column.
+pub(super) type Commitment = (Rows, MerkleTree, Vec<Polynomial<'static, XFieldElement>>);
 
 impl ObligationPlan {
     /// The obligation rounds of the prover. Adds `Σ_b ξ^(b+1)·h_b` to
@@ -283,15 +283,22 @@ impl ObligationPlan {
             self.check_distinct_points(&self.direct)?;
             let members = self.direct.iter().map(|&j| &self.obligations[j]);
             let batch = QuotientBatch::new(members, challenges, self.degree_bound);
-            let codewords = self
+            // The polynomial of a column, relabeled to the offset of `D`: the
+            // value at index `i` moves from `o·ω^i` to `o_D·ω^i`.
+            let polynomials = self
                 .direct
                 .iter()
-                .map(|&j| &commitments[j].as_ref().unwrap().0)
+                .map(|&j| {
+                    let alpha = self.original_offsets[j] / self.ldt_domain.offset();
+                    let columns = commitments[j].as_ref().unwrap().2.iter();
+                    columns.map(|p| p.scale(alpha)).collect_vec()
+                })
                 .collect_vec();
-            words.push(self.word_on_ldt_domain(&batch, &codewords));
+            let combination = batch.polynomial(polynomials.iter());
+            words.push(self.ldt_domain.par_evaluate(&combination));
             for &j in &self.direct {
-                let (codeword, tree, _) = commitments[j].take().unwrap();
-                openings.push((codeword, tree));
+                let (rows, tree, _) = commitments[j].take().unwrap();
+                openings.push((rows, tree));
             }
         }
 
@@ -326,11 +333,8 @@ impl ObligationPlan {
 
             let queries = Self::sample_queries(proof_stream, group);
             for &j in &group.members {
-                let (member_codeword, member_tree, _) = commitments[j].as_ref().unwrap();
-                let values = queries
-                    .iter()
-                    .flat_map(|&i| row(member_codeword, i))
-                    .collect();
+                let (member_rows, member_tree, _) = commitments[j].as_ref().unwrap();
+                let values = queries.iter().flat_map(|&i| member_rows.row(i)).collect();
                 proof_stream.enqueue(ProofItem::ObligationValues(values));
                 let authentication_structure = member_tree.authentication_structure(&queries)?;
                 proof_stream.enqueue(ProofItem::AuthenticationStructure(authentication_structure));
@@ -350,7 +354,7 @@ impl ObligationPlan {
                 degree_correction_randomness,
             );
             words.push(self.word_on_ldt_domain(&quotient_batch, &[&codeword]));
-            openings.push((codeword, tree));
+            openings.push((Rows::Codewords(codeword), tree));
         }
 
         let xi = proof_stream.sample_scalars(1)[0];

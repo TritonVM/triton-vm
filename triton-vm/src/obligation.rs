@@ -213,6 +213,30 @@ pub(crate) fn row(columns: &[Vec<XFieldElement>], i: usize) -> Vec<XFieldElement
     columns.iter().map(|c| c[i]).collect()
 }
 
+/// The rows of a committed tuple of words: stored codewords, or polynomials
+/// that give a row when it is opened.
+#[derive(Debug, Clone)]
+pub(crate) enum Rows {
+    Codewords(Vec<Vec<XFieldElement>>),
+    Polynomials(Vec<Polynomial<'static, XFieldElement>>, ArithmeticDomain),
+}
+
+impl Rows {
+    /// Row `i`: the values of the words at index `i` of their domain.
+    pub(crate) fn row(&self, i: usize) -> Vec<XFieldElement> {
+        match self {
+            Self::Codewords(columns) => row(columns, i),
+            Self::Polynomials(polynomials, domain) => {
+                let x = domain.value(u32::try_from(i).unwrap());
+                polynomials
+                    .iter()
+                    .map(|p| p.evaluate::<_, XFieldElement>(x))
+                    .collect()
+            }
+        }
+    }
+}
+
 /// A batch of obligations' quotients, as prover and verifier both compute it.
 ///
 /// For each obligation `j` about the tuple `u_j`, the quotient
@@ -380,22 +404,89 @@ impl ObligationWitness {
         MerkleTree::par_new(&leaves).ok()
     }
 
-    /// The obligation that the witness discharges, with degree bound
-    /// `degree_bound`.
-    pub fn obligation(&self, degree_bound: u32) -> Option<Obligation> {
-        Some(self.commit(degree_bound)?.0)
+    /// The Merkle tree over the rows of the codewords of `polynomials` on
+    /// `domain`, without storing the codewords: `domain` is the union of the
+    /// cosets `o·ω^r·⟨ω^R⟩`, `r < R`, each as long as the smallest power of
+    /// two that is at least the number of coefficients, and the leaf of index
+    /// `r + R·k` is the hash of row `k` on coset `r`. `None` if there are fewer
+    /// cosets than threads, where evaluating coset by coset would forgo the
+    /// parallelism of one evaluation on `domain`.
+    // ponytail: the leaves are collected per coset and then interleaved; one
+    // more copy of the leaves, 40 bytes per row, against storing the rows.
+    fn merkle_tree_by_cosets(
+        polynomials: &[Polynomial<'static, XFieldElement>],
+        domain: ArithmeticDomain,
+    ) -> Option<MerkleTree> {
+        let num_coefficients = polynomials.iter().map(|p| p.coefficients().len()).max()?;
+        let coset_len = num_coefficients.max(1).next_power_of_two();
+        if coset_len > domain.len() {
+            return None;
+        }
+        let num_cosets = domain.len() / coset_len;
+        if num_cosets < rayon::current_num_threads() {
+            return None;
+        }
+        let leaves_by_coset = (0..num_cosets)
+            .into_par_iter()
+            .map(|r| {
+                let offset = domain.offset() * domain.generator().mod_pow(r as u64);
+                let coset = ArithmeticDomain::of_length(coset_len)
+                    .ok()?
+                    .with_offset(offset);
+                let columns = polynomials.iter().map(|p| coset.evaluate(p)).collect_vec();
+                Some(
+                    (0..coset_len)
+                        .map(|k| Obligation::leaf(&row(&columns, k)))
+                        .collect_vec(),
+                )
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let leaves = (0..domain.len())
+            .into_par_iter()
+            .map(|i| leaves_by_coset[i % num_cosets][i / num_cosets])
+            .collect::<Vec<_>>();
+        drop(leaves_by_coset);
+        MerkleTree::par_new(&leaves).ok()
+    }
+
+    /// The rows of the codewords and their Merkle tree.
+    fn rows_and_tree(&self) -> Option<(Rows, MerkleTree)> {
+        let domain = self.domain()?;
+        let polynomials = self.polynomials();
+        match Self::merkle_tree_by_cosets(&polynomials, domain) {
+            Some(tree) => Some((Rows::Polynomials(polynomials, domain), tree)),
+            None => {
+                let codewords = self.codewords()?;
+                let tree = Self::merkle_tree(&codewords, domain.len())?;
+                Some((Rows::Codewords(codewords), tree))
+            }
+        }
     }
 
     /// The obligation that the witness discharges, with degree bound
-    /// `degree_bound`, together with the codewords and their Merkle tree.
-    pub fn commit(
+    /// `degree_bound`.
+    pub fn obligation(&self, degree_bound: u32) -> Option<Obligation> {
+        Some(self.commit_to(self.rows_and_tree()?, degree_bound)?.0)
+    }
+
+    /// The obligation that the witness discharges, with degree bound
+    /// `degree_bound`, together with the rows of its codewords and their
+    /// Merkle tree. The rows are its polynomials if
+    /// [the tree can be built coset by coset](Self::merkle_tree_by_cosets),
+    /// and its codewords otherwise.
+    pub(crate) fn commit(&self, degree_bound: u32) -> Option<(Obligation, Rows, MerkleTree)> {
+        self.commit_to(self.rows_and_tree()?, degree_bound)
+    }
+
+    /// The obligation of the rows and tree `commitment` of this witness, with
+    /// both.
+    fn commit_to(
         &self,
+        (rows, merkle_tree): (Rows, MerkleTree),
         degree_bound: u32,
-    ) -> Option<(Obligation, Vec<Vec<XFieldElement>>, MerkleTree)> {
-        let codewords = self.codewords()?;
-        let merkle_tree = Self::merkle_tree(&codewords, self.domain()?.len())?;
-        let root = merkle_tree.root();
+    ) -> Option<(Obligation, Rows, MerkleTree)> {
         let polynomials = self.polynomials();
+        let root = merkle_tree.root();
         let values = self
             .points
             .iter()
@@ -410,7 +501,7 @@ impl ObligationWitness {
             points: self.points.clone(),
             values,
         };
-        Some((obligation, codewords, merkle_tree))
+        Some((obligation, rows, merkle_tree))
     }
 }
 
@@ -430,6 +521,29 @@ mod tests {
     use crate::prelude::*;
     use crate::tests::proptest;
     use crate::tests::test;
+
+    #[macro_rules_attr::apply(test)]
+    fn merkle_tree_by_cosets_is_the_tree_of_the_codewords() {
+        let mut rng = rand::rng();
+        let witness = ObligationWitness {
+            coefficients: (0..3)
+                .map(|_| (0..5).map(|_| rng.random()).collect())
+                .collect(),
+            domain_offset: BFieldElement::generator(),
+            log2_domain_length: 12,
+            points: vec![],
+        };
+        let domain = witness.domain().unwrap();
+        let polynomials = witness.polynomials();
+        let tree = ObligationWitness::merkle_tree_by_cosets(&polynomials, domain).unwrap();
+        let codewords = witness.codewords().unwrap();
+        let expected = ObligationWitness::merkle_tree(&codewords, domain.len()).unwrap();
+        assert_eq!(expected.root(), tree.root());
+        let rows = Rows::Polynomials(polynomials, domain);
+        for i in [0, 1, 7, 8, 4095] {
+            assert_eq!(row(&codewords, i), rows.row(i));
+        }
+    }
 
     #[macro_rules_attr::apply(test)]
     fn obligation_with_a_repeated_point_is_malformed() {

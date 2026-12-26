@@ -948,10 +948,10 @@ impl Prover {
         profiler!(stop "open trace leafs");
 
         profiler!(start "open obligations");
-        for (codewords, merkle_tree) in obligation_openings {
+        for (rows, merkle_tree) in obligation_openings {
             let values = revealed_current_row_indices
                 .iter()
-                .flat_map(|&i| crate::obligation::row(&codewords, i))
+                .flat_map(|&i| rows.row(i))
                 .collect();
             let authentication_structure =
                 merkle_tree.authentication_structure(&revealed_current_row_indices)?;
@@ -989,13 +989,13 @@ impl Prover {
                 if witness.coefficients.iter().any(|c| c.len() > degree_bound) {
                     return Err(mismatch());
                 }
-                let (expected, codewords, merkle_tree) = witness
+                let (expected, rows, merkle_tree) = witness
                     .commit(obligation.degree_bound)
                     .ok_or_else(mismatch)?;
                 if &expected != obligation {
                     return Err(mismatch());
                 }
-                Ok((codewords, merkle_tree, witness.polynomials()))
+                Ok((rows, merkle_tree, witness.polynomials()))
             })
             .collect()
     }
