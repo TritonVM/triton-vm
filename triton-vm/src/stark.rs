@@ -61,6 +61,9 @@ use crate::table::master_table::all_quotients_combined_in_points;
 use crate::table::master_table::evaluate_randomized_interpolant_into;
 use crate::table::master_table::evaluate_randomized_interpolant_on_short_domain;
 use crate::table::master_table::max_degree_with_origin;
+use crate::table::master_table::merkle_leaf;
+#[cfg(test)]
+use crate::table::master_table::merkle_leaf_words;
 use crate::table::master_table::offset_rng_seed;
 
 /// The largest log₂ of the padded height that the verifier accepts.
@@ -2129,7 +2132,7 @@ impl Verifier {
             .try_into_authentication_structure()?;
         let leaf_digests_main: Vec<_> = main_table_rows
             .par_iter()
-            .map(|revealed_main_elem| Tip5::hash_varlen(revealed_main_elem))
+            .map(|revealed_main_elem| merkle_leaf(revealed_main_elem))
             .collect();
         profiler!(stop "dequeue main elements");
 
@@ -2160,7 +2163,7 @@ impl Verifier {
             .par_iter()
             .map(|row| row.as_slice())
             .map(XFieldElement::bfe_slice)
-            .map(Tip5::hash_varlen)
+            .map(merkle_leaf)
             .collect();
         profiler!(stop "dequeue auxiliary elements");
 
@@ -2840,12 +2843,20 @@ struct LinearCombinationWeights {
 impl LinearCombinationWeights {
     fn sample(proof_stream: &mut ProofStream) -> Self {
         const NUM_MAIN: usize = MasterMainTable::NUM_COLUMNS;
+        const NUM_PACKED_MAIN: usize = NUM_MAIN.div_ceil(3);
         let [alpha, beta, gamma] = proof_stream.sample_scalars(3).try_into().unwrap();
-        let mut main_and_aux = powers_of(alpha, NUM_MAIN + MasterAuxTable::NUM_COLUMNS);
-        let aux = main_and_aux.split_off(NUM_MAIN);
+
+        // Main column j is coefficient j mod 3 of the packed element j / 3 of
+        // `merkle_leaf_words`, whose weight is α^(j / 3).
+        let mut packed_and_aux = powers_of(alpha, NUM_PACKED_MAIN + MasterAuxTable::NUM_COLUMNS);
+        let aux = packed_and_aux.split_off(NUM_PACKED_MAIN);
+        let x_powers = [xfe!([1, 0, 0]), xfe!([0, 1, 0]), xfe!([0, 0, 1])];
+        let main = (0..NUM_MAIN)
+            .map(|j| packed_and_aux[j / 3] * x_powers[j % 3])
+            .collect::<Vec<_>>();
 
         Self {
-            main: main_and_aux.into(),
+            main: main.into(),
             aux: aux.into(),
             quot_segments: powers_of(beta, NUM_RANDOMIZED_QUOTIENT_SEGMENTS).into(),
             deep: powers_of(gamma, NUM_DEEP_CODEWORD_COMPONENTS).into(),
@@ -4504,6 +4515,77 @@ pub(crate) mod tests {
         assert!(expected_output == output);
 
         program.prove_and_verify();
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn prove_verify_x_absorb_horner3() {
+        // Below the 10 words: an accumulator 0 and α = (2, 3, 4). Two steps
+        // absorb the first 20 words of secret input; the second divines the
+        // last 10, which are left over.
+        let program = triton_program! {
+            sponge_init
+            push 4 push 3 push 2 push 0 push 0 push 0
+            divine 5 divine 5
+            x_absorb_horner3 x_absorb_horner3
+            pop 5 pop 5 write_io 3 pop 3
+            sponge_squeeze write_io 5 pop 5
+            halt
+        };
+        let secret = (0..30_u64).map(|i| bfe!(i * i + 7)).collect_vec();
+        let alpha = xfe!([2, 3, 4]);
+
+        // `divine 5 divine 5` pushes the first 10 words one by one, so the
+        // last lies in `st0`. `x_absorb_horner3` puts the first in `st0`.
+        let first_chunk: [BFieldElement; 10] = secret[0..10]
+            .iter()
+            .rev()
+            .copied()
+            .collect_vec()
+            .try_into()
+            .unwrap();
+        let second_chunk: [BFieldElement; 10] = secret[10..20].try_into().unwrap();
+        let accumulator = [first_chunk, second_chunk]
+            .iter()
+            .fold(XFieldElement::ZERO, |acc, words| {
+                crate::vm::VMState::x_absorb_horner3_accumulator(acc, alpha, words)
+            });
+        let mut sponge = Tip5::init();
+        sponge.absorb(first_chunk);
+        sponge.absorb(second_chunk);
+        let squeezed = sponge.squeeze();
+        let expected = [accumulator.coefficients.to_vec(), squeezed[..5].to_vec()].concat();
+
+        let program =
+            TestableProgram::new(program).with_non_determinism(NonDeterminism::new(secret));
+        let output = program.clone().run().unwrap();
+        assert_eq!(expected, output);
+
+        triton_constraints_evaluate_to_zero(program.clone()).unwrap();
+        program.prove_and_verify();
+    }
+
+    #[test]
+    fn merkle_leaf_words_give_the_packed_horner_sum() {
+        let alpha = xfe!([5, 6, 7]);
+        for len in [1, 8, 9, 10, 26, 27, 28, 385, 282] {
+            let row = (0..len as u64).map(|i| bfe!(3 * i + 1)).collect_vec();
+            let words = [merkle_leaf_words(&row), vec![bfe!(1)]].concat();
+            assert_eq!(0, words.len() % 10);
+            let horner = words.chunks(10).fold(XFieldElement::ZERO, |acc, chunk| {
+                crate::vm::VMState::x_absorb_horner3_accumulator(
+                    acc,
+                    alpha,
+                    chunk.try_into().unwrap(),
+                )
+            });
+            let padded = [row.clone(), vec![bfe!(0); 2]].concat();
+            let expected = padded
+                .chunks_exact(3)
+                .enumerate()
+                .map(|(k, e)| xfe!([e[0], e[1], e[2]]) * alpha.mod_pow_u32(k as u32))
+                .sum::<XFieldElement>();
+            assert_eq!(expected, horner, "row length {len}");
+        }
     }
 
     #[macro_rules_attr::apply(test)]

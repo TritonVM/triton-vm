@@ -386,6 +386,13 @@ impl VMState {
                 hvs[2] = ram_read(self.op_stack[1] + bfe!(1));
                 hvs[3] = ram_read(self.op_stack[1] + bfe!(2));
             }
+            Instruction::XAbsorbHorner3 => {
+                let alpha = self.absorb_horner_alpha();
+                let alpha_squared = alpha * alpha;
+                let alpha_cubed = alpha_squared * alpha;
+                hvs[..3].copy_from_slice(&alpha_squared.coefficients);
+                hvs[3..].copy_from_slice(&alpha_cubed.coefficients);
+            }
             Instruction::BHorner3 | Instruction::XHorner3 => {
                 let num_words = Self::horner_num_words(current_instruction);
                 for (i, hv) in hvs.iter_mut().enumerate().take(num_words) {
@@ -471,6 +478,7 @@ impl VMState {
             Instruction::XbDotStep => self.xb_dot_step()?,
             Instruction::BHorner3 => self.horner_step(false),
             Instruction::XHorner3 => self.horner_step(true),
+            Instruction::XAbsorbHorner3 => self.x_absorb_horner3()?,
         };
         let op_stack_calls = self.stop_recording_op_stack_calls();
         co_processor_calls.extend(op_stack_calls);
@@ -1163,6 +1171,58 @@ impl VMState {
         self.instruction_pointer += 1;
         let ram_calls = self.stop_recording_ram_calls();
         Ok(ram_calls)
+    }
+
+    /// The indeterminate of [`XAbsorbHorner3`](Instruction::XAbsorbHorner3), in
+    /// `st13..=15`.
+    fn absorb_horner_alpha(&self) -> XFieldElement {
+        xfe!([self.op_stack[13], self.op_stack[14], self.op_stack[15]])
+    }
+
+    /// The accumulator after one [`XAbsorbHorner3`](Instruction::XAbsorbHorner3):
+    /// Horner's rule at `alpha` over the first 9 of the 10 `words`, read as 3
+    /// extension field elements of 3 consecutive words each, coefficient of
+    /// `x⁰` first; the first element is the highest coefficient. The last word
+    /// is no coefficient.
+    pub fn x_absorb_horner3_accumulator(
+        accumulator: XFieldElement,
+        alpha: XFieldElement,
+        words: &[BFieldElement; tip5::RATE],
+    ) -> XFieldElement {
+        let coefficient = |j: usize| xfe!([words[3 * j], words[3 * j + 1], words[3 * j + 2]]);
+        (0..3).fold(accumulator, |acc, j| acc * alpha + coefficient(j))
+    }
+
+    /// Absorb `st0..=9` into the Sponge and fold them into the accumulator in
+    /// `st10..=12`, with the indeterminate in `st13..=15`; then replace
+    /// `st0..=9` with the next 10 words of secret input, `st0` the first.
+    fn x_absorb_horner3(&mut self) -> InstructionResult<Vec<CoProcessorCall>> {
+        let input_len = self.secret_individual_tokens.len();
+        if input_len < tip5::RATE {
+            return Err(InstructionError::EmptySecretInput(input_len));
+        }
+        let words: [BFieldElement; tip5::RATE] = std::array::from_fn(|i| self.op_stack[i]);
+        let Some(ref mut sponge) = self.sponge else {
+            return Err(InstructionError::SpongeNotInitialized);
+        };
+        sponge.state[..tip5::RATE].copy_from_slice(&words);
+        let tip5_trace = sponge.trace();
+
+        let alpha = self.absorb_horner_alpha();
+        let accumulator = xfe!([self.op_stack[10], self.op_stack[11], self.op_stack[12]]);
+        let accumulator = Self::x_absorb_horner3_accumulator(accumulator, alpha, &words);
+        for i in 0..tip5::RATE {
+            self.op_stack[i] = self.secret_individual_tokens.pop_front().unwrap();
+        }
+        for (i, &c) in accumulator.coefficients.iter().enumerate() {
+            self.op_stack[10 + i] = c;
+        }
+
+        self.instruction_pointer += 1;
+        Ok(vec![CoProcessorCall::Tip5Trace(
+            Instruction::SpongeAbsorb,
+            Box::new(tip5_trace),
+        )])
     }
 
     /// Number of RAM words a Horner step reads.

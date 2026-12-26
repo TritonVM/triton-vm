@@ -2372,7 +2372,72 @@ pub fn transition_constraints_for_instruction(
         Instruction::XbDotStep => instruction_xb_dot_step(circuit_builder),
         Instruction::BHorner3 => instruction_horner_step(circuit_builder, false),
         Instruction::XHorner3 => instruction_horner_step(circuit_builder, true),
+        Instruction::XAbsorbHorner3 => instruction_x_absorb_horner3(circuit_builder),
     }
+}
+
+/// `x_absorb_horner3`: the Sponge absorbs `st0..=9`, as for `sponge_absorb`,
+/// which the running evaluation of the Sponge checks; the accumulator in
+/// `st10..=12` takes one step of Horner's rule at the indeterminate α in
+/// `st13..=15` over the 3 extension field elements in `st0..=8`, the one in
+/// `st0..=2` first; `st9` is absorbed but is no coefficient; `st0..=9` of the
+/// next row are free. The helper variables hold α² and α³, so that every
+/// constraint has degree 2.
+fn instruction_x_absorb_horner3(
+    circuit_builder: &ConstraintCircuitBuilder<DualRowIndicator>,
+) -> Vec<ConstraintCircuitMonad<DualRowIndicator>> {
+    let curr = |col: MainColumn| circuit_builder.input(CurrentMain(col.master_main_index()));
+    let next = |col: MainColumn| circuit_builder.input(NextMain(col.master_main_index()));
+    let st = |i: usize| ProcessorTable::op_stack_column_by_index(i);
+    let curr_xfe = |i: usize| [curr(st(i)), curr(st(i + 1)), curr(st(i + 2))];
+    let next_xfe = |i: usize| [next(st(i)), next(st(i + 1)), next(st(i + 2))];
+    let sum = |terms: Vec<[ConstraintCircuitMonad<DualRowIndicator>; 3]>| {
+        terms
+            .into_iter()
+            .reduce(|[x0, x1, x2], [y0, y1, y2]| [x0 + y0, x1 + y1, x2 + y2])
+            .unwrap()
+    };
+    let difference =
+        |[x0, x1, x2]: [ConstraintCircuitMonad<DualRowIndicator>; 3],
+         [y0, y1, y2]: [ConstraintCircuitMonad<DualRowIndicator>; 3]| {
+            vec![x0 - y0, x1 - y1, x2 - y2]
+        };
+
+    let alpha = curr_xfe(13);
+    let alpha_squared = [MainColumn::HV0, MainColumn::HV1, MainColumn::HV2].map(curr);
+    let alpha_cubed = [MainColumn::HV3, MainColumn::HV4, MainColumn::HV5].map(curr);
+    let powers = [
+        difference(
+            alpha_squared.clone(),
+            xx_product(alpha.clone(), alpha.clone()),
+        ),
+        difference(
+            alpha_cubed.clone(),
+            xx_product(alpha_squared.clone(), alpha.clone()),
+        ),
+    ]
+    .concat();
+
+    let rhs = sum(vec![
+        xx_product(curr_xfe(10), alpha_cubed),
+        xx_product(curr_xfe(0), alpha_squared),
+        xx_product(curr_xfe(3), alpha.clone()),
+        curr_xfe(6),
+    ]);
+    let keep_alpha = difference(next_xfe(13), alpha);
+    let accumulator = difference(next_xfe(10), rhs);
+
+    // The accumulator's constraints go last; see `instruction_horner_step`.
+    [
+        powers,
+        keep_alpha,
+        instruction_group_step_1(circuit_builder),
+        instruction_group_keep_op_stack_height(circuit_builder),
+        instruction_group_no_ram(circuit_builder),
+        instruction_group_no_io(circuit_builder),
+        accumulator,
+    ]
+    .concat()
 }
 
 /// Constrains instruction argument `nia` such that 0 < nia <= 5.
@@ -3176,12 +3241,15 @@ fn running_evaluation_sponge_updates_correctly(
         instruction_deselector_current_row(circuit_builder, Instruction::SpongeAbsorbMem);
     let sponge_squeeze_deselector =
         instruction_deselector_current_row(circuit_builder, Instruction::SpongeSqueeze);
+    let absorb_horner_deselector =
+        instruction_deselector_current_row(circuit_builder, Instruction::XAbsorbHorner3);
 
     let sponge_instruction_selector = (curr_main_row(MainColumn::CI)
         - constant(Instruction::SpongeInit.opcode()))
         * (curr_main_row(MainColumn::CI) - constant(Instruction::SpongeAbsorb.opcode()))
         * (curr_main_row(MainColumn::CI) - constant(Instruction::SpongeAbsorbMem.opcode()))
-        * (curr_main_row(MainColumn::CI) - constant(Instruction::SpongeSqueeze.opcode()));
+        * (curr_main_row(MainColumn::CI) - constant(Instruction::SpongeSqueeze.opcode()))
+        * (curr_main_row(MainColumn::CI) - constant(Instruction::XAbsorbHorner3.opcode()));
 
     let weighted_sum = |state| {
         let weights = [
@@ -3212,7 +3280,8 @@ fn running_evaluation_sponge_updates_correctly(
         MainColumn::ST8,
         MainColumn::ST9,
     ];
-    let compressed_row_current = weighted_sum(state.map(curr_main_row));
+    let compressed_row_current: ConstraintCircuitMonad<DualRowIndicator> =
+        weighted_sum(state.map(curr_main_row));
     let compressed_row_next = weighted_sum(state.map(next_main_row));
 
     // Use domain-specific knowledge: the compressed row (i.e., random linear
@@ -3221,11 +3290,17 @@ fn running_evaluation_sponge_updates_correctly(
         - challenge(ChallengeId::SpongeIndeterminate) * curr_aux_row(AuxColumn::SpongeEvalArg)
         - challenge(ChallengeId::HashCIWeight) * curr_main_row(MainColumn::CI);
     let running_evaluation_updates_for_absorb =
-        running_evaluation_updates_for_sponge_init.clone() - compressed_row_current;
+        running_evaluation_updates_for_sponge_init.clone() - compressed_row_current.clone();
     let running_evaluation_updates_for_squeeze =
         running_evaluation_updates_for_sponge_init.clone() - compressed_row_next;
     let running_evaluation_remains =
         next_aux_row(AuxColumn::SpongeEvalArg) - curr_aux_row(AuxColumn::SpongeEvalArg);
+    // `x_absorb_horner3` absorbs as `sponge_absorb` does, and appears in the
+    // Hash Table as `sponge_absorb`.
+    let running_evaluation_updates_for_absorb_horner = next_aux_row(AuxColumn::SpongeEvalArg)
+        - challenge(ChallengeId::SpongeIndeterminate) * curr_aux_row(AuxColumn::SpongeEvalArg)
+        - challenge(ChallengeId::HashCIWeight) * constant(Instruction::SpongeAbsorb.opcode())
+        - compressed_row_current.clone();
 
     // `sponge_absorb_mem`
     let stack_elements = [
@@ -3257,6 +3332,7 @@ fn running_evaluation_sponge_updates_correctly(
         + sponge_absorb_deselector * running_evaluation_updates_for_absorb
         + sponge_absorb_mem_deselector * running_evaluation_updates_for_absorb_mem
         + sponge_squeeze_deselector * running_evaluation_updates_for_squeeze
+        + absorb_horner_deselector * running_evaluation_updates_for_absorb_horner
 }
 
 fn log_derivative_with_u32_table_updates_correctly(
