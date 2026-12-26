@@ -159,59 +159,74 @@ use crate::table::processor::ClkJumpDiffs;
 /// In particular, this is helpful when writing code that is generic over the
 /// two fields but should also perform well, i.e., where calling
 /// [`BFieldCodec::encode`] (which performs allocations) is not a good idea.
-/// The words that the Merkle leaf of a row of the main or the auxiliary table
-/// hashes, for the instruction `x_absorb_horner3`, given the row's words: its
-/// base field elements, or the coefficients of its extension field elements.
+/// The layout of the Merkle leaf of a row of the main or the auxiliary table,
+/// for the instruction `x_absorb_horner3`: for each word that the leaf hashes,
+/// the index of the row's word it is, or `None` for a zero. A row's words are
+/// its base field elements, or the coefficients of its extension field
+/// elements.
 ///
-/// The words, padded with zeros to a multiple of 3, form *packed elements* of
-/// the extension field, 3 consecutive words each, the first the coefficient of
-/// `x⁰`. The leaf takes them from the last to the first, after zeros that make
-/// their number a multiple of 3, in chunks of 3 packed elements, 9 words, and
-/// a zero word after each chunk but the last, whose tenth word is the padding
-/// of [`Tip5::hash_varlen`]. Horner's rule over the packed elements in this
-/// order gives Σ_k e_k·α^k, for e_k the packed element k.
-pub fn merkle_leaf_words(row_words: &[BFieldElement]) -> Vec<BFieldElement> {
+/// The row's words, padded with zeros to a multiple of 3, form *packed
+/// elements* of the extension field, 3 consecutive words each, the first the
+/// coefficient of `x⁰`. The leaf takes them from the last to the first, after
+/// zeros that make their number a multiple of 3, in chunks of 3 packed
+/// elements, 9 words, with a zero word after each chunk but the last. The last
+/// chunk's tenth word is then the padding of [`Tip5::hash_varlen`]. Horner's
+/// rule over the packed elements in this order gives Σ_k e_k·α^k, for e_k the
+/// packed element k.
+pub fn merkle_leaf_layout(num_row_words: usize) -> Vec<Option<usize>> {
     const PACK: usize = EXTENSION_DEGREE;
-    let elements = row_words
-        .chunks(PACK)
-        .map(|words| {
-            let mut element = [BFieldElement::ZERO; PACK];
-            element[..words.len()].copy_from_slice(words);
-            element
-        })
+    let num_elements = num_row_words.div_ceil(PACK);
+    let num_chunks = num_elements.div_ceil(PACK);
+    let leading_zeros = PACK * num_chunks - num_elements;
+    let word = |w: usize| (w < num_row_words).then_some(w);
+    let elements = std::iter::repeat_n(None, leading_zeros)
+        .chain((0..num_elements).rev().map(Some))
         .collect_vec();
-    let num_chunks = elements.len().div_ceil(PACK);
-    let leading_zeros = PACK * num_chunks - elements.len();
-    let ordered = std::iter::repeat_n([BFieldElement::ZERO; PACK], leading_zeros)
-        .chain(elements.into_iter().rev())
-        .collect_vec();
-    let mut words = Vec::with_capacity(tip5::RATE * num_chunks - 1);
-    for (k, chunk) in ordered.chunks(PACK).enumerate() {
-        words.extend(chunk.iter().flatten());
+    let mut layout = Vec::with_capacity(tip5::RATE * num_chunks - 1);
+    for (k, chunk) in elements.chunks(PACK).enumerate() {
+        for element in chunk {
+            layout.extend((0..PACK).map(|i| element.and_then(|e| word(PACK * e + i))));
+        }
         if k + 1 < num_chunks {
-            words.push(BFieldElement::ZERO);
+            layout.push(None);
         }
     }
-    words
+    layout
+}
+
+/// The words that the Merkle leaf of a row hashes, given the row's words; see
+/// [`merkle_leaf_layout`].
+pub fn merkle_leaf_words(row_words: &[BFieldElement]) -> Vec<BFieldElement> {
+    merkle_leaf_layout(row_words.len())
+        .into_iter()
+        .map(|w| w.map_or(BFieldElement::ZERO, |w| row_words[w]))
+        .collect()
 }
 
 /// The Merkle leaf of a row of the main or the auxiliary table, given the
-/// row's words; see [`merkle_leaf_words`].
+/// row's words; see [`merkle_leaf_layout`].
 pub fn merkle_leaf(row_words: &[BFieldElement]) -> Digest {
     Tip5::hash_varlen(&merkle_leaf_words(row_words))
 }
 
 pub(crate) trait BfeSlice: FiniteField {
+    /// The number of base field elements of one element.
+    const WORDS: usize;
+
     fn bfe_slice(slice: &[Self]) -> &[BFieldElement];
 }
 
 impl BfeSlice for BFieldElement {
+    const WORDS: usize = 1;
+
     fn bfe_slice(slice: &[Self]) -> &[BFieldElement] {
         slice
     }
 }
 
 impl BfeSlice for XFieldElement {
+    const WORDS: usize = EXTENSION_DEGREE;
+
     fn bfe_slice(slice: &[Self]) -> &[BFieldElement] {
         x_field_element::as_flat_slice(slice)
     }
@@ -952,10 +967,35 @@ where
     fn hash_rows_of_column_major_table(table: ArrayView2<Self::Field>) -> Vec<Digest> {
         const ROWS_PER_CHUNK: usize = 128;
 
-        // ponytail: one row at a time through `merkle_leaf`, without SIMD; a
-        // batched hash over gathered leaf columns if the prover's hashing
-        // time matters.
+        let num_words = table.ncols() * Self::Field::WORDS;
+        let layout = merkle_leaf_layout(num_words);
         let mut digests = vec![Digest::default(); table.nrows()];
+        digests
+            .par_chunks_mut(ROWS_PER_CHUNK)
+            .zip(table.axis_chunks_iter(ROW_AXIS, ROWS_PER_CHUNK))
+            .for_each(|(digests, rows)| {
+                // The row words, column by column: word `w` of every row of
+                // the chunk is `words[w * n..(w + 1) * n]`.
+                let n = rows.nrows();
+                let mut words = vec![BFieldElement::ZERO; num_words * n];
+                for (r, row) in rows.axis_iter(ROW_AXIS).enumerate() {
+                    for (c, element) in row.iter().enumerate() {
+                        for (i, &word) in Self::Field::bfe_slice(std::slice::from_ref(element))
+                            .iter()
+                            .enumerate()
+                        {
+                            words[(c * Self::Field::WORDS + i) * n + r] = word;
+                        }
+                    }
+                }
+                let zeros = vec![BFieldElement::ZERO; n];
+                let columns = layout
+                    .iter()
+                    .map(|w| w.map_or(&zeros[..], |w| &words[w * n..(w + 1) * n]))
+                    .collect_vec();
+                digests.copy_from_slice(&Tip5::hash_rows_of_columns(&columns));
+            });
+
         digests
             .par_chunks_mut(ROWS_PER_CHUNK)
             .zip(table.axis_chunks_iter(ROW_AXIS, ROWS_PER_CHUNK))

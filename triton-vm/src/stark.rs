@@ -2840,20 +2840,36 @@ struct LinearCombinationWeights {
     deep: Array1<XFieldElement>,
 }
 
+/// The weights of the auxiliary and of the main columns in the batched
+/// codeword, given the batching indeterminate α.
+///
+/// Auxiliary column j has weight α^j. The main columns are packed by threes
+/// into extension field elements, as [`merkle_leaf_words`] packs them: main
+/// column j is coefficient j mod 3 of packed element j / 3, whose weight is
+/// α^(S + j / 3), with S = [`MAIN_WEIGHT_SHIFT`]. The batched value of the
+/// two rows of one leaf index is then what `x_absorb_horner3` accumulates over
+/// the main leaf and, from that value on, over the auxiliary leaf.
+pub fn batching_weights(alpha: XFieldElement) -> (Vec<XFieldElement>, Vec<XFieldElement>) {
+    const NUM_MAIN: usize = MasterMainTable::NUM_COLUMNS;
+    let aux = powers_of(alpha, MasterAuxTable::NUM_COLUMNS);
+    let packed = powers_of(alpha, NUM_MAIN.div_ceil(3));
+    let shift = alpha.mod_pow_u64(MAIN_WEIGHT_SHIFT as u64);
+    let x_powers = [xfe!([1, 0, 0]), xfe!([0, 1, 0]), xfe!([0, 0, 1])];
+    let main = (0..NUM_MAIN)
+        .map(|j| shift * packed[j / 3] * x_powers[j % 3])
+        .collect();
+    (aux, main)
+}
+
+/// The exponent of α in the weight of the first packed main element: the
+/// number of packed elements of an auxiliary leaf, which
+/// [`merkle_leaf_words`] rounds up to a multiple of 3.
+pub const MAIN_WEIGHT_SHIFT: usize = 3 * MasterAuxTable::NUM_COLUMNS.div_ceil(3);
+
 impl LinearCombinationWeights {
     fn sample(proof_stream: &mut ProofStream) -> Self {
-        const NUM_MAIN: usize = MasterMainTable::NUM_COLUMNS;
-        const NUM_PACKED_MAIN: usize = NUM_MAIN.div_ceil(3);
         let [alpha, beta, gamma] = proof_stream.sample_scalars(3).try_into().unwrap();
-
-        // Main column j is coefficient j mod 3 of the packed element j / 3 of
-        // `merkle_leaf_words`, whose weight is α^(j / 3).
-        let mut packed_and_aux = powers_of(alpha, NUM_PACKED_MAIN + MasterAuxTable::NUM_COLUMNS);
-        let aux = packed_and_aux.split_off(NUM_PACKED_MAIN);
-        let x_powers = [xfe!([1, 0, 0]), xfe!([0, 1, 0]), xfe!([0, 0, 1])];
-        let main = (0..NUM_MAIN)
-            .map(|j| packed_and_aux[j / 3] * x_powers[j % 3])
-            .collect::<Vec<_>>();
+        let (aux, main) = batching_weights(alpha);
 
         Self {
             main: main.into(),
