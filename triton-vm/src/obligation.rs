@@ -208,6 +208,10 @@ impl Obligation {
     }
 }
 
+/// The commitments of [`ObligationWitness::precommit`].
+static PRECOMMITTED: std::sync::Mutex<Vec<(ObligationWitness, Rows, MerkleTree)>> =
+    std::sync::Mutex::new(vec![]);
+
 /// Row `i` of the codewords `columns`.
 pub(crate) fn row(columns: &[Vec<XFieldElement>], i: usize) -> Vec<XFieldElement> {
     columns.iter().map(|c| c[i]).collect()
@@ -463,6 +467,38 @@ impl ObligationWitness {
         }
     }
 
+    /// Commit to the codewords of this witness before proving. The prover
+    /// then takes this commitment, once, for an obligation whose witness has
+    /// the same coefficients and domain, instead of computing it. This is for
+    /// a witness that is a constant of the program, such as the fixed tuple of
+    /// a PLONK proof, whose commitment can be computed once for all proofs.
+    /// Returns `false` if the witness has no domain.
+    // ponytail: a process-wide store, which the caller fills before proving;
+    // pass the commitments to the prover if several provers share a process.
+    pub fn precommit(&self) -> bool {
+        let Some((rows, tree)) = self.rows_and_tree() else {
+            return false;
+        };
+        PRECOMMITTED
+            .lock()
+            .unwrap()
+            .push((self.clone(), rows, tree));
+        true
+    }
+
+    /// The commitment of [`precommit`](Self::precommit) for this witness's
+    /// coefficients and domain, removed from the store.
+    fn take_precommitted(&self) -> Option<(Rows, MerkleTree)> {
+        let mut store = PRECOMMITTED.lock().unwrap();
+        let index = store.iter().position(|(w, _, _)| {
+            w.coefficients == self.coefficients
+                && w.domain_offset == self.domain_offset
+                && w.log2_domain_length == self.log2_domain_length
+        })?;
+        let (_, rows, tree) = store.swap_remove(index);
+        Some((rows, tree))
+    }
+
     /// The obligation that the witness discharges, with degree bound
     /// `degree_bound`.
     pub fn obligation(&self, degree_bound: u32) -> Option<Obligation> {
@@ -475,7 +511,11 @@ impl ObligationWitness {
     /// [the tree can be built coset by coset](Self::merkle_tree_by_cosets),
     /// and its codewords otherwise.
     pub(crate) fn commit(&self, degree_bound: u32) -> Option<(Obligation, Rows, MerkleTree)> {
-        self.commit_to(self.rows_and_tree()?, degree_bound)
+        let commitment = match self.take_precommitted() {
+            Some(commitment) => commitment,
+            None => self.rows_and_tree()?,
+        };
+        self.commit_to(commitment, degree_bound)
     }
 
     /// The obligation of the rows and tree `commitment` of this witness, with
