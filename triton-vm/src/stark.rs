@@ -227,6 +227,11 @@ pub struct Prover {
     /// uniformly at random, and independently of all other input. No
     /// information about it must reach the verifier.
     randomness_seed: <StdRng as SeedableRng>::Seed,
+
+    /// The smallest padded height of a proof: the padded height is the larger
+    /// of the [AET][AlgebraicExecutionTrace]'s and the power of two at least
+    /// this. Default 0. See [`Prover::set_min_padded_height`].
+    min_padded_height: usize,
 }
 
 /// The verifier for Triton VM's [zs-STARK](Stark). The core method is
@@ -426,7 +431,20 @@ impl Prover {
         Self {
             parameters,
             randomness_seed: random(),
+            min_padded_height: 0,
         }
+    }
+
+    /// Pad every proof to at least `min_padded_height` rows, rounded up to a
+    /// power of two. A proof that carries obligations needs this if their
+    /// domain is that of a larger padded height than its trace has: the
+    /// obligations are then direct instead of unsupported. Padding rows are
+    /// constrained like any other, and the verifier reads the padded height
+    /// from the proof, so it needs no change.
+    #[must_use]
+    pub fn set_min_padded_height(mut self, min_padded_height: usize) -> Self {
+        self.min_padded_height = min_padded_height;
+        self
     }
 
     /// Manually set the seed for the randomness used during
@@ -481,7 +499,9 @@ impl Prover {
         profiler!(stop "Fiat-Shamir: claim");
 
         profiler!(start "derive additional parameters");
-        let padded_height = aet.padded_height();
+        let padded_height = aet
+            .padded_height()
+            .max(self.min_padded_height.next_power_of_two());
         Self::ensure_verifiable_padded_height(padded_height)?;
         let ldt = self.parameters.ldt(padded_height)?;
         let num_trace_randomizers = Stark::num_trace_randomizers(&*ldt);

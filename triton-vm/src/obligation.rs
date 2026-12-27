@@ -656,23 +656,27 @@ mod tests {
         let stream_len = Obligation::stream(&vec![dummy; num_obligations]).len();
         let program = copy_input_to_obligations(stream_len);
         let (witnesses, obligations) =
-            direct_obligations_for(&program, stream_len, stark, num_obligations, num_points);
+            direct_obligations_for(&program, stream_len, stark, num_obligations, num_points, 0);
         (program, witnesses, obligations)
     }
 
     /// The witnesses, with their obligations, of `num_obligations` random
     /// direct obligations for `program`, which copies its input of length
-    /// `stream_len` to the obligation stream.
+    /// `stream_len` to the obligation stream, in a proof of padded height at
+    /// least `min_padded_height`.
     fn direct_obligations_for(
         program: &Program,
         stream_len: usize,
         stark: Stark,
         num_obligations: usize,
         num_points: usize,
+        min_padded_height: usize,
     ) -> (Vec<ObligationWitness>, Vec<Obligation>) {
         let input = PublicInput::new(vec![bfe!(0); stream_len]);
         let (aet, _) = VM::trace_execution(program.clone(), input, [].into()).unwrap();
-        let ldt = stark.ldt(aet.padded_height()).unwrap();
+        let ldt = stark
+            .ldt(aet.padded_height().max(min_padded_height))
+            .unwrap();
         let domain = ldt.initial_domain();
         let degree_bound = stark.ldt_degree_bound(&*ldt);
 
@@ -754,7 +758,7 @@ mod tests {
         let stream_len = Obligation::stream(&dummies).len();
         let program = copy_input_to_obligations(stream_len);
         let (mut witnesses, mut obligations) =
-            direct_obligations_for(&program, stream_len, stark, 1, 2);
+            direct_obligations_for(&program, stream_len, stark, 1, 2, 0);
         for (witness, obligation) in rounds {
             witnesses.push(witness);
             obligations.push(obligation);
@@ -772,6 +776,37 @@ mod tests {
         let mut wrong_claim = claim;
         wrong_claim.obligations[2].values[0] += xfe!(1);
         assert!(stark.verify(&wrong_claim, &proof).is_err());
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn obligations_of_a_larger_padded_height_need_a_minimum_padded_height() {
+        let stark = Stark::default();
+        let (program, _, obligations) = direct_obligations(stark, 1, 1);
+        let stream_len = Obligation::stream(&obligations).len();
+        let input = PublicInput::new(vec![bfe!(0); stream_len]);
+        let (aet, _) = VM::trace_execution(program.clone(), input, [].into()).unwrap();
+        let min_padded_height = 4 * aet.padded_height();
+        let (witnesses, obligations) =
+            direct_obligations_for(&program, stream_len, stark, 1, 1, min_padded_height);
+
+        let input = PublicInput::new(Obligation::stream(&obligations));
+        let non_determinism = NonDeterminism::default().with_obligations(witnesses);
+        let (aet, output) = VM::trace_execution(program.clone(), input.clone(), non_determinism)
+            .unwrap();
+        let claim = Claim::about_program(&program)
+            .with_input(input)
+            .with_output(output)
+            .with_obligations(obligations);
+
+        let err = stark.prove(&claim, &aet).unwrap_err();
+        assert!(matches!(err, ProvingError::UnsupportedObligation(0)));
+
+        let proof = Prover::new(stark)
+            .set_min_padded_height(min_padded_height)
+            .prove(&claim, &aet)
+            .unwrap();
+        assert_eq!(min_padded_height, proof.padded_height().unwrap());
+        stark.verify(&claim, &proof).unwrap();
     }
 
     #[macro_rules_attr::apply(test)]
