@@ -152,10 +152,10 @@ pub enum ProcessorAuxColumn {
     RamTablePermArg,
     JumpStackTablePermArg,
 
-    /// For copying the hash function's input to the hash coprocessor.
-    HashInputEvalArg,
-    /// For copying the hash digest from the hash coprocessor.
-    HashDigestEvalArg,
+    /// The (running sum of the) logarithmic derivative for the Lookup Argument
+    /// with the Hash Table: one lookup of (input, digest) per `hash`,
+    /// `merkle_step` and `merkle_step_mem`.
+    HashLookupClientLogDerivative,
     /// For copying the RATE next to-be-absorbed to the hash coprocessor and the
     /// RATE squeezed elements from the hash coprocessor, depending on the
     /// executed instruction.
@@ -340,6 +340,10 @@ pub enum HashMainColumn {
     Constant13,
     Constant14,
     Constant15,
+
+    /// In the last round of a permutation in hash mode: how often the
+    /// Processor looks up its (input, digest) pair.
+    HashLookupMultiplicity,
 }
 
 #[repr(usize)]
@@ -355,8 +359,13 @@ pub enum HashAuxColumn {
     /// [rate]: twenty_first::tip5::RATE
     ReceiveChunkRunningEvaluation,
 
-    HashInputRunningEvaluation,
-    HashDigestRunningEvaluation,
+    /// The (running sum of the) logarithmic derivative for the Lookup Argument
+    /// with the Processor Table: one (input, digest) pair per permutation in
+    /// hash mode, with its multiplicity.
+    HashLookupServerLogDerivative,
+    /// The compressed input of the current permutation, carried through its
+    /// rounds, so that the last round can look up (input, digest).
+    HashInputCompression,
 
     SpongeRunningEvaluation,
 

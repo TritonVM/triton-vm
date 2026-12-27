@@ -3944,7 +3944,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// The initial constraint on the Processor Table's `HashInputEvalArg`
+    /// The initial constraint on the Processor Table's hash input argument
     /// absorbed the first row's input only for instruction `hash`, so programs
     /// that begin with `merkle_step` or `merkle_step_mem` could not be proven.
     /// Reported by tcp-raw.
@@ -3954,6 +3954,43 @@ pub(crate) mod tests {
         let non_determinism = NonDeterminism::default().with_digests(vec![sibling]);
         let program = TestableProgram::new(triton_program!(merkle_step halt))
             .with_non_determinism(non_determinism);
+        triton_constraints_evaluate_to_zero(program.clone())?;
+        program.prove_and_verify();
+        Ok(())
+    }
+
+    /// Hashing one input twice gives one permutation in the Hash Table, with
+    /// multiplicity 2.
+    #[macro_rules_attr::apply(test)]
+    fn repeated_hash_appears_once_in_the_hash_table() -> ConstraintResult {
+        use air::table_column::HashMainColumn;
+
+        let program = triton_program!(
+            push 0 push 0 push 0 push 0 push 0 push 0 push 0 push 0 push 0 push 0
+            hash pop 5
+            push 0 push 0 push 0 push 0 push 0 push 0 push 0 push 0 push 0 push 0
+            hash pop 5
+            push 1 push 0 push 0 push 0 push 0 push 0 push 0 push 0 push 0 push 0
+            hash pop 5
+            halt
+        );
+        let (aet, _) = VM::trace_execution(
+            program.clone(),
+            PublicInput::default(),
+            NonDeterminism::default(),
+        )
+        .unwrap();
+        assert_eq!(2 * (tip5::NUM_ROUNDS + 1), aet.hash_trace.nrows());
+        let multiplicities = aet
+            .hash_trace
+            .column(HashMainColumn::HashLookupMultiplicity.main_index())
+            .iter()
+            .filter(|&&m| m != bfe!(0))
+            .copied()
+            .collect_vec();
+        assert_eq!(bfe_vec![2, 1], multiplicities);
+
+        let program = TestableProgram::new(program);
         triton_constraints_evaluate_to_zero(program.clone())?;
         program.prove_and_verify();
         Ok(())

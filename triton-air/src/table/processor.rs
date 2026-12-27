@@ -186,61 +186,10 @@ impl AIR for ProcessorTable {
         // their transition constraints require st5 = 2·st5' + hv5, the U32
         // Table requires st5' to be a u32, and hv5 = 1 would give
         // st5' = -1/2. The input is therefore (0, …, 0, hv0, …, hv4).
-        let hash_input_selector = (main_row(MainColumn::CI) - constant(Instruction::Hash.opcode()))
-            * (main_row(MainColumn::CI) - constant(Instruction::MerkleStep.opcode()))
-            * (main_row(MainColumn::CI) - constant(Instruction::MerkleStepMem.opcode()));
-        let hash_deselector = instruction_deselector_single_row(circuit_builder, Instruction::Hash);
-        // `merkle_step` and `merkle_step_mem` differ only in instruction bit
-        // 3, so the sum of their deselectors is the product over the other
-        // bits. It has degree 6 instead of 7.
-        let merkle_step_or_merkle_step_mem_deselector = [
-            (MainColumn::IB0, InstructionBit::IB0),
-            (MainColumn::IB1, InstructionBit::IB1),
-            (MainColumn::IB2, InstructionBit::IB2),
-            (MainColumn::IB4, InstructionBit::IB4),
-            (MainColumn::IB5, InstructionBit::IB5),
-            (MainColumn::IB6, InstructionBit::IB6),
-        ]
-        .map(|(column, bit)| {
-            let bit_value = Instruction::MerkleStep.ib(bit);
-            assert_eq!(bit_value, Instruction::MerkleStepMem.ib(bit));
-            if bit_value == bfe!(1) {
-                main_row(column)
-            } else {
-                constant(1) - main_row(column)
-            }
-        })
-        .into_iter()
-        .fold(constant(1), ConstraintCircuitMonad::mul);
-        let compressed_hash_row = constant(0);
-        let compressed_merkle_step_row = [
-            (ChallengeId::StackWeight5, MainColumn::HV0),
-            (ChallengeId::StackWeight6, MainColumn::HV1),
-            (ChallengeId::StackWeight7, MainColumn::HV2),
-            (ChallengeId::StackWeight8, MainColumn::HV3),
-            (ChallengeId::StackWeight9, MainColumn::HV4),
-        ]
-        .map(|(weight, hv)| challenge(weight) * main_row(hv))
-        .into_iter()
-        .sum::<ConstraintCircuitMonad<_>>();
-        let running_evaluation_hash_input_has_absorbed_first_row = |compressed_row| {
-            aux_row(AuxColumn::HashInputEvalArg)
-                - challenge(ChallengeId::HashInputIndeterminate)
-                    * x_constant(EvalArg::default_initial())
-                - compressed_row
-        };
-        let running_evaluation_hash_input_is_default_initial =
-            aux_row(AuxColumn::HashInputEvalArg) - x_constant(EvalArg::default_initial());
-        let running_evaluation_hash_input_is_initialized_correctly = hash_input_selector
-            * running_evaluation_hash_input_is_default_initial
-            + hash_deselector
-                * running_evaluation_hash_input_has_absorbed_first_row(compressed_hash_row)
-            + merkle_step_or_merkle_step_mem_deselector
-                * running_evaluation_hash_input_has_absorbed_first_row(compressed_merkle_step_row);
-
-        // from hash table to processor
-        let running_evaluation_hash_digest_is_initialized_correctly =
-            aux_row(AuxColumn::HashDigestEvalArg) - x_constant(EvalArg::default_initial());
+        // Hash Table: the lookups start in the transition from the first row
+        let log_derivative_hash_lookup_is_initialized_correctly =
+            aux_row(AuxColumn::HashLookupClientLogDerivative)
+                - x_constant(LookupArg::default_initial());
 
         // Hash Table – Sponge
         let running_evaluation_sponge_absorb_is_initialized_correctly =
@@ -278,8 +227,7 @@ impl AIR for ProcessorTable {
             running_product_for_ram_table_is_initialized_correctly,
             running_product_for_jump_stack_table_is_initialized_correctly,
             clock_jump_diff_lookup_log_derivative_is_initialized_correctly,
-            running_evaluation_hash_input_is_initialized_correctly,
-            running_evaluation_hash_digest_is_initialized_correctly,
+            log_derivative_hash_lookup_is_initialized_correctly,
             running_evaluation_sponge_absorb_is_initialized_correctly,
             running_sum_log_derivative_for_u32_table_is_initialized_correctly,
         ]
@@ -387,8 +335,7 @@ impl AIR for ProcessorTable {
             log_derivative_accumulates_clk_next(circuit_builder),
             log_derivative_for_instruction_lookup_updates_correctly(circuit_builder),
             running_product_for_jump_stack_table_updates_correctly(circuit_builder),
-            running_evaluation_hash_input_updates_correctly(circuit_builder),
-            running_evaluation_hash_digest_updates_correctly(circuit_builder),
+            log_derivative_hash_lookup_updates_correctly(circuit_builder),
             running_evaluation_sponge_updates_correctly(circuit_builder),
             log_derivative_with_u32_table_updates_correctly(circuit_builder),
         ];
@@ -859,58 +806,6 @@ fn instruction_deselector_current_row(
         curr_main_row(MainColumn::IB4),
         curr_main_row(MainColumn::IB5),
         curr_main_row(MainColumn::IB6),
-    ];
-
-    instruction_deselector_common_functionality(
-        circuit_builder,
-        instruction,
-        instruction_bit_polynomials,
-    )
-}
-
-/// The next-row deselector polynomial for the given instruction.
-///
-/// For more explanation, see [`instruction_deselector_current_row`].
-fn instruction_deselector_next_row(
-    circuit_builder: &ConstraintCircuitBuilder<DualRowIndicator>,
-    instruction: Instruction,
-) -> ConstraintCircuitMonad<DualRowIndicator> {
-    let next_main_row = |col: MainColumn| circuit_builder.input(NextMain(col.master_main_index()));
-
-    let instruction_bit_polynomials = [
-        next_main_row(MainColumn::IB0),
-        next_main_row(MainColumn::IB1),
-        next_main_row(MainColumn::IB2),
-        next_main_row(MainColumn::IB3),
-        next_main_row(MainColumn::IB4),
-        next_main_row(MainColumn::IB5),
-        next_main_row(MainColumn::IB6),
-    ];
-
-    instruction_deselector_common_functionality(
-        circuit_builder,
-        instruction,
-        instruction_bit_polynomials,
-    )
-}
-
-/// The deselector polynomial for the given instruction.
-///
-/// For more explanation, see [`instruction_deselector_current_row`].
-fn instruction_deselector_single_row(
-    circuit_builder: &ConstraintCircuitBuilder<SingleRowIndicator>,
-    instruction: Instruction,
-) -> ConstraintCircuitMonad<SingleRowIndicator> {
-    let main_row = |col: MainColumn| circuit_builder.input(Main(col.master_main_index()));
-
-    let instruction_bit_polynomials = [
-        main_row(MainColumn::IB0),
-        main_row(MainColumn::IB1),
-        main_row(MainColumn::IB2),
-        main_row(MainColumn::IB3),
-        main_row(MainColumn::IB4),
-        main_row(MainColumn::IB5),
-        main_row(MainColumn::IB6),
     ];
 
     instruction_deselector_common_functionality(
@@ -3138,25 +3033,46 @@ fn running_product_for_jump_stack_table_updates_correctly(
 ///
 /// Note that using `next_row` might be confusing at first glance; See the
 /// [specification](https://triton-vm.org/spec/processor-table.html).
-fn running_evaluation_hash_input_updates_correctly(
+/// Every `hash`, `merkle_step` and `merkle_step_mem` looks up its (input,
+/// digest) pair in the Hash Table: the input from the current row, the digest
+/// from the next row.
+fn log_derivative_hash_lookup_updates_correctly(
     circuit_builder: &ConstraintCircuitBuilder<DualRowIndicator>,
 ) -> ConstraintCircuitMonad<DualRowIndicator> {
     let constant = |c: u32| circuit_builder.b_constant(c);
     let one = || constant(1);
     let challenge = |c: ChallengeId| circuit_builder.challenge(c);
+    let curr_main_row =
+        |col: MainColumn| circuit_builder.input(CurrentMain(col.master_main_index()));
     let next_main_row = |col: MainColumn| circuit_builder.input(NextMain(col.master_main_index()));
     let curr_aux_row = |col: AuxColumn| circuit_builder.input(CurrentAux(col.master_aux_index()));
     let next_aux_row = |col: AuxColumn| circuit_builder.input(NextAux(col.master_aux_index()));
 
-    let hash_deselector = instruction_deselector_next_row(circuit_builder, Instruction::Hash);
-    let merkle_step_deselector =
-        instruction_deselector_next_row(circuit_builder, Instruction::MerkleStep);
-    let merkle_step_mem_deselector =
-        instruction_deselector_next_row(circuit_builder, Instruction::MerkleStepMem);
-    let hash_and_merkle_step_selector = (next_main_row(MainColumn::CI)
+    let hash_deselector = instruction_deselector_current_row(circuit_builder, Instruction::Hash);
+    // `merkle_step` and `merkle_step_mem` differ only in instruction bit 3.
+    let merkle_step_or_merkle_step_mem_deselector = [
+        (MainColumn::IB0, InstructionBit::IB0),
+        (MainColumn::IB1, InstructionBit::IB1),
+        (MainColumn::IB2, InstructionBit::IB2),
+        (MainColumn::IB4, InstructionBit::IB4),
+        (MainColumn::IB5, InstructionBit::IB5),
+        (MainColumn::IB6, InstructionBit::IB6),
+    ]
+    .map(|(column, bit)| {
+        let bit_value = Instruction::MerkleStep.ib(bit);
+        assert_eq!(bit_value, Instruction::MerkleStepMem.ib(bit));
+        if bit_value == bfe!(1) {
+            curr_main_row(column)
+        } else {
+            one() - curr_main_row(column)
+        }
+    })
+    .into_iter()
+    .fold(one(), ConstraintCircuitMonad::mul);
+    let hash_and_merkle_step_selector = (curr_main_row(MainColumn::CI)
         - constant(Instruction::Hash.opcode()))
-        * (next_main_row(MainColumn::CI) - constant(Instruction::MerkleStep.opcode()))
-        * (next_main_row(MainColumn::CI) - constant(Instruction::MerkleStepMem.opcode()));
+        * (curr_main_row(MainColumn::CI) - constant(Instruction::MerkleStep.opcode()))
+        * (curr_main_row(MainColumn::CI) - constant(Instruction::MerkleStepMem.opcode()));
 
     let weights = [
         ChallengeId::StackWeight0,
@@ -3171,8 +3087,15 @@ fn running_evaluation_hash_input_updates_correctly(
         ChallengeId::StackWeight9,
     ]
     .map(challenge);
+    let compress = |state: [ConstraintCircuitMonad<_>; 10]| {
+        weights
+            .clone()
+            .into_iter()
+            .zip_eq(state)
+            .map(|(weight, state)| weight * state)
+            .sum::<ConstraintCircuitMonad<_>>()
+    };
 
-    // hash
     let state_for_hash = [
         MainColumn::ST0,
         MainColumn::ST1,
@@ -3185,18 +3108,12 @@ fn running_evaluation_hash_input_updates_correctly(
         MainColumn::ST8,
         MainColumn::ST9,
     ]
-    .map(next_main_row);
-    let compressed_hash_row = weights
-        .iter()
-        .zip_eq(state_for_hash)
-        .map(|(weight, state)| weight.clone() * state)
-        .sum();
+    .map(curr_main_row);
 
-    // merkle step
-    let is_left_sibling = || next_main_row(MainColumn::HV5);
-    let is_right_sibling = || one() - next_main_row(MainColumn::HV5);
+    let is_left_sibling = || curr_main_row(MainColumn::HV5);
+    let is_right_sibling = || one() - curr_main_row(MainColumn::HV5);
     let merkle_step_state_element =
-        |l, r| is_right_sibling() * next_main_row(l) + is_left_sibling() * next_main_row(r);
+        |l, r| is_right_sibling() * curr_main_row(l) + is_left_sibling() * curr_main_row(r);
     let state_for_merkle_step = [
         merkle_step_state_element(MainColumn::ST0, MainColumn::HV0),
         merkle_step_state_element(MainColumn::ST1, MainColumn::HV1),
@@ -3209,81 +3126,35 @@ fn running_evaluation_hash_input_updates_correctly(
         merkle_step_state_element(MainColumn::HV3, MainColumn::ST3),
         merkle_step_state_element(MainColumn::HV4, MainColumn::ST4),
     ];
-    let compressed_merkle_step_row = weights
-        .into_iter()
-        .zip_eq(state_for_merkle_step)
-        .map(|(weight, state)| weight * state)
-        .sum::<ConstraintCircuitMonad<_>>();
 
-    let running_evaluation_updates_with = |compressed_row| {
-        next_aux_row(AuxColumn::HashInputEvalArg)
-            - challenge(ChallengeId::HashInputIndeterminate)
-                * curr_aux_row(AuxColumn::HashInputEvalArg)
-            - compressed_row
-    };
-    let running_evaluation_remains =
-        next_aux_row(AuxColumn::HashInputEvalArg) - curr_aux_row(AuxColumn::HashInputEvalArg);
-
-    hash_and_merkle_step_selector * running_evaluation_remains
-        + hash_deselector * running_evaluation_updates_with(compressed_hash_row)
-        + merkle_step_deselector
-            * running_evaluation_updates_with(compressed_merkle_step_row.clone())
-        + merkle_step_mem_deselector * running_evaluation_updates_with(compressed_merkle_step_row)
-}
-
-fn running_evaluation_hash_digest_updates_correctly(
-    circuit_builder: &ConstraintCircuitBuilder<DualRowIndicator>,
-) -> ConstraintCircuitMonad<DualRowIndicator> {
-    let constant = |c: u32| circuit_builder.b_constant(c);
-    let challenge = |c: ChallengeId| circuit_builder.challenge(c);
-    let curr_main_row =
-        |col: MainColumn| circuit_builder.input(CurrentMain(col.master_main_index()));
-    let next_main_row = |col: MainColumn| circuit_builder.input(NextMain(col.master_main_index()));
-    let curr_aux_row = |col: AuxColumn| circuit_builder.input(CurrentAux(col.master_aux_index()));
-    let next_aux_row = |col: AuxColumn| circuit_builder.input(NextAux(col.master_aux_index()));
-
-    let hash_deselector = instruction_deselector_current_row(circuit_builder, Instruction::Hash);
-    let merkle_step_deselector =
-        instruction_deselector_current_row(circuit_builder, Instruction::MerkleStep);
-    let merkle_step_mem_deselector =
-        instruction_deselector_current_row(circuit_builder, Instruction::MerkleStepMem);
-    let hash_and_merkle_step_selector = (curr_main_row(MainColumn::CI)
-        - constant(Instruction::Hash.opcode()))
-        * (curr_main_row(MainColumn::CI) - constant(Instruction::MerkleStep.opcode()))
-        * (curr_main_row(MainColumn::CI) - constant(Instruction::MerkleStepMem.opcode()));
-
-    let weights = [
-        ChallengeId::StackWeight0,
-        ChallengeId::StackWeight1,
-        ChallengeId::StackWeight2,
-        ChallengeId::StackWeight3,
-        ChallengeId::StackWeight4,
-    ]
-    .map(challenge);
-    let state = [
+    let compressed_digest = [
         MainColumn::ST0,
         MainColumn::ST1,
         MainColumn::ST2,
         MainColumn::ST3,
         MainColumn::ST4,
     ]
-    .map(next_main_row);
-    let compressed_row = weights
-        .into_iter()
-        .zip_eq(state)
-        .map(|(weight, state)| weight * state)
-        .sum();
+    .map(next_main_row)
+    .into_iter()
+    .zip(weights.clone())
+    .map(|(state, weight)| weight * state)
+    .sum::<ConstraintCircuitMonad<_>>();
 
-    let running_evaluation_updates = next_aux_row(AuxColumn::HashDigestEvalArg)
-        - challenge(ChallengeId::HashDigestIndeterminate)
-            * curr_aux_row(AuxColumn::HashDigestEvalArg)
-        - compressed_row;
-    let running_evaluation_remains =
-        next_aux_row(AuxColumn::HashDigestEvalArg) - curr_aux_row(AuxColumn::HashDigestEvalArg);
+    let log_derivative = curr_aux_row(AuxColumn::HashLookupClientLogDerivative);
+    let log_derivative_next = next_aux_row(AuxColumn::HashLookupClientLogDerivative);
+    let log_derivative_updates_with = |compressed_input| {
+        let pair = challenge(ChallengeId::HashLookupInputWeight) * compressed_input
+            + compressed_digest.clone();
+        (log_derivative_next.clone() - log_derivative.clone())
+            * (challenge(ChallengeId::HashLookupIndeterminate) - pair)
+            - one()
+    };
+    let log_derivative_remains = log_derivative_next.clone() - log_derivative.clone();
 
-    hash_and_merkle_step_selector * running_evaluation_remains
-        + (hash_deselector + merkle_step_deselector + merkle_step_mem_deselector)
-            * running_evaluation_updates
+    hash_and_merkle_step_selector * log_derivative_remains
+        + hash_deselector * log_derivative_updates_with(compress(state_for_hash))
+        + merkle_step_or_merkle_step_mem_deselector
+            * log_derivative_updates_with(compress(state_for_merkle_step))
 }
 
 fn running_evaluation_sponge_updates_correctly(

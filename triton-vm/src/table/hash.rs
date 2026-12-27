@@ -393,8 +393,8 @@ impl TraceTable for HashTable {
         assert_eq!(main_table.nrows(), aux_table.nrows());
 
         let ci_weight = challenges[ChallengeId::HashCIWeight];
-        let hash_digest_eval_indeterminate = challenges[ChallengeId::HashDigestIndeterminate];
-        let hash_input_eval_indeterminate = challenges[ChallengeId::HashInputIndeterminate];
+        let hash_lookup_indeterminate = challenges[ChallengeId::HashLookupIndeterminate];
+        let hash_lookup_input_weight = challenges[ChallengeId::HashLookupInputWeight];
         let sponge_eval_indeterminate = challenges[ChallengeId::SpongeIndeterminate];
         let cascade_indeterminate = challenges[ChallengeId::HashCascadeLookupIndeterminate];
         let send_chunk_indeterminate =
@@ -521,11 +521,32 @@ impl TraceTable for HashTable {
                 addend
             })
         };
-        let hash_input_addend = |row: ArrayView1<BFieldElement>| {
-            (in_hash_mode(row) && in_round_0(row)).then(|| compressed_row(row))
+        // the compressed input of a permutation in hash mode, carried through
+        // its rounds; zero elsewhere
+        let input_compression = |column: &mut [XFieldElement]| {
+            let mut carried = XFieldElement::ZERO;
+            for (row_idx, entry) in column.iter_mut().enumerate() {
+                let row = main_table.row(row_idx);
+                if in_round_0(row) {
+                    carried = if in_hash_mode(row) {
+                        compressed_row(row)
+                    } else {
+                        XFieldElement::ZERO
+                    };
+                }
+                *entry = carried;
+            }
         };
-        let hash_digest_addend = |row: ArrayView1<BFieldElement>| {
-            (in_hash_mode(row) && in_last_round(row)).then(|| compressed_digest(row))
+        // ponytail: recomputes the carried input per last round, 1 of 6 rows
+        let hash_lookup_fraction = |row_idx: usize| {
+            let row = main_table.row(row_idx);
+            let fraction = (in_hash_mode(row) && in_last_round(row)).then(|| {
+                let input = compressed_row(main_table.row(row_idx - NUM_ROUNDS));
+                let pair = hash_lookup_input_weight * input + compressed_digest(row);
+                let multiplicity = row[MainColumn::HashLookupMultiplicity.main_index()];
+                (hash_lookup_indeterminate - pair, multiplicity.lift())
+            });
+            [fraction]
         };
 
         let running_evaluation =
@@ -571,16 +592,12 @@ impl TraceTable for HashTable {
                     AuxColumn::ReceiveChunkRunningEvaluation => {
                         running_evaluation(column, &receive_chunk_addend, send_chunk_indeterminate)
                     }
-                    AuxColumn::HashInputRunningEvaluation => running_evaluation(
+                    AuxColumn::HashLookupServerLogDerivative => par_log_derivative_into(
                         column,
-                        &hash_input_addend,
-                        hash_input_eval_indeterminate,
+                        LookupArg::default_initial(),
+                        hash_lookup_fraction,
                     ),
-                    AuxColumn::HashDigestRunningEvaluation => running_evaluation(
-                        column,
-                        &hash_digest_addend,
-                        hash_digest_eval_indeterminate,
-                    ),
+                    AuxColumn::HashInputCompression => input_compression(column),
                     AuxColumn::SpongeRunningEvaluation => {
                         running_evaluation(column, &sponge_addend, sponge_eval_indeterminate)
                     }

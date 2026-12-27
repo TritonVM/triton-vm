@@ -47,8 +47,10 @@ pub enum ChallengeId {
     /// instructions and their arguments are copied correctly.
     InstructionLookupIndeterminate,
 
-    HashInputIndeterminate,
-    HashDigestIndeterminate,
+    HashLookupIndeterminate,
+    /// The weight of the compressed input in a hash lookup's (input, digest)
+    /// pair.
+    HashLookupInputWeight,
     SpongeIndeterminate,
 
     OpStackIndeterminate,
