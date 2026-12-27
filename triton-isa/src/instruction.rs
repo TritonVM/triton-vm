@@ -84,6 +84,7 @@ pub const ALL_INSTRUCTIONS: [Instruction; Instruction::COUNT] = [
     Instruction::BHorner3,
     Instruction::XHorner3,
     Instruction::XAbsorbHorner3,
+    Instruction::BAbsorbHorner10,
 ];
 
 pub const ALL_INSTRUCTION_NAMES: [&str; Instruction::COUNT] = {
@@ -315,6 +316,7 @@ pub enum AnInstruction<Dest: PartialEq + Default> {
     // Absorbing nondeterministic words into the Sponge and into a Horner
     // accumulator at once
     XAbsorbHorner3,
+    BAbsorbHorner10,
 
     // Obligations; last, so that the derived `Hash` of the other variants is
     // unchanged
@@ -375,6 +377,7 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::BHorner3 => 96,
             AnInstruction::XHorner3 => 104,
             AnInstruction::XAbsorbHorner3 => 112,
+            AnInstruction::BAbsorbHorner10 => 120,
         }
     }
 
@@ -430,6 +433,7 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::BHorner3 => "b_horner3",
             AnInstruction::XHorner3 => "x_horner3",
             AnInstruction::XAbsorbHorner3 => "x_absorb_horner3",
+            AnInstruction::BAbsorbHorner10 => "b_absorb_horner10",
         }
     }
 
@@ -513,6 +517,7 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::BHorner3 => AnInstruction::BHorner3,
             AnInstruction::XHorner3 => AnInstruction::XHorner3,
             AnInstruction::XAbsorbHorner3 => AnInstruction::XAbsorbHorner3,
+            AnInstruction::BAbsorbHorner10 => AnInstruction::BAbsorbHorner10,
         }
     }
 
@@ -568,6 +573,7 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::BHorner3 => 0,
             AnInstruction::XHorner3 => 0,
             AnInstruction::XAbsorbHorner3 => 0,
+            AnInstruction::BAbsorbHorner10 => 0,
         }
     }
 

@@ -37,7 +37,7 @@ use crate::table_column::MasterAuxColumn;
 use crate::table_column::MasterMainColumn;
 
 /// The number of helper variable registers
-pub const NUM_HELPER_VARIABLE_REGISTERS: usize = 6;
+pub const NUM_HELPER_VARIABLE_REGISTERS: usize = 15;
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub struct ProcessorTable;
@@ -2373,6 +2373,7 @@ pub fn transition_constraints_for_instruction(
         Instruction::BHorner3 => instruction_horner_step(circuit_builder, false),
         Instruction::XHorner3 => instruction_horner_step(circuit_builder, true),
         Instruction::XAbsorbHorner3 => instruction_x_absorb_horner3(circuit_builder),
+        Instruction::BAbsorbHorner10 => instruction_b_absorb_horner10(circuit_builder),
     }
 }
 
@@ -2430,6 +2431,103 @@ fn instruction_x_absorb_horner3(
     // The accumulator's constraints go last; see `instruction_horner_step`.
     [
         powers,
+        keep_alpha,
+        instruction_group_step_1(circuit_builder),
+        instruction_group_keep_op_stack_height(circuit_builder),
+        instruction_group_no_ram(circuit_builder),
+        instruction_group_no_io(circuit_builder),
+        accumulator,
+    ]
+    .concat()
+}
+
+/// `b_absorb_horner10`: the Sponge absorbs `st0..=9`, as for `sponge_absorb`,
+/// which the running evaluation of the Sponge checks; the accumulator in
+/// `st10..=12` takes ten steps of Horner's rule at the indeterminate α in
+/// `st13..=15` over the 10 base field elements in `st0..=9`, `st0` first;
+/// `st0..=9` of the next row are free. The helper variables hold α², α³ and
+/// the accumulator after the first three, six and nine steps, so that every
+/// constraint has degree 2.
+fn instruction_b_absorb_horner10(
+    circuit_builder: &ConstraintCircuitBuilder<DualRowIndicator>,
+) -> Vec<ConstraintCircuitMonad<DualRowIndicator>> {
+    type Node = ConstraintCircuitMonad<DualRowIndicator>;
+    let curr = |col: MainColumn| circuit_builder.input(CurrentMain(col.master_main_index()));
+    let next = |col: MainColumn| circuit_builder.input(NextMain(col.master_main_index()));
+    let st = |i: usize| ProcessorTable::op_stack_column_by_index(i);
+    let curr_xfe = |i: usize| [curr(st(i)), curr(st(i + 1)), curr(st(i + 2))];
+    let next_xfe = |i: usize| [next(st(i)), next(st(i + 1)), next(st(i + 2))];
+    let difference =
+        |[x0, x1, x2]: [Node; 3], [y0, y1, y2]: [Node; 3]| vec![x0 - y0, x1 - y1, x2 - y2];
+    let sum = |terms: Vec<[Node; 3]>| {
+        terms
+            .into_iter()
+            .reduce(|[x0, x1, x2], [y0, y1, y2]| [x0 + y0, x1 + y1, x2 + y2])
+            .unwrap()
+    };
+    let word = |i: usize| curr(st(i));
+    let scale = |[x0, x1, x2]: [Node; 3], w: Node| [x0 * w.clone(), x1 * w.clone(), x2 * w];
+    let plus_word = |[x0, x1, x2]: [Node; 3], w: Node| [x0 + w, x1, x2];
+
+    let alpha = curr_xfe(13);
+    let hv = |i: usize| {
+        [i, i + 1, i + 2].map(|j| {
+            curr(match j {
+                0 => MainColumn::HV0,
+                1 => MainColumn::HV1,
+                2 => MainColumn::HV2,
+                3 => MainColumn::HV3,
+                4 => MainColumn::HV4,
+                5 => MainColumn::HV5,
+                6 => MainColumn::HV6,
+                7 => MainColumn::HV7,
+                8 => MainColumn::HV8,
+                9 => MainColumn::HV9,
+                10 => MainColumn::HV10,
+                11 => MainColumn::HV11,
+                12 => MainColumn::HV12,
+                13 => MainColumn::HV13,
+                _ => MainColumn::HV14,
+            })
+        })
+    };
+    let alpha_squared = hv(0);
+    let alpha_cubed = hv(3);
+    let steps = [hv(6), hv(9), hv(12)];
+
+    // three steps from `acc`: acc·α³ + w_i·α² + w_(i+1)·α + w_(i+2)
+    let three_steps = |acc: [Node; 3], i: usize| {
+        plus_word(
+            sum(vec![
+                xx_product(acc, alpha_cubed.clone()),
+                scale(alpha_squared.clone(), word(i)),
+                scale(alpha.clone(), word(i + 1)),
+            ]),
+            word(i + 2),
+        )
+    };
+
+    let helpers = [
+        difference(
+            alpha_squared.clone(),
+            xx_product(alpha.clone(), alpha.clone()),
+        ),
+        difference(
+            alpha_cubed.clone(),
+            xx_product(alpha_squared.clone(), alpha.clone()),
+        ),
+        difference(steps[0].clone(), three_steps(curr_xfe(10), 0)),
+        difference(steps[1].clone(), three_steps(steps[0].clone(), 3)),
+        difference(steps[2].clone(), three_steps(steps[1].clone(), 6)),
+    ]
+    .concat();
+    let last_step = plus_word(xx_product(steps[2].clone(), alpha.clone()), word(9));
+    let keep_alpha = difference(next_xfe(13), alpha.clone());
+    let accumulator = difference(next_xfe(10), last_step);
+
+    // The accumulator's constraints go last; see `instruction_horner_step`.
+    [
+        helpers,
         keep_alpha,
         instruction_group_step_1(circuit_builder),
         instruction_group_keep_op_stack_height(circuit_builder),
@@ -3242,14 +3340,16 @@ fn running_evaluation_sponge_updates_correctly(
     let sponge_squeeze_deselector =
         instruction_deselector_current_row(circuit_builder, Instruction::SpongeSqueeze);
     let absorb_horner_deselector =
-        instruction_deselector_current_row(circuit_builder, Instruction::XAbsorbHorner3);
+        instruction_deselector_current_row(circuit_builder, Instruction::XAbsorbHorner3)
+            + instruction_deselector_current_row(circuit_builder, Instruction::BAbsorbHorner10);
 
     let sponge_instruction_selector = (curr_main_row(MainColumn::CI)
         - constant(Instruction::SpongeInit.opcode()))
         * (curr_main_row(MainColumn::CI) - constant(Instruction::SpongeAbsorb.opcode()))
         * (curr_main_row(MainColumn::CI) - constant(Instruction::SpongeAbsorbMem.opcode()))
         * (curr_main_row(MainColumn::CI) - constant(Instruction::SpongeSqueeze.opcode()))
-        * (curr_main_row(MainColumn::CI) - constant(Instruction::XAbsorbHorner3.opcode()));
+        * (curr_main_row(MainColumn::CI) - constant(Instruction::XAbsorbHorner3.opcode()))
+        * (curr_main_row(MainColumn::CI) - constant(Instruction::BAbsorbHorner10.opcode()));
 
     let weighted_sum = |state| {
         let weights = [
@@ -3508,6 +3608,15 @@ fn helper_variable(
         3 => circuit_builder.input(CurrentMain(MainColumn::HV3.master_main_index())),
         4 => circuit_builder.input(CurrentMain(MainColumn::HV4.master_main_index())),
         5 => circuit_builder.input(CurrentMain(MainColumn::HV5.master_main_index())),
+        6 => circuit_builder.input(CurrentMain(MainColumn::HV6.master_main_index())),
+        7 => circuit_builder.input(CurrentMain(MainColumn::HV7.master_main_index())),
+        8 => circuit_builder.input(CurrentMain(MainColumn::HV8.master_main_index())),
+        9 => circuit_builder.input(CurrentMain(MainColumn::HV9.master_main_index())),
+        10 => circuit_builder.input(CurrentMain(MainColumn::HV10.master_main_index())),
+        11 => circuit_builder.input(CurrentMain(MainColumn::HV11.master_main_index())),
+        12 => circuit_builder.input(CurrentMain(MainColumn::HV12.master_main_index())),
+        13 => circuit_builder.input(CurrentMain(MainColumn::HV13.master_main_index())),
+        14 => circuit_builder.input(CurrentMain(MainColumn::HV14.master_main_index())),
         i => unimplemented!("Helper variable index {i} out of bounds."),
     }
 }

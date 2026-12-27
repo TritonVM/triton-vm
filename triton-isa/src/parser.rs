@@ -349,12 +349,14 @@ fn an_instruction(s: &str) -> ParseResult<'_, AnInstruction<String>> {
     let b_horner3 = instruction("b_horner3", AnInstruction::BHorner3);
     let x_horner3 = instruction("x_horner3", AnInstruction::XHorner3);
     let x_absorb_horner3 = instruction("x_absorb_horner3", AnInstruction::XAbsorbHorner3);
+    let b_absorb_horner10 = instruction("b_absorb_horner10", AnInstruction::BAbsorbHorner10);
     let many_to_one = alt((
         xx_dot_step,
         xb_dot_step,
         b_horner3,
         x_horner3,
         x_absorb_horner3,
+        b_absorb_horner10,
     ));
 
     // Because of common prefixes, the following parsers are sensitive to order.

@@ -135,6 +135,15 @@ pub enum ProcessorMainColumn {
     HV3,
     HV4,
     HV5,
+    HV6,
+    HV7,
+    HV8,
+    HV9,
+    HV10,
+    HV11,
+    HV12,
+    HV13,
+    HV14,
     /// The number of clock jump differences of magnitude `CLK` in all
     /// memory-like tables.
     ClockJumpDifferenceLookupMultiplicity,

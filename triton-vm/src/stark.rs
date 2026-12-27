@@ -2132,7 +2132,7 @@ impl Verifier {
             .try_into_authentication_structure()?;
         let leaf_digests_main: Vec<_> = main_table_rows
             .par_iter()
-            .map(|revealed_main_elem| merkle_leaf(revealed_main_elem))
+            .map(|revealed_main_elem| Tip5::hash_varlen(revealed_main_elem))
             .collect();
         profiler!(stop "dequeue main elements");
 
@@ -2843,22 +2843,37 @@ struct LinearCombinationWeights {
 /// The weights of the auxiliary and of the main columns in the batched
 /// codeword, given the batching indeterminate α.
 ///
-/// Auxiliary column j has weight α^j. The main columns are packed by threes
-/// into extension field elements, as [`merkle_leaf_words`] packs them: main
-/// column j is coefficient j mod 3 of packed element j / 3, whose weight is
-/// α^(S + j / 3), with S = [`MAIN_WEIGHT_SHIFT`]. The batched value of the
-/// two rows of one leaf index is then what `x_absorb_horner3` accumulates over
-/// the main leaf and, from that value on, over the auxiliary leaf.
+/// Every column has its own power of α, as the univariate batching of the
+/// chapter Soundness requires. Auxiliary column j has weight α^j. Main column
+/// j has weight α^(S + L - 1 - j), with S = [`MAIN_WEIGHT_SHIFT`] and L =
+/// [`MAIN_LEAF_WORDS`]: `b_absorb_horner10` folds the words of the main leaf,
+/// the row followed by the padding of [`Tip5::hash_varlen`], the first word
+/// the highest coefficient, and `x_absorb_horner3` continues from that value
+/// over the auxiliary leaf, which multiplies it by α^S. The padding's one
+/// would add α^(S + L - 1 - NUM_MAIN); [`main_accumulator_start`] cancels it.
 pub fn batching_weights(alpha: XFieldElement) -> (Vec<XFieldElement>, Vec<XFieldElement>) {
     const NUM_MAIN: usize = MasterMainTable::NUM_COLUMNS;
     let aux = powers_of(alpha, MasterAuxTable::NUM_COLUMNS);
-    let packed = powers_of(alpha, NUM_MAIN.div_ceil(3));
-    let shift = alpha.mod_pow_u64(MAIN_WEIGHT_SHIFT as u64);
-    let x_powers = [xfe!([1, 0, 0]), xfe!([0, 1, 0]), xfe!([0, 0, 1])];
-    let main = (0..NUM_MAIN)
-        .map(|j| shift * packed[j / 3] * x_powers[j % 3])
-        .collect();
+    let shift = alpha.mod_pow_u64((MAIN_WEIGHT_SHIFT + MAIN_LEAF_WORDS - NUM_MAIN) as u64);
+    let mut main = powers_of(alpha, NUM_MAIN);
+    main.reverse();
+    let main = main.into_iter().map(|w| shift * w).collect();
     (aux, main)
+}
+
+/// The number of words that `b_absorb_horner10` folds for a row of the main
+/// table: the row and the padding of [`Tip5::hash_varlen`].
+pub const MAIN_LEAF_WORDS: usize =
+    (MasterMainTable::NUM_COLUMNS + 1).div_ceil(tip5::RATE) * tip5::RATE;
+
+/// The start of the accumulator of the main leaf, -α^-(NUM_MAIN + 1). Horner's
+/// rule over the L = [`MAIN_LEAF_WORDS`] words of the leaf multiplies it by
+/// α^L, and the padding's one, word NUM_MAIN, adds α^(L - 1 - NUM_MAIN): the
+/// two cancel.
+pub fn main_accumulator_start(alpha: XFieldElement) -> XFieldElement {
+    -alpha
+        .inverse()
+        .mod_pow_u64((MasterMainTable::NUM_COLUMNS + 1) as u64)
 }
 
 /// The exponent of α in the weight of the first packed main element: the
@@ -4578,6 +4593,83 @@ pub(crate) mod tests {
 
         triton_constraints_evaluate_to_zero(program.clone()).unwrap();
         program.prove_and_verify();
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn prove_verify_b_absorb_horner10() {
+        // As for `x_absorb_horner3`, with base field coefficients.
+        let program = triton_program! {
+            sponge_init
+            push 4 push 3 push 2 push 0 push 0 push 0
+            divine 5 divine 5
+            b_absorb_horner10 b_absorb_horner10
+            pop 5 pop 5 write_io 3 pop 3
+            sponge_squeeze write_io 5 pop 5
+            halt
+        };
+        let secret = (0..30_u64).map(|i| bfe!(i * i + 7)).collect_vec();
+        let alpha = xfe!([2, 3, 4]);
+        let first_chunk = secret[0..10].iter().rev().copied().collect_vec();
+        let second_chunk = secret[10..20].to_vec();
+        let words = [first_chunk.clone(), second_chunk.clone()].concat();
+        let accumulator = words
+            .iter()
+            .fold(XFieldElement::ZERO, |acc, &w| acc * alpha + w);
+        let mut sponge = Tip5::init();
+        sponge.absorb(first_chunk.try_into().unwrap());
+        sponge.absorb(second_chunk.try_into().unwrap());
+        let squeezed = sponge.squeeze();
+        let expected = [accumulator.coefficients.to_vec(), squeezed[..5].to_vec()].concat();
+
+        let program =
+            TestableProgram::new(program).with_non_determinism(NonDeterminism::new(secret));
+        let output = program.clone().run().unwrap();
+        assert_eq!(expected, output);
+
+        triton_constraints_evaluate_to_zero(program.clone()).unwrap();
+        program.prove_and_verify();
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn horner_over_main_and_aux_leaves_gives_the_batched_value() {
+        let alpha = xfe!([5, 6, 7]);
+        let main_row = (0..MasterMainTable::NUM_COLUMNS as u64)
+            .map(|i| bfe!(3 * i + 1))
+            .collect_vec();
+        let aux_row = (0..MasterAuxTable::NUM_COLUMNS as u64)
+            .map(|i| xfe!([i, 2 * i + 1, 5]))
+            .collect_vec();
+
+        let mut main_words = main_row.clone();
+        main_words.push(bfe!(1));
+        main_words.resize(MAIN_LEAF_WORDS, bfe!(0));
+        let after_main = main_words
+            .chunks(10)
+            .fold(main_accumulator_start(alpha), |acc, chunk| {
+                crate::vm::VMState::b_absorb_horner_accumulator(acc, alpha, chunk)
+            });
+        let aux_words = [
+            merkle_leaf_words(XFieldElement::bfe_slice(&aux_row)),
+            vec![bfe!(1)],
+        ]
+        .concat();
+        let horner = aux_words.chunks(10).fold(after_main, |acc, chunk| {
+            crate::vm::VMState::x_absorb_horner3_accumulator(acc, alpha, chunk.try_into().unwrap())
+        });
+
+        let (aux_weights, main_weights) = batching_weights(alpha);
+        let expected = main_row
+            .iter()
+            .zip(&main_weights)
+            .map(|(&m, &w)| w * m)
+            .chain(aux_row.iter().zip(&aux_weights).map(|(&a, &w)| w * a))
+            .sum::<XFieldElement>();
+        assert_eq!(expected, horner);
+
+        // every column has its own power of α
+        let mut weights = [main_weights, aux_weights].concat();
+        weights.sort_by_key(|w| w.coefficients.map(|c| c.value()));
+        assert!(weights.windows(2).all(|w| w[0] != w[1]));
     }
 
     #[test]

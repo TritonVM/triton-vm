@@ -416,6 +416,7 @@ fn auxiliary_column_sponge_eval_argument(
                         Some(ci_weight * Instruction::SpongeInit.opcode_b())
                     } else if previous_ci == Instruction::SpongeAbsorb.opcode_b()
                         || previous_ci == Instruction::XAbsorbHorner3.opcode_b()
+                        || previous_ci == Instruction::BAbsorbHorner10.opcode_b()
                     {
                         let compressed_row = st0_through_st9
                             .map(|st| previous_row[st.main_index()])

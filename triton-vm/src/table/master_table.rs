@@ -159,8 +159,8 @@ use crate::table::processor::ClkJumpDiffs;
 /// In particular, this is helpful when writing code that is generic over the
 /// two fields but should also perform well, i.e., where calling
 /// [`BFieldCodec::encode`] (which performs allocations) is not a good idea.
-/// The layout of the Merkle leaf of a row of the main or the auxiliary table,
-/// for the instruction `x_absorb_horner3`: for each word that the leaf hashes,
+/// The layout of the Merkle leaf of a row of the auxiliary table, for the
+/// instruction `x_absorb_horner3`: for each word that the leaf hashes,
 /// the index of the row's word it is, or `None` for a zero. A row's words are
 /// its base field elements, or the coefficients of its extension field
 /// elements.
@@ -194,8 +194,10 @@ pub fn merkle_leaf_layout(num_row_words: usize) -> Vec<Option<usize>> {
     layout
 }
 
-/// The words that the Merkle leaf of a row hashes, given the row's words; see
-/// [`merkle_leaf_layout`].
+/// The words that the Merkle leaf of a row of the auxiliary table hashes, given
+/// the row's words; see [`merkle_leaf_layout`]. The leaf of a row of the main
+/// table is [`Tip5::hash_varlen`] of the row, which the instruction
+/// `b_absorb_horner10` reads in chunks of 10 words.
 pub fn merkle_leaf_words(row_words: &[BFieldElement]) -> Vec<BFieldElement> {
     merkle_leaf_layout(row_words.len())
         .into_iter()
@@ -203,8 +205,8 @@ pub fn merkle_leaf_words(row_words: &[BFieldElement]) -> Vec<BFieldElement> {
         .collect()
 }
 
-/// The Merkle leaf of a row of the main or the auxiliary table, given the
-/// row's words; see [`merkle_leaf_layout`].
+/// The Merkle leaf of a row of the auxiliary table, given the row's words; see
+/// [`merkle_leaf_layout`].
 pub fn merkle_leaf(row_words: &[BFieldElement]) -> Digest {
     Tip5::hash_varlen(&merkle_leaf_words(row_words))
 }
@@ -968,7 +970,11 @@ where
         const ROWS_PER_CHUNK: usize = 128;
 
         let num_words = table.ncols() * Self::Field::WORDS;
-        let layout = merkle_leaf_layout(num_words);
+        let layout = if Self::Field::WORDS == 1 {
+            (0..num_words).map(Some).collect_vec()
+        } else {
+            merkle_leaf_layout(num_words)
+        };
         let mut digests = vec![Digest::default(); table.nrows()];
         digests
             .par_chunks_mut(ROWS_PER_CHUNK)
@@ -994,16 +1000,6 @@ where
                     .map(|w| w.map_or(&zeros[..], |w| &words[w * n..(w + 1) * n]))
                     .collect_vec();
                 digests.copy_from_slice(&Tip5::hash_rows_of_columns(&columns));
-            });
-
-        digests
-            .par_chunks_mut(ROWS_PER_CHUNK)
-            .zip(table.axis_chunks_iter(ROW_AXIS, ROWS_PER_CHUNK))
-            .for_each(|(digests, rows)| {
-                for (digest, row) in digests.iter_mut().zip(rows.axis_iter(ROW_AXIS)) {
-                    let row = row.to_vec();
-                    *digest = merkle_leaf(Self::Field::bfe_slice(&row));
-                }
             });
 
         digests
