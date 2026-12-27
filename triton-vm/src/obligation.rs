@@ -202,9 +202,15 @@ impl Obligation {
     }
 
     /// The leaf of the Merkle tree for the row `row`: the hash of the
-    /// coefficients of its values.
+    /// coefficients of its values, laid out as the leaf of a row of the
+    /// auxiliary table, so that `x_absorb_horner3` hashes the leaf and
+    /// evaluates `Σ_l τ^l·row[l]` at once; see [`merkle_leaf_layout`].
+    ///
+    /// [`merkle_leaf_layout`]: crate::table::master_table::merkle_leaf_layout
     pub fn leaf(row: &[XFieldElement]) -> Digest {
-        Tip5::hash_varlen(&row.iter().flat_map(|v| v.coefficients).collect_vec())
+        crate::table::master_table::merkle_leaf(
+            &row.iter().flat_map(|v| v.coefficients).collect_vec(),
+        )
     }
 }
 
@@ -791,8 +797,8 @@ mod tests {
 
         let input = PublicInput::new(Obligation::stream(&obligations));
         let non_determinism = NonDeterminism::default().with_obligations(witnesses);
-        let (aet, output) = VM::trace_execution(program.clone(), input.clone(), non_determinism)
-            .unwrap();
+        let (aet, output) =
+            VM::trace_execution(program.clone(), input.clone(), non_determinism).unwrap();
         let claim = Claim::about_program(&program)
             .with_input(input)
             .with_output(output)

@@ -57,7 +57,8 @@ and each $l < c$. The obligations of a claim are part of the claim. The
 functions of $\mathsf{C}$ are the functions
 $u_0, \ldots, u_{c-1} \colon L \to \mathbb{E}$ such that leaf $r$ of the
 Merkle tree with root $\mathsf{root}$ is the hash of the row
-$(u_0(w), \ldots, u_{c-1}(w))$ at $w = o \cdot \omega_L^r$. The IOP treats the
+$(u_0(w), \ldots, u_{c-1}(w))$ at $w = o \cdot \omega_L^r$, its words laid out
+as those of a row of the auxiliary table. The IOP treats the
 $u_l$ as oracles that are fixed with the claim, before the first challenge. In
 the non-interactive proof, the verifier absorbs the claim, obligations
 included, into the Fiat-Shamir sponge before it squeezes the first challenge,
