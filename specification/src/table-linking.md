@@ -156,7 +156,7 @@ So row $j$ accumulates the pair of $a$ and its Tip5 digest.
 
 Transition constraint 3 is needed for this result.
 Without it, a row with `Mode` `sponge`, `CI` `sponge_init`, `round_no` 0, and `HashInputCompression` $s(a)$ could precede a row with `Mode` `hash` and `round_no` 5.
-No other constraint would forbid this pair of rows, and the second row would accumulate the pair $(a, D_0)$ for every $a$, where $D_0$ is a digest independent of $a$ that the prover chooses: the state of the `sponge_init` row is zero, but transition constraint 17 does not apply to rows whose `CI` is `sponge_init`, so the Cascade lookup does not cover the `lkout` limbs of that row, from which the round's S-box values come.
+No other constraint would forbid this pair of rows, and the second row would accumulate the pair $(a, D_0)$ for every $a$, where $D_0$ is a digest independent of $a$, in a family that the prover chooses from: the state of the `sponge_init` row is zero, but transition constraint 17 does not apply to rows whose `CI` is `sponge_init`, so the Cascade lookup does not cover the `lkout` limbs of that row, from which the round's S-box values come.
 Transition constraint 3 also confines `round_no` after a row with `CI` `sponge_init`: it gives the next row `round_no` 0, which the range of `round_no` shown above uses.
 
 #### The Lookup Argument

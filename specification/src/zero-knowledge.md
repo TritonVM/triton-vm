@@ -77,12 +77,12 @@ where:
    if the main columns are counted first, which the count $\mathsf{w}$ does not include – trace-randomized differently
    from the trace columns, as detailed in the note under "Determining $h$" below. The weights are built from the
    indeterminates that the verifier samples in round 4, as section
-   [Round 4](soundness.md#round-4-deep-batching) of the chapter Soundness describes. That round gives each column $i$
-   of the main and the auxiliary table, the batch randomizer included, the weight $\mu^{\theta(i)}$, with an exponent
-   $\theta(i)$ of its own, and two DEEP quotients, one per out-of-domain point, which it multiplies by $\gamma^j$ for
+   [Round 4](soundness.md#round-4-deep-batching) of the chapter Soundness describes. That round gives each column
+   of the main and the auxiliary table, the batch randomizer included, a weight $\mu^{\theta}$, with an exponent
+   $\theta$ of its own (the chapter numbers the columns of each table from 0), and two DEEP quotients, one per out-of-domain point, which it multiplies by $\gamma^j$ for
    $j \in \{0, 1\}$. The weight $w_i$, for $i \leqslant \mathsf{w}$, of the equation above is the weight
-   $\mu^{\theta(i)}$ of that pair, the factor $\gamma^0 = 1$ of its first quotient, and $w_\mathsf{w}$ is the one
-   of the batch randomizer. These weights are powers of $\mu$, so each is zero only if $\mu = 0$,
+   $\mu^{\theta}$ of column $i$ in this numbering, the factor $\gamma^0 = 1$ of its first quotient; for
+   $i = \mathsf{w}$, the batch randomizer, $\theta = \mathsf{n}_\mathsf{aux} - 1$. These weights are powers of $\mu$, so each is zero only if $\mu = 0$,
    which happens with probability $1/\vert{}\mathbb{E}\vert{}$. The argument below assumes $w_\mathsf{w} \neq 0$
    and establishes witness-independence for every transcript in which it holds; it is not part of the
    soundness error of the chapter [Soundness](soundness.md), which has no such summand. The argument needs

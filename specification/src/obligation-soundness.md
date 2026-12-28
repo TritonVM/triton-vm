@@ -78,8 +78,10 @@ program, such as a recursive verifier, which a consumer of the claim knows and
 whose digest it compares with the claim's. Then the extractor is given that
 program. A constant root of the program is *computable from the program* if
 the program fixes, as constants, every input of a deterministic computation of
-the rows of a tree whose Merkle root is that constant, as it fixes the key pair, sizes and parameters of a
-PLONK proof whose fixed tuple it commits to. For such a root, the extractor
+the rows of a tree whose Merkle root is that constant, as a program that verifies a PLONK proof fixes the
+preprocessed polynomials of the circuit, and the sizes and parameters that
+determine their codewords, and holds the root of their tree (tasm-lib's
+`verifier::plonk`). For such a root, the extractor
 computes the rows from the program and sets every row to the row that the tree
 hashes at that position. The $2 \vert L \vert - 1$ hash evaluations of each
 such tree count in $Q$ of the bound of section

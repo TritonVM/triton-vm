@@ -258,6 +258,8 @@ The S-box values of `state_0` through `state_3` are the values that the current 
     `+ (round_no' - 0)·(round_no' - 1)·(round_no' - 2)·(round_no' - 3)·(round_no' - 4)`<br />
     `·(state_i_limb_LookupClientLogDerivative' - state_i_limb_LookupClientLogDerivative)`<br />
     `+ (CI' - opcode(hash))·(CI' - opcode(sponge_absorb))·(CI' - opcode(sponge_squeeze))`<br />
+    `·(state_i_limb_LookupClientLogDerivative' - state_i_limb_LookupClientLogDerivative)`<br />
+    `+ (Mode' - 1)·(Mode' - 2)·(Mode' - 3)`<br />
     `·(state_i_limb_LookupClientLogDerivative' - state_i_limb_LookupClientLogDerivative)`
 1. The remaining constraints are left as an exercise to the reader.
 For hints, see the [Tip5 paper](https://eprint.iacr.org/2023/107.pdf).
