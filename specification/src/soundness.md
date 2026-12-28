@@ -257,7 +257,16 @@ The page relies on the following two properties.
   value there is the compression $s(a)$ of the permutation's input $a$,
   `state_0` through `state_9` of the permutation's first row, as section
   [Processor Table and Hash Table](table-linking.md#processor-table-and-hash-table)
-  defines it. There is one exception. To avoid division, the constraint that adds
+  defines it. The permutation's last row is a row with `round_no` 5 and
+  `Mode` `hash`, and its first row is the row five rows before its last row.
+  Section
+  [The Permutations in Mode `hash`](table-linking.md#the-permutations-in-mode-hash)
+  derives this from constraints that do not involve the challenges, so the main
+  table alone determines $a$, and with it the defect polynomial of the hash
+  lookup. Section
+  [The Accumulated Pairs](table-linking.md#the-accumulated-pairs) proves this
+  part of (AIR1) for `HashInputCompression` and
+  `HashLookupServerLogDerivative`. There is one exception. To avoid division, the constraint that adds
   $m/(x - e)$ for a row's entry $e$ and multiplicity $m$ (on the client side,
   $m = 1$) is multiplied by $x - e$. If the
   challenge happens to equal the entry, $x = e$, the constraint for that row
@@ -477,7 +486,7 @@ distance, and with their own symbols. They translate as follows.
 > $N = 2^{21}$. It costs so little because the proven result is pinned by
 > $\varepsilon_\mathsf{query}$, which contains no $\theta$, while raising $\eta$
 > lowers $\theta$ and costs $\varepsilon_\mathsf{query}$ almost nothing: the
-> optimal $\eta$ becomes $2^{-13.30}$ and $2^{-14.44}$ in place of $2^{-19.10}$
+> optimal $\eta$ becomes $2^{-13.28}$ and $2^{-14.44}$ in place of $2^{-19.10}$
 > and $2^{-20.84}$, and there $\varepsilon_{\mu\nu\gamma}$ is $-92.2$, still
 > more than 8 bits below $\varepsilon_\mathsf{query}$.
 
@@ -1274,12 +1283,20 @@ are oracles of the transcript. It proceeds as follows.
 4. Check whether $(T_i)_i$ encodes a valid execution. If so, read the witness
    off its evaluations on $H$:
    - the program, from the program table;
-   - the secret input, from the processor rows executing `divine`, from the
-     sibling digests that `merkle_step` reads, and from the ten words that each
-     `x_absorb_horner3` and each `b_absorb_horner10` reads, which are `st0`
+   - the secret input, which consists of two streams, the fields
+     `individual_tokens` and `digests` of `NonDeterminism` in
+     `triton-vm/src/vm.rs`. The VM reads each stream from its front, in the
+     order of execution. The stream of individual tokens lists, for each
+     processor row in order, the words that the row's instruction reads from
+     it. Instruction `divine n` reads $n$ words, which are `st(n-1)` down to
+     `st0` of the next row, in this order, because the VM pushes them one by
+     one. Instructions `x_absorb_horner3` and `b_absorb_horner10` each read
+     ten words, which replace `st0` through `st9` and are therefore `st0`
      through `st9` of the next row, `st0` the first
-     ([instructions](instructions.md)); `merkle_step_mem` reads its sibling
-     digest from RAM, not from the secret input;
+     ([instructions](instructions.md)). The stream of digests is the
+     sequence, over the rows executing `merkle_step` in order, of the sibling
+     digest `hv0` through `hv4` of the row. `merkle_step_mem` reads its sibling
+     digest from RAM and takes nothing from either stream;
    - the initial RAM, from the first access to each address in the RAM table.
 
 Every list member of the main table appears this way, except with probability
@@ -1359,7 +1376,7 @@ give the same bound for knowledge soundness, with a straight-line extractor.
 The first term dominates. Each factor of 2 in $Q$ costs one bit: for example, a
 prover that makes $Q = 2^{64}$ hash evaluations faces a soundness error of
 about $2^{64} \cdot 2^{-84.00} = 2^{-20.00}$ in the proven regime, and about
-$2^{64} \cdot 2^{-136.60} = 2^{-72.60}$ in the conjectured regime at
+$2^{64} \cdot 2^{-136.58} = 2^{-72.58}$ in the conjectured regime at
 $N = 2^{28}$, with the values of $\varepsilon_\mathsf{rbr}$ of section
 [Concrete Numbers](#concrete-numbers).
 
@@ -1433,8 +1450,11 @@ multiplies each value by its weight from `batching_weights` in
 cannot compute the start value if $\mu = 0$, and then fails on every proof.
 This happens with probability $1 / \vert \mathbb{E} \vert$,
 and it is an error of completeness, not of soundness: the honest prover's proof
-is rejected. The chapter on [Completeness](completeness.md) bounds the failures
-of the Rust prover and verifier only, so it does not count this event.
+is rejected. The chapter on [Completeness](completeness.md) defines the honest
+verifier as `Verifier::verify`, which never computes this start value, so that
+chapter does not count this event. A verifier that does compute it fails with
+probability at most $1 / \vert \mathbb{E} \vert$ more than the bound
+$\varepsilon_\mathsf{C}$ of that chapter.
 
 ## Concrete Numbers
 
@@ -1498,11 +1518,13 @@ The last row is the result of this page: the knowledge error of Triton VM's
 IOP. In the conjectured regime, the knowledge claim also assumes an efficient
 decoder; see [Knowledge Soundness](#knowledge-soundness).
 
-In both regimes, the query term $(1 - \delta)^t$ determines the result. In the
-proven regime, $\delta$ is below the Johnson radius $1 - \sqrt{\rho} = 1/2$, so
+In the proven regime, the query term $(1 - \delta)^t$ determines the result: $\delta$ is below the Johnson radius $1 - \sqrt{\rho} = 1/2$, so
 each of the $t = 84$ queries contributes at most one bit. In the conjectured
-regime, a smaller $\eta$ improves the query term but increases $\ell$
-exponentially in $1/\eta$, and several terms are of similar size, so their sum
+regime, the term $\varepsilon_{\mu\nu\gamma}$ of the batching weights
+determines $\varepsilon_\mathsf{rbr}$ at both lengths, with the query term
+within one bit of it: a smaller $\eta$ improves the query term but increases
+$\ell$, and with it $\varepsilon_{\mu\nu\gamma}$, exponentially in $1/\eta$.
+Several terms are of similar size, so their sum
 $\varepsilon_\mathsf{IOP}$ is about one bit larger than the largest of them,
 $\varepsilon_\mathsf{rbr}$.
 

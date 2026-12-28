@@ -2,7 +2,7 @@
 
 A proof system has *completeness error $\varepsilon_\mathsf{C}$* if, for every true claim and every witness for it, the honest prover, given the claim and the witness, produces a proof that the honest verifier accepts, except with probability at most $\varepsilon_\mathsf{C}$. The probability is over the prover's randomness and the verifier's challenges. In the non-interactive proof, the challenges are outputs of the Tip5 sponge, which this page models as a random oracle, so they are uniformly random, as in the interactive protocol.
 
-The claim and the witness are as defined in the chapter on [Soundness](soundness.md). This page considers only true claims whose execution has padded height $N$ with $\log_2 N \leqslant 28$, because the verifier rejects larger $N$. The honest prover *fails* if it returns an error, if it panics, or if the verifier rejects or panics on its proof. This page lists every way in which the honest prover can fail, bounds the probability of each, and sums the bounds. The result is $\varepsilon_\mathsf{C} < 2^{-155}$, far below $2^{-80}$, with STIR as the low-degree test, which is the default, and with FRI.
+The claim and the witness are as defined in the chapter on [Soundness](soundness.md). This page considers only true claims whose execution has padded height $N$ with $\log_2 N \leqslant 28$, because the verifier rejects larger $N$. The *honest prover* is `Prover::prove` and the *honest verifier* is `Verifier::verify`, both in `triton-vm/src/stark.rs`, with STIR or with FRI as the low-degree test. Other implementations of the verifier, for example one written in Triton assembly for recursive verification, are not covered. The honest prover *fails* if it returns an error, if it panics, or if the verifier rejects or panics on its proof. This page lists every way in which the honest prover can fail, bounds the probability of each, and sums the bounds. The result is $\varepsilon_\mathsf{C} < 2^{-155}$, far below $2^{-80}$, with STIR as the low-degree test, which is the default, and with FRI.
 
 This page uses the notation of the chapter on [Soundness](soundness.md): $\mathbb{E}$ is the extension field with $\vert \mathbb{E} \vert = p^3 \approx 2^{192}$, $H$ the trace domain, $D$ the domain of the committed words, $\alpha$ the out-of-domain point, $k = 4$ the number of quotient segments, $\zeta$ the constant of the randomized segments, and $D_R$ the domain of the last FRI codeword, with $\vert D_R \vert = 512$. For STIR, it uses the notation of the chapter on [STIR Soundness](stir-soundness.md): $M$ full rounds, the domain $L_i$ of full round $i$, with $\vert L_i \vert = \vert D \vert / 2^i$, and $\mathsf{s}_i$ out-of-domain points in full round $i$; for the default parameters, $\mathsf{s}_i = 2$. For the default parameters, $\vert D \vert = 8 \vert H \vert$, and $\vert H \vert = N$ for every $N \geqslant 2^9$. For smaller $N$, $\vert H \vert = 2^9 > N$. Every table of the honest prover has at most $N \leqslant \vert H \vert$ rows.
 
@@ -18,19 +18,24 @@ The following failures cannot occur for a true claim with a witness and $\log_2 
 
 Every remaining failure is a division by zero at a value that depends on a uniformly random challenge in $\mathbb{E}$, except the zero-knowledge conflict below, which is an equality. A non-zero polynomial of degree $d$ vanishes at a uniformly random point with probability at most $d / \vert \mathbb{E} \vert$; this is the Schwartz–Zippel lemma, as in the chapter on [Soundness](soundness.md#round-1-table-linking-challenges).
 
-**Lookup denominators.** Each [lookup argument](lookup-argument.md) adds a fraction $m / (x - e)$ for each entry $e$ on the server side and $1 / (x - e)$ for each entry on the client side, where $x$ is the argument's challenge. The honest prover computes these fractions while building the auxiliary table, and the inversion panics if some $x - e$ is zero. The entry $e$ is a linear combination of main-table cells with challenges other than $x$ as coefficients, and the main table is fixed before the challenges are sampled. So $x - e$ is a polynomial of degree 1 in the challenges, and it is non-zero because of the term $x$. It vanishes with probability at most $1 / \vert \mathbb{E} \vert$. The number of denominators per row, client plus server, is that of the table in [Round 1](soundness.md#round-1-table-linking-challenges):
+**Lookup denominators.** Each [lookup argument](lookup-argument.md) adds a fraction $m / (x - e)$ for each entry $e$ on the server side and $1 / (x - e)$ for each entry on the client side, where $x$ is the argument's challenge. The honest prover computes these fractions while building the auxiliary table, and the inversion panics if some $x - e$ is zero. The main table is fixed before the challenges are sampled. In every lookup argument except the hash lookup, the entry $e$ is a linear combination of main-table cells with challenges other than $x$ as coefficients. So $x - e$ is a polynomial of degree 1 in the challenges, and it is non-zero because of the term $x$. It vanishes with probability at most $1 / \vert \mathbb{E} \vert$.
 
-| Lookup argument | Denominators per row |
-| :--- | ---: |
-| Instruction lookup | $1 + 1$ |
-| Hash table to cascade table | $16 + 1$ |
-| Cascade table to lookup table | $2 + 1$ |
-| Processor to U32 table | $2 + 1$ |
-| Clock jump differences | $3 + 1$ |
+The [hash lookup](table-linking.md#processor-table-and-hash-table) of the Processor Table in the Hash Table has the challenge 🫖 and the entries $e = c(a, d) = 🫛 \cdot s(a) + \sum_{i=0}^{4} 🧄_i \cdot d_i$, where $s(a) = \sum_{i=0}^{9} 🧄_i \cdot a_i$. So $🫖 - c(a, d)$ is a polynomial of degree 2 in the challenges, non-zero because of the term 🫖, and it vanishes with probability at most $2 / \vert \mathbb{E} \vert$. Its client, `HashLookupClientLogDerivative`, has one denominator for each Processor Table row whose instruction is `hash`, `merkle_step`, or `merkle_step_mem`, so at most one per row. Its server, `HashLookupServerLogDerivative`, has one denominator for each Hash Table row with `round_no` 5 and `Mode` `hash`, the last of the 6 rows of a permutation, so at most one per 6 rows.
 
-In total, there are at most $29 N \leqslant 29 \vert H \vert$ denominators. A union bound gives
+The number of denominators per row, client plus server, is that of the table in [Round 1](soundness.md#round-1-table-linking-challenges):
 
-$$ \varepsilon_\mathsf{lookup} := \frac{29 \vert H \vert}{\vert \mathbb{E} \vert} . $$
+| Lookup argument | Denominators per row | Degree in the challenges |
+| :--- | ---: | ---: |
+| Instruction lookup | $1 + 1$ | 1 |
+| Hash lookup | $1 + 1/6$ | 2 |
+| Hash table to cascade table | $16 + 1$ | 1 |
+| Cascade table to lookup table | $2 + 1$ | 1 |
+| Processor to U32 table | $2 + 1$ | 1 |
+| Clock jump differences | $3 + 1$ | 1 |
+
+In total, there are at most $(2 + 17 + 3 + 3 + 4) N = 29 N$ denominators of degree 1 and $(1 + 1/6) N = 7N/6$ of degree 2, where $N \leqslant \vert H \vert$. A union bound gives
+
+$$ \varepsilon_\mathsf{lookup} := \frac{29 \vert H \vert + 2 \cdot 7 \vert H \vert / 6}{\vert \mathbb{E} \vert} = \frac{94 \vert H \vert / 3}{\vert \mathbb{E} \vert} . $$
 
 Permutation and evaluation arguments do not divide, so they cannot fail this way.
 
@@ -64,14 +69,14 @@ With STIR, the default, a union bound over the five events gives
 
 $$
 \varepsilon_\mathsf{C} \leqslant \varepsilon_\mathsf{lookup} + \varepsilon_H + \varepsilon_D + \varepsilon_\mathsf{ZK} + \varepsilon_\mathsf{STIR}
-< \frac{29 \vert H \vert + \vert H \vert + (2k+2) \vert D \vert + 2k^2 \vert D \vert + 2 \vert D \vert}{\vert \mathbb{E} \vert} .
+< \frac{94 \vert H \vert / 3 + \vert H \vert + (2k+2) \vert D \vert + 2k^2 \vert D \vert + 2 \vert D \vert}{\vert \mathbb{E} \vert} .
 $$
 
-With $k = 4$ and $\vert D \vert = 8 \vert H \vert$, the numerator is $382 \vert H \vert$. With FRI, $\varepsilon_\mathsf{last}$ replaces $\varepsilon_\mathsf{STIR}$, and the numerator is $366 \vert H \vert + 512$. All errors are given as $\log_2$; the rows for $\varepsilon_\mathsf{STIR}$ give the bound $2 \vert D \vert / \vert \mathbb{E} \vert$:
+With $k = 4$ and $\vert D \vert = 8 \vert H \vert$, the numerator is $(94/3 + 1 + 80 + 256 + 16) \vert H \vert = (1153/3) \vert H \vert \approx 384.3 \vert H \vert$. With FRI, $\varepsilon_\mathsf{last}$ replaces $\varepsilon_\mathsf{STIR}$, and the numerator is $(94/3 + 1 + 80 + 256) \vert H \vert + 512 = (1105/3) \vert H \vert + 512$. For $N \geqslant 2^9$, $\vert H \vert = N$, and $\log_2 \vert \mathbb{E} \vert = 3 \log_2 p$ differs from 192 by less than $10^{-8}$. So, for example, $\log_2 \varepsilon_\mathsf{lookup} = \log_2(94/3) + \log_2 N - 192 \approx 4.97 + 28 - 192 = -159.03$ at $N = 2^{28}$, the bound with STIR is $\log_2(1153/3) + 28 - 192 \approx 8.59 + 28 - 192 = -155.41$, and the bound with FRI is $\log_2((1105/3) \cdot 2^{28} + 512) - 192 \approx -155.48$. All errors are given as $\log_2$; the rows for $\varepsilon_\mathsf{STIR}$ give the bound $2 \vert D \vert / \vert \mathbb{E} \vert$:
 
 | Quantity | $N = 2^{28}$ | $N = 2^{21}$ |
 | :--- | ---: | ---: |
-| $\varepsilon_\mathsf{lookup}$ | -159.1 | -166.1 |
+| $\varepsilon_\mathsf{lookup}$ | -159.0 | -166.0 |
 | $\varepsilon_H$ | -164.0 | -171.0 |
 | $\varepsilon_D$ | -157.7 | -164.7 |
 | $\varepsilon_\mathsf{ZK}$ | -156.0 | -163.0 |
