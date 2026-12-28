@@ -58,6 +58,7 @@ Then, the Hash Table records one permutation for every distinct input of the ins
 The last row of such a permutation holds in `HashLookupMultiplicity` the number of times the processor looks up the permutation's (input, digest) pair.
 The constraints require less: every pair that the processor looks up belongs to at least one permutation in mode `hash`, and the multiplicity is not constrained.
 Section [Processor Table and Hash Table](table-linking.md#processor-table-and-hash-table) explains why this suffices.
+The first requirement holds except with the soundness errors of the four arguments that the same section names.
 Lastly, as many [padding](arithmetization.md#padding) rows as necessary are inserted.
 In total, this separation allows the processor to execute `hash` instructions without affecting the Sponge's state, and keeps [program hashing](program-attestation.md) independent from both.
 
@@ -211,8 +212,8 @@ Otherwise, it remains unchanged.
 1. For `i` $\in \{0, \dots, 3\}$ and `limb` $\in \{$`highest`, `mid_high`, `mid_low`, `lowest` $\}$:<br />
 If the next round number is not 5 and the `mode` in the next row is not `pad` and the current instruction `CI` in the next row is not `sponge_init`, then `state_i_limb_LookupClientLogDerivative` has accumulated `state_i_limb_lkin'` and `state_i_limb_lkout'` with respect to challenges 🍒, 🍓 and indeterminate 🧺.
 Otherwise, `state_i_limb_LookupClientLogDerivative` remains unchanged.
-1. For `r` $\in\{0, \dots, 4\}$:<br />
-If the `round_no` is `r`, the `state` registers adhere to the rules of applying round `r` of the Tip5 permutation.
+1. If the `round_no` in the next row is not 0, then the `state` registers in the next row are the result of applying one round of the Tip5 permutation to the `state` registers in the current row, with the round constants `constant_0` through `constant_15` of the current row.
+The S-box values of `state_0` through `state_3` are the values that the current row's `lkout` limbs re-compose.
 
 ### Transition Constraints as Polynomials
 

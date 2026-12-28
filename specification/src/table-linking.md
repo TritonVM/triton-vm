@@ -119,30 +119,33 @@ By consistency constraint 2, their `CI` is the opcode of `hash`.
 
 In row $j - 5$, consistency constraint 7 sets each of `state_10` through `state_15`, the capacity, to 1.
 So this row holds the state $(a_0, \dots, a_9, 1, \dots, 1)$, where the input $a$ is `state_0` through `state_9`.
-For $r$ from 0 to 4, transition constraint 18 makes the state of row $j - 4 + r$ the result of round $r$ of the 5 rounds of Tip5 on the state of row $j - 5 + r$, with the round constants that consistency constraint 9 fixes.
-The chapter on the Hash Table states constraint 18 only in words; its polynomials are those that `HashTable::tip5_constraints_as_circuits` in `triton-air/src/table/hash.rs` builds.
-They take the S-box values of `state_0` through `state_3` from the `lkout` columns.
+The chapter on the Hash Table states transition constraint 18 only in words; its polynomials are those that `HashTable::tip5_constraints_as_circuits` in `triton-air/src/table/hash.rs` builds.
+Each of them is `round_no'` times the difference between a register of the next row's state and the same register after one round of Tip5 on the current row's state, with the round constants `constant_0` through `constant_15` of the current row.
+So the constraint applies to every pair of rows in which the next row's `round_no` is not 0.
+For $r$ from 0 to 4, row $j - 4 + r$ has `round_no` $r + 1 \neq 0$, so the state of row $j - 4 + r$ is the result of one round of Tip5 on the state of row $j - 5 + r$.
+Row $j - 5 + r$ has `round_no` $r$, so consistency constraint 9 fixes its round constants to those of round $r$ of the 5 rounds of Tip5.
+The polynomials of transition constraint 18 take the S-box values of `state_0` through `state_3` from the `lkout` columns.
 The relation of the Lookup Argument of the Hash Table with the Cascade Table covers the limbs of the first row, which initial constraint 6 accumulates, and of every later row whose `round_no` is not 5, whose `Mode` is not `pad`, and whose `CI` is not `sponge_init`, which transition constraint 17 accumulates.
 So it covers the limbs of each of the rows $j - 5$ through $j - 1$.
 So `state_0` through `state_4` of row $j$ are the Tip5 digest of $a$.
 
 #### The Accumulated Pairs
 
-Let $L$ denote `HashLookupServerLogDerivative`, and let $L'$, `round_no'`, and `Mode'` denote values in the next row.
+Let $\Lambda$ denote `HashLookupServerLogDerivative`, and let $\Lambda'$, `round_no'`, and `Mode'` denote values in the next row.
 Transition constraint 15 is the sum of three terms.
-The first is a multiple of $\texttt{round\_no'} \cdot (\texttt{round\_no'} - 1) \cdots (\texttt{round\_no'} - 4) \cdot \texttt{Mode'} \cdot (\texttt{Mode'} - 1) \cdot (\texttt{Mode'} - 2)$; the other two are $(\texttt{round\_no'} - 5) \cdot (L' - L)$ and $(\texttt{Mode'} - 3) \cdot (L' - L)$.
+The first is a multiple of $\texttt{round\_no'} \cdot (\texttt{round\_no'} - 1) \cdots (\texttt{round\_no'} - 4) \cdot \texttt{Mode'} \cdot (\texttt{Mode'} - 1) \cdot (\texttt{Mode'} - 2)$; the other two are $(\texttt{round\_no'} - 5) \cdot (\Lambda' - \Lambda)$ and $(\texttt{Mode'} - 3) \cdot (\Lambda' - \Lambda)$.
 The mode `hash` is encoded as 3, `program_hashing` as 1, `sponge` as 2, and `pad` as 0, as `HashTableMode` in `triton-air/src/table/hash.rs` defines.
 
 Suppose that the next row does not have both `round_no'` 5 and `Mode'` `hash`.
 By the range of `round_no` shown above and by consistency constraint 1, `round_no'` is in $\{0, \dots, 5\}$ and `Mode'` in $\{0, \dots, 3\}$.
-So `round_no'` is at most 4 or `Mode'` is at most 2, which makes the first term zero, and the constraint reduces to $(\texttt{round\_no'} + \texttt{Mode'} - 8) \cdot (L' - L) = 0$.
-As an integer, $\texttt{round\_no'} + \texttt{Mode'}$ is at least 0, and at most $4 + 3 = 7$ if $\texttt{round\_no'} \leqslant 4$ and $5 + 2 = 7$ if $\texttt{Mode'} \leqslant 2$, so the factor $\texttt{round\_no'} + \texttt{Mode'} - 8$ lies in $\{-8, \dots, -1\}$, is non-zero in $\mathbb{F}_p$, and forces $L' = L$.
+So `round_no'` is at most 4 or `Mode'` is at most 2, which makes the first term zero, and the constraint reduces to $(\texttt{round\_no'} + \texttt{Mode'} - 8) \cdot (\Lambda' - \Lambda) = 0$.
+As an integer, $\texttt{round\_no'} + \texttt{Mode'}$ is at least 0, and at most $4 + 3 = 7$ if $\texttt{round\_no'} \leqslant 4$ and $5 + 2 = 7$ if $\texttt{Mode'} \leqslant 2$, so the factor $\texttt{round\_no'} + \texttt{Mode'} - 8$ lies in $\{-8, \dots, -1\}$, is non-zero in $\mathbb{F}_p$, and forces $\Lambda' = \Lambda$.
 
 Suppose instead that the next row has `round_no'` 5 and `Mode'` `hash`.
 Then the second and third terms vanish, and the product above is $5! \cdot 3! = 720 \neq 0$.
-So the constraint requires $(L' - L) \cdot (🫖 - 🫛 \cdot \texttt{HashInputCompression'} - \sum_{i=0}^{4} 🧄_i \cdot \texttt{state\_i'}) = m$, where $m$ is `HashLookupMultiplicity'`.
-Unless the second factor is zero, $L$ grows by $m$ divided by it; the case of a zero factor is the exception that (AIR1) excludes.
-By initial constraint 4, $L$ is 0 in the first row, which no transition constraint relates to a predecessor; it has `round_no` 0, so it is not a row in which $L$ should accumulate.
+So the constraint requires $(\Lambda' - \Lambda) \cdot (🫖 - 🫛 \cdot \texttt{HashInputCompression'} - \sum_{i=0}^{4} 🧄_i \cdot \texttt{state\_i'}) = m$, where $m$ is `HashLookupMultiplicity'`.
+Unless the second factor is zero, $\Lambda$ grows by $m$ divided by it; the case of a zero factor is the exception that (AIR1) excludes.
+By initial constraint 4, $\Lambda$ is 0 in the first row, which no transition constraint relates to a predecessor; it has `round_no` 0, so it is not a row in which $\Lambda$ should accumulate.
 So `HashLookupServerLogDerivative` accumulates a term exactly in the rows with `round_no` 5 and `Mode` `hash`.
 
 Transition constraint 14 relates a row to its predecessor.
@@ -153,7 +156,7 @@ So row $j$ accumulates the pair of $a$ and its Tip5 digest.
 
 Transition constraint 3 is needed for this result.
 Without it, a row with `Mode` `sponge`, `CI` `sponge_init`, `round_no` 0, and `HashInputCompression` $s(a)$ could precede a row with `Mode` `hash` and `round_no` 5.
-No other constraint would forbid this pair of rows, and the second row would accumulate the pair $(a, D_0)$ for every $a$, where the digest $D_0$ does not depend on $a$.
+No other constraint would forbid this pair of rows, and the second row would accumulate the pair $(a, D_0)$ for every $a$, where $D_0$ is a digest the prover chooses independently of $a$.
 
 #### The Lookup Argument
 
@@ -163,7 +166,7 @@ So two different pairs give two different polynomials.
 Without 🫛, input and digest would share the weights 🧄₀ through 🧄₄.
 Then adding any $e_i$ to $a_i$ and subtracting it from $d_i$, for $i < 5$, would give a different pair with the same compression for every choice of weights.
 
-Third, let $(a^\ast, d^\ast)$ be a pair that the Processor Table looks up $k \geqslant 1$ times, and that is the pair of no permutation in the Hash Table.
+Third, let $(a^\ast, d^\ast)$ be a pair that the Processor Table looks up $\varphi \geqslant 1$ times, and that is the pair of no permutation in the Hash Table.
 The prover commits to the main tables before the verifier samples 🫖 and the weights, so all pairs and multiplicities are fixed field elements.
 View the difference of the two columns' final values as a rational function of 🫖 and the weights.
 By the second step, no other term of it has the denominator $🫖 - c(a^\ast, d^\ast)$.
@@ -172,8 +175,8 @@ Every denominator $🫖 - c(a, d)$ is monic of degree 1 in 🫖, with coefficien
 So two different denominators are coprime.
 Collect the terms with the same denominator.
 A sum $\sum_e m_e / (🫖 - c_e)$ with pairwise different $c_e$ and some $m_{e'} \neq 0$ is a non-zero rational function: multiplying it by the product of all denominators and setting $🫖 = c_{e'}$ leaves $m_{e'}$ times a product of non-zero differences $c_{e'} - c_e$.
-In the difference of the two columns, the coefficient of $1 / (🫖 - c(a^\ast, d^\ast))$ is $k$, taken in $\mathbb{F}_p$.
-It is non-zero, because $1 \leqslant k < p$: the Processor Table has $N$ rows and looks up at most one pair per row, and the verifier rejects $N > 2^{28}$.
+In the difference of the two columns, the coefficient of $1 / (🫖 - c(a^\ast, d^\ast))$ is $\varphi$, taken in $\mathbb{F}_p$.
+It is non-zero, because $1 \leqslant \varphi < p$: the Processor Table has $N$ rows and looks up at most one pair per row, and the verifier rejects $N > 2^{28}$.
 
 So the difference of the two columns' final values is a non-zero rational function.
 The terminal constraint holds only if the challenges are a root of its numerator, or of one of its denominators, where the corresponding transition constraint no longer determines the next value.

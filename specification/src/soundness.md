@@ -238,12 +238,21 @@ values depend on several challenges.
 $\Delta_j$ is the difference between the two final running values, viewed as a
 polynomial in the challenges. For lookup arguments, first multiply by all
 denominators so that the difference is a polynomial. In the example,
-$\Delta_j = (x - a_1) \cdots (x - a_n) - (x - b_1) \cdots (x - b_n)$. The
-relation that argument $j$ is meant to prove holds exactly when $\Delta_j$ is
-the zero polynomial. For an argument that checks an identity within one table,
+$\Delta_j = (x - a_1) \cdots (x - a_n) - (x - b_1) \cdots (x - b_n)$.
+For an argument that checks an identity within one table,
 $\Delta_j$ is the difference of the identity's two sides. Since the running
 values are computed from the main table and the challenges only, the main table
 and the claim determine $\Delta_j$ before any challenge is sampled.
+
+If the relation that argument $j$ is meant to prove fails, then $\Delta_j$ is
+not the zero polynomial. Round 1 and (AIR2) below use only this direction. The
+converse fails for the lookup of the Processor Table in the Hash Table. Its
+relation is that the server stores every pair that the client looks up, and its
+multiplicities are not constrained. So $\Delta_j$ is not the zero polynomial
+whenever, for some pair, the multiplicities that the server records for it do
+not add up to the number of its lookups, even if the relation holds. Section
+[Soundness of the Hash Lookup](table-linking.md#soundness-of-the-hash-lookup)
+proves the direction used for this argument.
 
 The page relies on the following two properties.
 
@@ -278,9 +287,9 @@ The page relies on the following two properties.
   [Round 1](#round-1-table-linking-challenges) adds the probability that it does
   happen to the soundness error.
 - **(AIR2) The AIR describes Triton VM correctly.** Suppose a main table
-  satisfies every AIR constraint that does not involve the challenges, and every
-  argument's relation holds, that is, $\Delta_j$ is the zero polynomial for
-  every $j$. Then the main table records a correct execution: a program whose
+  satisfies every AIR constraint that does not involve the challenges, and
+  $\Delta_j$ is the zero polynomial for every $j$. Then the main table records
+  a correct execution: a program whose
   [Tip5](https://eprint.iacr.org/2023/107) digest is the one in the claim, run
   on the claim's public input, some secret input, and some initial RAM, halts
   with the claim's public output and the claim's obligation stream.
@@ -340,8 +349,8 @@ These two radii define the two regimes of this page. The *proven* regime uses a
 radius just below the Johnson radius, and the *conjectured* regime a radius at
 most the Elias radius. In both, a parameter $\eta > 0$ sets the radius, as
 defined in each regime's section. The section
-[Concrete Numbers](#concrete-numbers) chooses $\eta$ to minimize the knowledge
-error of the IOP.
+[Concrete Numbers](#concrete-numbers) chooses $\eta$ by a search on a grid
+for the smallest knowledge error of the IOP.
 
 In Triton VM, the trace has $N$ rows. Randomization adds $h$ random
 coefficients to each column polynomial, and Triton VM rounds the resulting
