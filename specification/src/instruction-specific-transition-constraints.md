@@ -245,7 +245,7 @@ In the Processor Table, `jsp` is 0 in the first row (initial constraint 3).
 It increases by 1 on `call`, and decreases by 1 on `return` and on `recurse_or_return` with `ST5 = ST6`, by their constraints in this chapter.
 `recurse`, and `recurse_or_return` with `ST5 ≠ ST6`, keep it by their own constraints.
 Every other instruction keeps it by its [instruction group](instruction-groups.md) `keep_jump_stack`, directly or through `step_1` or `step_2`.
-No other value of `ci` occurs, by Processor Table transition constraint 10.
+No other value of `ci` occurs, by Processor Table transition constraint 9.
 Pairs whose next row is a padding row keep it by the padding constraints (see [Processor Table](processor-table.md#transition-constraints)).
 
 A decrease from 0 would give $p - 1$, which is not in $[0, N)$, so `jsp` never decreases from 0.
@@ -481,6 +481,7 @@ In addition to its [instruction groups](instruction-groups.md), this instruction
 ## Instruction `hash`
 
 In addition to its [instruction groups](instruction-groups.md), this instruction has the following constraints.
+The [Lookup Argument with the Hash Table](processor-table.md#the-lookup-argument-with-the-hash-table) guarantees that `st0'` through `st4'` are the digest of `st0` through `st9`.
 
 ### Description
 
@@ -982,7 +983,7 @@ Recall that in a Merkle tree, the indices of left (respectively right) leaves ha
 This motivates the use of a helper variable to hold that least significant bit.
 
 In addition to its [instruction groups](instruction-groups.md), this instruction has the following constraints.
-The two [Evaluation Arguments also used for instruction hash](processor-table.md#transition-constraints) guarantee correct transition of the top of the stack.
+The [Lookup Argument with the Hash Table](processor-table.md#the-lookup-argument-with-the-hash-table), also used for instruction `hash`, guarantees correct transition of the top of the stack.
 
 ### Description
 
@@ -997,7 +998,7 @@ The two [Evaluation Arguments also used for instruction hash](processor-table.md
 ## Instruction `merkle_step_mem`
 
 In addition to its [instruction groups](instruction-groups.md), this instruction has the following constraints.
-The two [Evaluation Arguments also used for instruction hash](processor-table.md#transition-constraints) guarantee correct transition of the top of the stack.
+The [Lookup Argument with the Hash Table](processor-table.md#the-lookup-argument-with-the-hash-table), also used for instruction `hash`, guarantees correct transition of the top of the stack.
 See also [`merkle_step`](#instruction-merkle_step).
 
 ### Description
@@ -1084,22 +1085,18 @@ padding, and the terminal constraint `last_ci_is_halt` forces the last instructi
 Were it to precede one, the accumulator would still be determined, because the padding branch
 applies `instruction_group_no_ram`.
 
-**Free cells.** The helper variables `hv3`, `hv4` and `hv5` occur in no constraint of `b_horner3`,
+**Free cells.** The helper variables `hv3` through `hv14` occur in no constraint of `b_horner3`,
 so the prover may put anything in them; the VM writes zero. They are don't-care cells, but showing
-it takes more than the absence of a constraint of this instruction, because three constraints
-outside any instruction's own set read helper variables: the initial constraint for
-`HashInputEvalArg`, which reads `hv0` to `hv4` of row 0; the transition constraint
-`running_evaluation_sponge_updates_correctly`, which reads `hv0` to `hv5` of the current row; and
-`running_evaluation_hash_input_updates_correctly`, which reads them of the next row. Each is gated
+it takes more than the absence of a constraint of this instruction, because two constraints
+outside any instruction's own set read helper variables: the transition constraints
+`running_evaluation_sponge_updates_correctly` and `log_derivative_hash_lookup_updates_correctly`,
+which read `hv0` to `hv5` of the current row. Each is gated
 by a selector that is a product of factors `ci - opcode` over the instructions it concerns, taken on
-the row whose helper variables it reads. None of those opcodes is 96, so on a `b_horner3` row every
-such selector is nonzero and the corresponding deselector vanishes, which leaves the accumulator
-unchanged whatever `hv3`, `hv4` and `hv5` hold. The gating is on the right row: had the hash-input
-argument been gated on the current row's `ci`, as the hash-digest argument is, a `merkle_step` row
-followed by a `b_horner3` row would absorb that row's helper variables, and they would not be
-don't-care. This argument needs `ci_corresponds_to_ib0_thru_ib6` and the binarity of the
+the current row, whose helper variables it reads. None of those opcodes is 96, so on a `b_horner3` row every
+such selector is nonzero and the corresponding deselectors vanish, which leaves the accumulator
+unchanged whatever `hv3` to `hv14` hold. This argument needs `ci_corresponds_to_ib0_thru_ib6` and the binarity of the
 instruction bits, which pin `ci` to the opcode the bits encode. The predecessor's `xb_dot_step`
-leaves `hv4` and `hv5` free in the same way. The instruction adds no other free cell: `hv0`, `hv1`
+leaves `hv4` through `hv14` free in the same way. The instruction adds no other free cell: `hv0`, `hv1`
 and `hv2` are fixed by the Ram Table's argument, `st0'` by constraint 3, and `(st1', st2', st3')` by
 constraint 2.
 
@@ -1126,9 +1123,8 @@ This section proves (AIR1) and (AIR2) of `AUTORESEARCH.md` for `x_horner3`.
 is a factor of the Ram Table's permutation argument with nine terms, so the Ram Table contains a
 read of each of `st0` down to `st0-8` at this clock cycle, returning `hv0` to `hv5` and the next
 row's `st13`, `st14`, `st15`. Three of the nine words are witnessed on the next row's stack rather
-than in a helper variable, because the row has six helper variables and the instruction reads nine
-words; the permutation argument binds all nine the same way, so which cell holds a word does not
-affect the argument. Constraints 2 and 3 then read off as the chapter
+than in a helper variable; the permutation argument binds all nine the same way, so which cell holds
+a word does not affect the argument. Constraints 2 and 3 then read off as the chapter
 [Instructions](instructions.md) specifies the instruction. Constraint 4 and the instruction group
 `keep_op_stack_height` leave `st4` through `st12` and the stack height unchanged, which is what the
 specification states; `st13`, `st14` and `st15` change, and the specification says so. As for
@@ -1140,8 +1136,126 @@ of the next row, `st13'`, `st14'` or `st15'`, which a transition constraint may 
 in the factor is therefore a cell of one of the two rows or a challenge, so the factor is determined
 and the constraint determines `RamTablePermArg'` from `RamTablePermArg`.
 
-**Free cells.** The instruction adds none. All six helper variables are fixed by the Ram Table's
-argument, as are `st13'`, `st14'` and `st15'`; `st0'` is fixed by constraint 3 and
+**Free cells.** The helper variables `hv6` through `hv14` occur in no constraint of `x_horner3`; they
+are don't-care cells by the argument for `b_horner3`. The instruction adds no other free cell.
+The helper variables `hv0` through `hv5` are fixed by the Ram Table's argument, as are `st13'`,
+`st14'` and `st15'`; `st0'` is fixed by constraint 3 and
 `(st1', st2', st3')` by constraint 2. The cells `st13`, `st14`, `st15` of the *current* row are
 whatever the program left there, which the instruction overwrites; they are the program's cells, not
 cells this instruction leaves open.
+
+## Instruction `x_absorb_horner3`
+
+In addition to its [instruction groups](instruction-groups.md), this instruction has the following constraints.
+Beyond that, correct transition of the Sponge state is guaranteed by the [Hash Table](hash-table.md):
+transition constraint 7 of the [Processor Table](processor-table.md#transition-constraints) sends
+`st0` through `st9` to it with the opcode of `sponge_absorb`, as for instruction `sponge_absorb`.
+
+In this section and in section [Instruction `b_absorb_horner10`](#instruction-b_absorb_horner10),
+`α`, `acc`, `α'` and `acc'` are the extension field elements
+`(st13, st14, st15)`, `(st10, st11, st12)`, `(st13', st14', st15')` and `(st10', st11', st12')`, and
+`h₀` and `h₁` are `(hv0, hv1, hv2)` and `(hv3, hv4, hv5)`, each written with the coefficient of `x⁰`
+first. Each constraint below is an equation of extension field elements and stands for three
+polynomials, one per coefficient.
+
+### Description
+
+Let `c₀`, `c₁` and `c₂` be the extension field elements `(st0, st1, st2)`, `(st3, st4, st5)` and
+`(st6, st7, st8)`, each written with the coefficient of `x⁰` first.
+
+1. `h₀` is `α·α`.
+1. `h₁` is `h₀·α`.
+1. `α'` is `α`.
+1. `acc'` is `acc·h₁ + c₀·h₀ + c₁·α + c₂`.
+
+The helper variables hold `α²` and `α³`, so that every polynomial has degree at most 2 in the cells
+of the two rows, before the multiplication by the instruction's deselector. The instruction group `keep_op_stack_height` and constraints 3 and 4 determine the stack
+height and `st10'` through `st15'`. No constraint mentions `st0'` through `st9'`, which hold the ten
+elements of secret input, or `hv6` through `hv14`.
+
+### Soundness of `x_absorb_horner3`
+
+This section proves (AIR1) and (AIR2) of `AUTORESEARCH.md` for `x_absorb_horner3`.
+
+**(AIR2).** Let a main table satisfy the constraints, with the relation of every argument holding.
+Constraints 1 and 2 give `h₀ = α²` and `h₁ = α³`. Constraint 4 then reads
+`acc' = acc·α³ + c₀·α² + c₁·α + c₂`, the accumulator that the chapter
+[Instructions](instructions.md#x_absorb_horner3) specifies, and constraint 3 keeps `α`. The group
+`keep_op_stack_height` keeps the op stack pointer and the running product with the Op Stack Table,
+so no element moves between the stack registers and op stack underflow memory. Together with
+constraints 3 and 4, this leaves the stack as the specification states, except for `st0'` through
+`st9'`. The specification sets those to the next ten elements of secret input; the AIR does not bind
+secret input, as for `divine`, so no constraint fixes them (see the free cells below). Processor Table
+transition constraint 7 absorbs the opcode of `sponge_absorb` and `st0` through `st9` into
+`RunningEvaluationSponge`. Since the relation of the Evaluation Argument with the Hash Table holds,
+the Hash Table records an absorption of `st0` through `st9`, the record that `sponge_absorb` with the
+same ten elements produces, so the Sponge state changes as for `sponge_absorb`. The groups `step_1`,
+`no_ram` and `no_io` advance the instruction pointer by one and leave the jump stack, RAM, the input
+and the output unchanged.
+
+**(AIR1).** The instruction adds no accumulator column. It changes the update of
+`RunningEvaluationSponge`, Processor Table transition constraint 7, in two places. The product of
+factors `ci - opcode` that selects the unchanged accumulator gains the factors `ci - 112` and
+`ci - 120`. The sum of the deselectors of `x_absorb_horner3` and `b_absorb_horner10` multiplies the
+update `RunningEvaluationSponge' - 🧽·RunningEvaluationSponge - 🧅·opcode(sponge_absorb) - 🧄₀·st0 - … - 🧄₉·st9`.
+On a row whose `ci` is 112 or 120, the product is 0, the sum of the two deselectors is 1, and every
+other deselector in the constraint is 0, so the constraint determines `RunningEvaluationSponge'`
+from the current row and the challenges. On a row with any other `ci`, both new deselectors are 0
+and both new factors are nonzero, so the constraint reads as before. The initial constraint of
+`RunningEvaluationSponge` is unchanged. Padding rows hold `halt`, so the constraint keeps the
+accumulator into and within them, as before.
+
+**Free cells.** The cells `st0'` through `st9'` are free: no constraint and no argument fixes them.
+This is intended. They hold secret input, which is not part of the claim, as do the elements that
+`divine` pushes. A later `x_absorb_horner3` or `b_absorb_horner10` that absorbs them binds them to
+the Sponge state from then on. The helper variables `hv6` through `hv14` occur in no constraint of
+`x_absorb_horner3`; they are don't-care cells by the argument for `b_horner3`, and the VM writes
+zero. The helper variables `hv0` through `hv5` are fixed by constraints 1 and 2, and `st10'` through
+`st15'` by constraints 3 and 4.
+
+## Instruction `b_absorb_horner10`
+
+In addition to its [instruction groups](instruction-groups.md), this instruction has the following constraints.
+Beyond that, correct transition of the Sponge state is guaranteed by the [Hash Table](hash-table.md),
+as for [`x_absorb_horner3`](#instruction-x_absorb_horner3).
+
+The symbols `α`, `acc`, `α'`, `acc'`, `h₀` and `h₁` are those of `x_absorb_horner3`, and `a₁`, `a₂`
+and `a₃` are the extension field elements `(hv6, hv7, hv8)`, `(hv9, hv10, hv11)` and
+`(hv12, hv13, hv14)`, each written with the coefficient of `x⁰` first. A product of a base field
+element `stj` with an extension field element multiplies each of its coefficients by `stj`; a sum of
+the two adds `stj` to its coefficient of `x⁰`.
+
+### Description
+
+1. `h₀` is `α·α`.
+1. `h₁` is `h₀·α`.
+1. `a₁` is `acc·h₁ + st0·h₀ + st1·α + st2`.
+1. `a₂` is `a₁·h₁ + st3·h₀ + st4·α + st5`.
+1. `a₃` is `a₂·h₁ + st6·h₀ + st7·α + st8`.
+1. `α'` is `α`.
+1. `acc'` is `a₃·α + st9`.
+
+The helper variables hold `α²`, `α³`, and the accumulator after three, six and nine of the ten
+Horner steps, so that every polynomial has degree at most 2 in the cells of the two rows, before
+the multiplication by the instruction's deselector. The instruction
+group `keep_op_stack_height` and constraints 6 and 7 determine the stack height and `st10'` through
+`st15'`. No constraint mentions `st0'` through `st9'`, which hold the ten elements of secret input.
+
+### Soundness of `b_absorb_horner10`
+
+This section proves (AIR1) and (AIR2) of `AUTORESEARCH.md` for `b_absorb_horner10`.
+
+**(AIR2).** Let a main table satisfy the constraints, with the relation of every argument holding.
+Constraints 1 and 2 give `h₀ = α²` and `h₁ = α³`. Constraint 3 then gives
+`a₁ = acc·α³ + st0·α² + st1·α + st2`, and constraints 4 and 5 give, in the same way,
+`a₃ = acc·α⁹ + st0·α⁸ + st1·α⁷ + … + st7·α + st8`. Constraint 7 then reads
+`acc' = acc·α¹⁰ + st0·α⁹ + st1·α⁸ + … + st8·α + st9`, the accumulator that the chapter
+[Instructions](instructions.md#b_absorb_horner10) specifies, and constraint 6 keeps `α`. The rest of
+the argument is that of `x_absorb_horner3`.
+
+**(AIR1).** As for `x_absorb_horner3`: the change to `RunningEvaluationSponge` covers both
+instructions, and its update for `ci` = 120 is the one for `ci` = 112.
+
+**Free cells.** The cells `st0'` through `st9'` are free, as for `x_absorb_horner3`. The instruction
+adds no other free cell: constraints 1 to 5 fix all fifteen helper variables, and constraints 6 and
+7 fix `st10'` through `st15'`.

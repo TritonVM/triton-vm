@@ -19,7 +19,7 @@ Each register directly corresponds to one column in the [Processor Table](proces
 | `jsd`                | jump stack destination                    | contains the argument of the last `call`                                                                                                                                                                                  |
 | `st0` through `st15` | operational stack registers               | contain explicit operational stack values                                                                                                                                                                                 |
 | *`op_stack_pointer`  | operational stack pointer                 | the current size of the operational stack                                                                                                                                                                                 |
-| *`hv0` through `hv5` | helper variable registers                 | helper variables for some arithmetic operations                                                                                                                                                                           |
+| *`hv0` through `hv14`| helper variable registers                 | helper variables for some arithmetic operations                                                                                                                                                                           |
 | *`cjd_mul`           | clock jump difference lookup multiplicity | multiplicity with which the current `clk` is [looked up](lookup-argument.md) by the [Op Stack Table](operational-stack-table.md), [RAM Table](random-access-memory-table.md), and [Jump Stack Table](jump-stack-table.md) |
 
 ## Instruction
@@ -52,7 +52,7 @@ It exists only to allow efficient arithmetization.
 ## Helper Variables
 
 Some instructions require helper variables in order to generate an efficient arithmetization.
-To this end, there are 6 helper variable registers, labeled `hv0` through `hv5`.
+To this end, there are 15 helper variable registers, labeled `hv0` through `hv14`.
 These registers are part of the arithmetization of the architecture, but not needed to define the instruction set.
 
 Because they are only needed for some instructions, the helper variables are not generally defined.
@@ -64,6 +64,8 @@ For instruction group [`decompose_arg`](instruction-groups.md#group-decompose_ar
 [`merkle_step_mem`](instruction-specific-transition-constraints.md#helper-variable-definitions-for-merkle_step_mem),
 [`xx_dot_step`](instruction-specific-transition-constraints.md#instruction-xx_dot_step),
 [`xb_dot_step`](instruction-specific-transition-constraints.md#instruction-xb_dot_step),
-[`b_horner3`](instruction-specific-transition-constraints.md#instruction-b_horner3), and
+[`b_horner3`](instruction-specific-transition-constraints.md#instruction-b_horner3),
 [`x_horner3`](instruction-specific-transition-constraints.md#instruction-x_horner3),
+[`x_absorb_horner3`](instruction-specific-transition-constraints.md#instruction-x_absorb_horner3), and
+[`b_absorb_horner10`](instruction-specific-transition-constraints.md#instruction-b_absorb_horner10),
 the behavior is defined in the respective sections.

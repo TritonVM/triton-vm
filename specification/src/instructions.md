@@ -66,6 +66,8 @@ For more details, read on below.
 | [`xb_dot_step`](#xx_dot_step)             | Helps computing a mixed-field dot product.           |
 | [`b_horner3`](#b_horner3)                 | Three Horner steps over base field coefficients.     |
 | [`x_horner3`](#x_horner3)                 | Three Horner steps over extension field coefficients.|
+| [`x_absorb_horner3`](#x_absorb_horner3)   | Absorb, three extension field Horner steps, divine.  |
+| [`b_absorb_horner10`](#b_absorb_horner10) | Absorb, ten base field Horner steps, divine.         |
 
 ## Stack Manipulation
 
@@ -822,9 +824,9 @@ where `acc`, `z₁`, `z₂` and `z₃` are as for [`b_horner3`](#b_horner3). Als
 `st15`, overwriting them: `st13` takes `RAM[st0-6]`, `st14` takes `RAM[st0-7]`, and `st15` takes
 `RAM[st0-8]`, each the word at that address before the pointer changed.
 
-Those three stack elements are the instruction's witness for the last element it read. The AIR has
-six helper variables per row, and this instruction reads nine words, so the three words it has no
-helper variable for stay on the stack, from where the Ram Table's argument picks them up. A program
+Those three stack elements are the instruction's witness for the last element it read. The
+instruction's constraints put six of the nine words it reads into the helper variables `hv0` through
+`hv5`, and the other three stay on the stack, from where the Ram Table's argument picks them up. A program
 that uses `x_horner3` therefore keeps `st13`, `st14` and `st15` free for it, which the stack effect
 below shows as `f`, `g` and `h`.
 
@@ -835,3 +837,82 @@ below shows as `f`, `g` and `h`.
 Here `w₆`, `w₇` and `w₈` are the words at the addresses `st0-6`, `st0-7` and `st0-8`, so that the
 stack element nearest the top, `st13`, holds the word at the highest of those three addresses.
 
+### x_absorb_horner3
+
+**Opcode**: 112
+
+Absorbs the stack's ten top-most elements, `st0` through `st9`, into the Sponge state, as
+[`sponge_absorb`](#sponge_absorb) does, but without removing them from the stack. Reads the nine
+elements `st0` through `st8` as the three extension field elements
+
+```text
+c₀ = (st0, st1, st2)    c₁ = (st3, st4, st5)    c₂ = (st6, st7, st8)
+```
+
+each written with the coefficient of `x⁰` first, and replaces the accumulator, the extension field
+element in `(st10, st11, st12)`, with
+
+```text
+acc·α³ + c₀·α² + c₁·α + c₂
+```
+
+where `acc` is the old accumulator and `α` is the extension field element in `(st13, st14, st15)`.
+The element `st9` is absorbed into the Sponge state but is not a coefficient: ten words hold three
+extension field elements and one more word. Finally, replaces
+`st0` through `st9` with the next ten elements of the
+[input interface of secret data](about-instructions.md#non-deterministic-instructions): `st0` takes
+the first of them and `st9` the tenth. The indeterminate `α` and the stack height do not change.
+
+The new accumulator is three steps of
+[Horner's rule](https://en.wikipedia.org/wiki/Horner%27s_method) for the indeterminate `α`, with
+`c₀` the coefficient of the highest power of `α`. In a chain of these instructions, every
+instruction but the first absorbs the ten words that the one before it read from secret input. The
+chain thus absorbs a sequence of words into the Sponge, ten per instruction, and folds the first nine
+of every ten into the accumulator as three extension field coefficients. If the accumulator is 0
+before the chain, it is afterwards the value at `α` of the polynomial with these coefficients, the
+first one the coefficient of the highest power. The ten words that the last instruction of a chain
+reads stay on the stack and are not absorbed.
+
+Crashes Triton VM if the Sponge state is not [initialized](#sponge_init) or if fewer than ten
+elements of secret input remain.
+
+In the stack effects below, a triple in brackets is one extension field element, as for
+[`b_horner3`](#b_horner3). The elements `k` through `t` are the ten elements of secret input, `k`
+the first.
+
+| old stack                          | new stack                       |
+|:-----------------------------------|:--------------------------------|
+| `_ [α] [acc] j [c₂] [c₁] [c₀]`     | `_ [α] [acc'] tsrqponmlk`       |
+
+### b_absorb_horner10
+
+**Opcode**: 120
+
+Absorbs the stack's ten top-most elements, `st0` through `st9`, into the Sponge state, as
+[`sponge_absorb`](#sponge_absorb) does, but without removing them from the stack. Replaces the
+accumulator, the extension field element in `(st10, st11, st12)`, with
+
+```text
+acc·α¹⁰ + st0·α⁹ + st1·α⁸ + st2·α⁷ + st3·α⁶ + st4·α⁵ + st5·α⁴ + st6·α³ + st7·α² + st8·α + st9
+```
+
+where `acc` is the old accumulator and `α` is the extension field element in `(st13, st14, st15)`.
+Finally, replaces `st0` through `st9` with the next ten elements of the
+[input interface of secret data](about-instructions.md#non-deterministic-instructions): `st0` takes
+the first of them and `st9` the tenth. The indeterminate `α` and the stack height do not change.
+
+The new accumulator is ten steps of
+[Horner's rule](https://en.wikipedia.org/wiki/Horner%27s_method) for the indeterminate `α`, with
+the ten base field elements as coefficients, `st0` the coefficient of the highest power of `α`. The
+instruction differs from
+[`x_absorb_horner3`](#x_absorb_horner3) only in how it reads the ten words: as ten base field
+coefficients instead of three extension field coefficients and one word that is not a coefficient.
+
+Crashes Triton VM if the Sponge state is not [initialized](#sponge_init) or if fewer than ten
+elements of secret input remain.
+
+The elements `k` through `t` are the ten elements of secret input, `k` the first.
+
+| old stack                     | new stack                       |
+|:------------------------------|:--------------------------------|
+| `_ [α] [acc] jihgfedcba`      | `_ [α] [acc'] tsrqponmlk`       |

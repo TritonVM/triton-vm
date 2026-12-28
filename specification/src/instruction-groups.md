@@ -29,9 +29,9 @@ The following table lists and briefly explains all instruction groups.
 
 The following instruction groups conceptually fit the category of 'instruction groups' but are not used or enforced through AIR constraints.
 
-| group name | description                                                                                                                                                        |
-|:-----------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `no_hash`  | The hash coprocessor is not accessed. The constraints are implied by the evaluation argument with the Hash Table which takes the current instruction into account. |
+| group name | description                                                                                                                                                                     |
+|:-----------|:--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `no_hash`  | The hash coprocessor is not accessed. The constraints are implied by the arguments with the Hash Table, whose updates in the Processor Table depend on the current instruction. |
 
 A summary of all instructions and which groups they are part of is given in the following table.
 
@@ -86,6 +86,8 @@ A summary of all instructions and which groups they are part of is given in the 
 | `xb_dot_step`       |                 |                              |    x    |          |                   |    x     |          |                 |                           |           x            |                5                |                 |                    |                   |              x              |
 | `b_horner3`         |                 |                              |    x    |          |                   |    x     |          |                 |                           |           x            |                4                |                 |                    |                   |                             |
 | `x_horner3`         |                 |                              |    x    |          |                   |    x     |          |                 |                           |           x            |                                 |                 |                    |                   |                             |
+| `x_absorb_horner3`  |                 |                              |    x    |          |                   |    x     |          |                 |                           |           x            |                                 |                 |                    |                   |                             |
+| `b_absorb_horner10` |                 |                              |    x    |          |                   |    x     |          |                 |                           |           x            |                                 |                 |                    |                   |                             |
 
 ## Indicator Polynomials `ind_i(hv3, hv2, hv1, hv0)`
 
