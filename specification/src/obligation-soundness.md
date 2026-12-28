@@ -70,7 +70,12 @@ a sketch: the claim counts as part of the prover's first message, and the
 extractor of the compiled proof reads the row at every position whose leaf it
 finds among the prover's queries to the hash function below the root, together
 with the row hashed there, and sets the other rows to 0. A prover that opens one
-of those other positions inverts the hash function.
+of those other positions inverts the hash function. A root that is a constant of the
+program, and not chosen by the prover, is the root of a tree whose leaves are
+fixed with the program; the prover can copy its authentication paths without
+querying the hash function. For such a root, the extractor sets every row to
+the row that the tree hashes at that position. A prover that opens another row
+at a position finds a collision of the hash function.
 
 Words $w_0, \ldots, w_{c-1}$ on $L$ are *jointly $\delta'$-close* to
 $\mathsf{RS}[L, d']$ if there is a set of at least $(1 - \delta') \vert L \vert$
