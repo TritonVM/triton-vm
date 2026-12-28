@@ -326,8 +326,8 @@ h
 <path layer="bg" fill="white">
 72 172 m
 72 60 l
-272 60 l
-272 172 l
+320 60 l
+320 172 l
 h
 </path>
 <path layer="eval_args" stroke="darkred" pen="heavier" cap="1" join="1" arrow="farc/small" rarrow="farc/small">
@@ -338,6 +338,14 @@ h
 166.558 126.163 m
 154.558 118.163 l
 </path>
+<path layer="eval_args" stroke="darkred" pen="heavier" cap="1" join="1" arrow="arc/small">
+216 130 m
+286 130 l
+290 130
+290 134 c
+290 154 l
+</path>
+<text layer="table_names" transformations="translations" pos="290 160" stroke="darkgray" type="label" width="46" height="6.9" depth="1.93" halign="center" valign="baseline">obligations</text>
 <text layer="table_names" matrix="1 0 0 1 -32 -64" transformations="translations" pos="272 224" stroke="darkgray" type="label" width="27.618" height="5.756" depth="1.93" halign="center" valign="baseline">output</text>
 <text matrix="1 0 0 1 64 -32" transformations="translations" pos="128 192" stroke="darkgray" type="label" width="21.42" height="6.538" depth="1.93" halign="center" valign="baseline">input</text>
 <text matrix="1 0 0 1 64 -16" transformations="translations" pos="128 96" stroke="black" type="label" width="21.793" height="6.919" depth="0" halign="center" valign="baseline">RAM</text>
