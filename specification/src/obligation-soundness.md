@@ -70,14 +70,20 @@ a sketch: the claim counts as part of the prover's first message, and the
 extractor of the compiled proof reads the row at every position whose leaf it
 finds among the prover's queries to the hash function below the root, together
 with the row hashed there, and sets the other rows to 0. A prover that opens one
-of those other positions inverts the hash function. A root that is a constant of the
-program is different when the rows of its tree are computable from the
-program, as those of the fixed tuple of a PLONK proof are: the prover can copy
-the tree's authentication paths without querying the hash function. For such a
-root, the extractor computes the tree from the program, which is part of the
-claim, and sets every row to the row that the tree hashes at that position. The
-$\vert L \vert$ leaf hashes and $\vert L \vert - 1$ node hashes of the tree
-count among the hash evaluations of the collision term. A prover that opens
+of those other positions inverts the hash function. This extractor fails for a root
+that is a constant of the program and whose rows are *computable from the
+program*: the program fixes, as constants, every input of a deterministic
+computation of the rows, as it fixes the key pair, sizes and parameters of a
+PLONK proof whose fixed tuple it commits to. The prover can copy such a
+tree's authentication paths without querying the hash function. For such a
+root, the extractor computes the rows from the program, which is part of the
+claim, and sets every row to the row that the tree hashes at that position.
+The $2 \vert L \vert - 1$ hash evaluations of the tree count in $Q$ of the
+collision term of section
+[From IOP to Non-Interactive Proof](soundness.md#from-iop-to-non-interactive-proof),
+so $Q$ there is the prover's evaluations plus those of the trees of constant
+roots: for one tree on $\vert L \vert \leqslant 2^{28}$ points and
+$Q \leqslant 2^{64}$, the term stays below $2^{-190}$. A prover that opens
 another row at a position then finds a collision of the hash function.
 
 Words $w_0, \ldots, w_{c-1}$ on $L$ are *jointly $\delta'$-close* to
