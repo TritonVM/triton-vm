@@ -1848,7 +1848,9 @@ pub(crate) mod tests {
                 construct_test_program_for_instruction(test_instruction);
             let public_input = PublicInput::from(bfe_array![0]);
             let mock_digests = [Digest::default()];
-            let non_determinism = NonDeterminism::from(bfe_array![0]).with_digests(mock_digests);
+            // enough secret input for the instructions that read the most of it
+            let secret_input = bfe_array![0; tip5::RATE];
+            let non_determinism = NonDeterminism::from(secret_input).with_digests(mock_digests);
 
             let mut vm_state = VMState::new(program, public_input, non_determinism);
             let_assert!(Ok(()) = vm_state.run());

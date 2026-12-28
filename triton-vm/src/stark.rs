@@ -5102,6 +5102,14 @@ pub(crate) mod tests {
             hash                    // _ [stuff; 5]
             pop 5                   // _
 
+            // absorbing secret input into the Sponge and a Horner accumulator
+            push 0 push 0 push 0    // _ [α; 3]
+            push 0 push 0 push 0    // _ [α; 3] [acc; 3]
+            divine 5 divine 5       // _ [α; 3] [acc; 3] [stuff; 10]
+            x_absorb_horner3        // _ [α; 3] [acc'; 3] [stuff'; 10]
+            b_absorb_horner10       // _ [α; 3] [acc''; 3] [stuff''; 10]
+            pop 5 pop 5 pop 5 pop 1 // _
+
             // RAM
             push 300                // _ address
             read_mem 5              // _ [stuff; 5] address
@@ -5147,7 +5155,12 @@ pub(crate) mod tests {
 
         let public_input = tree_node_5.values().to_vec();
 
-        let secret_input = [tree_node_1.reversed().values().to_vec(), bfe_vec![1337; 10]].concat();
+        let secret_input = [
+            tree_node_1.reversed().values().to_vec(),
+            bfe_vec![1337; 10],
+            bfe_vec![7; 3 * tip5::RATE],
+        ]
+        .concat();
         let mut ram = (0..)
             .zip(42..)
             .take(1_000)
