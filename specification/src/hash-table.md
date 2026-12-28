@@ -84,6 +84,7 @@ It takes value
 - Current instruction `CI`, holding the instruction the processor is currently executing.
 This column is only relevant for mode `sponge`.
 - Round number indicator `round_no`, which can be one of $\{0, \dots, 5\}$.
+    Section [Processor Table and Hash Table](table-linking.md#processor-table-and-hash-table) derives this range from initial constraint 2, transition constraints 1 to 3, and consistency constraint 4.
     The Tip5 permutation has 5 rounds, indexed $\{0, \dots, 4\}$.
     The round number 5 indicates that the Tip5 permutation has been applied in full.
 - 16 columns `state_i_highest_lkin`, `state_i_mid_high_lkin`, `state_i_mid_low_lkin`, `state_i_lowest_lkin` for the to-be-looked-up value of `state_0` through `state_3`, each of which holds one 16-bit wide limb.
