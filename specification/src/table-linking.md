@@ -158,8 +158,6 @@ Transition constraint 3 is needed for this result.
 Without it, a row with `Mode` `sponge`, `CI` `sponge_init`, `round_no` 0, and `HashInputCompression` $s(a)$ could precede a row with `Mode` `hash` and `round_no` 5.
 No other constraint would forbid this pair of rows, and the second row would accumulate the pair $(a, D_0)$ for every $a$, where $D_0$ is a digest independent of $a$ that the prover chooses: the state of the `sponge_init` row is zero, but transition constraint 17 does not apply to rows whose `CI` is `sponge_init`, so the Cascade lookup does not cover the `lkout` limbs of that row, from which the round's S-box values come.
 Transition constraint 3 also confines `round_no` after a row with `CI` `sponge_init`: it gives the next row `round_no` 0, which the range of `round_no` shown above uses.
-Without it, a row with `Mode` `sponge` and `CI` `sponge_init` could precede a row with `Mode` `sponge` and `round_no` 6.
-For this pair of rows, the first term of transition constraint 15 vanishes because $\texttt{Mode'} - 2 = 0$, and the other two add up to $((6 - 5) + (2 - 3)) \cdot (\Lambda' - \Lambda) = 0$, so the server's running sum $\Lambda'$ in the second row is not constrained.
 
 #### The Lookup Argument
 

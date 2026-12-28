@@ -78,15 +78,17 @@ program, such as a recursive verifier, which a consumer of the claim knows and
 whose digest it compares with the claim's. Then the extractor is given that
 program. A constant root of the program is *computable from the program* if
 the program fixes, as constants, every input of a deterministic computation of
-the rows of its tree, as it fixes the key pair, sizes and parameters of a
+the rows of a tree whose Merkle root is that constant, as it fixes the key pair, sizes and parameters of a
 PLONK proof whose fixed tuple it commits to. For such a root, the extractor
 computes the rows from the program and sets every row to the row that the tree
 hashes at that position. The $2 \vert L \vert - 1$ hash evaluations of each
-such tree count in $Q$ of the collision term of section
+such tree count in $Q$ of the bound of section
 [From IOP to Non-Interactive Proof](soundness.md#from-iop-to-non-interactive-proof),
-so $Q$ there is the prover's evaluations plus those of these trees: for at most
-$2^{8}$ trees on $\vert L \vert \leqslant 2^{28}$ points each and
-$Q \leqslant 2^{64}$, the term stays below $2^{-190}$. A prover that opens
+in both of its terms: $Q$ there is the prover's evaluations plus those of these
+trees. For at most $2^{8}$ trees on $\vert L \vert \leqslant 2^{28}$ points
+each, the trees add fewer than $2^{37}$ evaluations, which changes the bound by
+less than $2^{-25}$ bits for a prover that makes $2^{64}$, the example of that
+section. A prover that opens
 another row at a position then finds a collision of the hash function. For a
 constant root whose rows are not computable from the program, this chapter
 gives no extractor, and its theorems do not cover obligations with such a
