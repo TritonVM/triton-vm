@@ -156,7 +156,7 @@ So row $j$ accumulates the pair of $a$ and its Tip5 digest.
 
 Transition constraint 3 is needed for this result.
 Without it, a row with `Mode` `sponge`, `CI` `sponge_init`, `round_no` 0, and `HashInputCompression` $s(a)$ could precede a row with `Mode` `hash` and `round_no` 5.
-No other constraint would forbid this pair of rows, and the second row would accumulate the pair $(a, D_0)$ for every $a$, where $D_0$ is a digest the prover chooses independently of $a$.
+No other constraint would forbid this pair of rows, and the second row would accumulate the pair $(a, D_0)$ for every $a$, where $D_0$ is one fixed digest, independent of $a$: the state of the `sponge_init` row is zero by consistency constraint 6 and the Sponge evaluation argument, and its round constants are those of round 0 by consistency constraint 9.
 
 #### The Lookup Argument
 
