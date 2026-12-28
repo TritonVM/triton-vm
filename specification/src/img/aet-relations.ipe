@@ -330,17 +330,13 @@ h
 272 172 l
 h
 </path>
-<path layer="eval_args" stroke="darkred" pen="1.6" cap="1" join="1">
-158.864 117.909 m
-164.993 121.995 l
+<path layer="eval_args" stroke="darkred" pen="heavier" cap="1" join="1" arrow="farc/small" rarrow="farc/small">
+169.442 121.837 m
+157.442 113.837 l
 </path>
-<path stroke="darkred" pen="heavier" cap="1" join="1" arrow="farc/small" rarrow="farc/small">
-168 124 m
-156 116 l
-</path>
-<path stroke="white" cap="1" join="1">
-158.864 117.909 m
-164.993 121.995 l
+<path layer="lookup_args" stroke="darkmagenta" pen="heavier" cap="1" join="1" arrow="fpointed/small" rarrow="fpointed/small">
+166.558 126.163 m
+154.558 118.163 l
 </path>
 <text layer="table_names" matrix="1 0 0 1 -32 -64" transformations="translations" pos="272 224" stroke="darkgray" type="label" width="27.618" height="5.756" depth="1.93" halign="center" valign="baseline">output</text>
 <text matrix="1 0 0 1 64 -32" transformations="translations" pos="128 192" stroke="darkgray" type="label" width="21.42" height="6.538" depth="1.93" halign="center" valign="baseline">input</text>
