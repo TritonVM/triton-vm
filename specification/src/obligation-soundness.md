@@ -87,10 +87,10 @@ hashes at that position. The $2 \vert L \vert - 1$ hash evaluations of each
 such tree count in $Q$ of the bound of section
 [From IOP to Non-Interactive Proof](soundness.md#from-iop-to-non-interactive-proof),
 in both of its terms: $Q$ there is the prover's evaluations plus those of these
-trees. For at most $2^{8}$ trees on $\vert L \vert \leqslant 2^{28}$ points
-each, the trees add fewer than $2^{37}$ evaluations, which changes the bound by
-less than $2^{-25}$ bits for a prover that makes $2^{64}$, the example of that
-section. A prover that opens
+trees. For example, $2^{16}$ trees on at most $2^{31}$ points each, the bounds
+`MAX_NUM_OBLIGATIONS` and `MAX_LOG2_DOMAIN_LENGTH`, add fewer than $2^{48}$
+evaluations, which changes the bound by less than $2^{-14}$ bits for a prover
+that makes $2^{64}$, the example of that section. A prover that opens
 another row at a position then finds a collision of the hash function. For a
 constant root whose rows are not computable from the program, this chapter
 gives no extractor, and its theorems do not cover obligations with such a

@@ -81,7 +81,7 @@ where:
    of the main and the auxiliary table, the batch randomizer included, a weight $\mu^{\theta}$, with an exponent
    $\theta$ of its own (the chapter numbers the columns of each table from 0), and two DEEP quotients, one per out-of-domain point, which it multiplies by $\gamma^j$ for
    $j \in \{0, 1\}$. The weight $w_i$, for $i \leqslant \mathsf{w}$, of the equation above is the weight
-   $\mu^{\theta}$ of column $i$ in this numbering, the factor $\gamma^0 = 1$ of its first quotient; for
+   $\mu^{\theta}$ of column $i$ of this page's numbering, whose $\theta$ is the exponent of that column in the chapter, the factor $\gamma^0 = 1$ of its first quotient; for
    $i = \mathsf{w}$, the batch randomizer, $\theta = \mathsf{n}_\mathsf{aux} - 1$. These weights are powers of $\mu$, so each is zero only if $\mu = 0$,
    which happens with probability $1/\vert{}\mathbb{E}\vert{}$. The argument below assumes $w_\mathsf{w} \neq 0$
    and establishes witness-independence for every transcript in which it holds; it is not part of the
