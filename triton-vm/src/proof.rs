@@ -31,7 +31,7 @@ use crate::proof_stream::ProofStream;
 ///
 /// This version is separate from the crate's semantic version to allow software
 /// upgrades with no semantic changes to both, the ISA and the proof system.
-pub const CURRENT_VERSION: u32 = 10;
+pub const CURRENT_VERSION: u32 = 11;
 
 /// Contains the necessary cryptographic information to verify a computation.
 /// Should be used together with a [`Claim`].
@@ -229,11 +229,11 @@ mod tests {
 
         insta::assert_snapshot!(
             Tip5::hash(&proof),
-            @"11690721141838154190,\
-            13258798749726976819,\
-            03502235319383323581,\
-            06650664942770518560,\
-            10120191556999004560",
+            @"03285367651216211497,\
+            14642988468426375835,\
+            00360115399927982898,\
+            07364043531729783142,\
+            16351281795428600917",
         );
     }
 }
