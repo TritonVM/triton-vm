@@ -206,8 +206,9 @@ the same two words for the two sides. Each of these columns is an
 $\boldsymbol{\chi}$ into one running value. A final constraint requires the two
 running values in the last rows to be equal. A few arguments compare one
 table's running value with a value the verifier computes from the claim, or
-check an identity within one table. Two auxiliary columns are not
-accumulators: the batch randomizer, and the hash table's
+check an identity within one table. The auxiliary columns that are not
+accumulators are the batch randomizer, the auxiliary columns of the
+degree-lowering table, and the hash table's
 `HashInputCompression`, which carries a compressed input through the rows of a
 Tip5 permutation for the
 [hash lookup](table-linking.md#processor-table-and-hash-table).

@@ -71,11 +71,14 @@ extractor of the compiled proof reads the row at every position whose leaf it
 finds among the prover's queries to the hash function below the root, together
 with the row hashed there, and sets the other rows to 0. A prover that opens one
 of those other positions inverts the hash function. A root that is a constant of the
-program, and not chosen by the prover, is the root of a tree whose leaves are
-fixed with the program; the prover can copy its authentication paths without
-querying the hash function. For such a root, the extractor sets every row to
-the row that the tree hashes at that position. A prover that opens another row
-at a position finds a collision of the hash function.
+program is different when the rows of its tree are computable from the
+program, as those of the fixed tuple of a PLONK proof are: the prover can copy
+the tree's authentication paths without querying the hash function. For such a
+root, the extractor computes the tree from the program, which is part of the
+claim, and sets every row to the row that the tree hashes at that position. The
+$\vert L \vert$ leaf hashes and $\vert L \vert - 1$ node hashes of the tree
+count among the hash evaluations of the collision term. A prover that opens
+another row at a position then finds a collision of the hash function.
 
 Words $w_0, \ldots, w_{c-1}$ on $L$ are *jointly $\delta'$-close* to
 $\mathsf{RS}[L, d']$ if there is a set of at least $(1 - \delta') \vert L \vert$
