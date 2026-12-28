@@ -468,12 +468,15 @@ The error depends on the obligations. The terms that grow with the degree
 correction are $(d_y - d_j + m_j) \varepsilon_\mathsf{fw}$ for a direct
 obligation and $(d_y - B_j + t + \mathsf{s}) \varepsilon_\mathsf{fw}$ for an
 obligation round. For comparison, round 4 contributes
-$\varepsilon_{\mu\nu\gamma} = (\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} + 6) \varepsilon_\mathsf{fw}$,
-by the chapter on Soundness, with its 4 quotient segments. A direct obligation
+$\varepsilon_{\mu\nu\gamma} = (\mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} + 6) \varepsilon_\mathsf{fw} = 492 \, \varepsilon_\mathsf{fw}$,
+by section [Round 4](soundness.md#round-4-deep-batching) of the chapter on
+Soundness, with its 4 quotient segments and the numbers
+$\mathsf{P}_\mathsf{aux}$ and $\mathsf{L}_\mathsf{main}$ of its section
+[Merkle Leaves](soundness.md#merkle-leaves). A direct obligation
 with $d - m = d_y$ needs no correction, and an obligation round with
 $B = d_y$ needs $t + \mathsf{s}$ terms. An obligation of lower degree adds
 $d_y - B$ terms, up to $d_y$, which is about
-$d_y / (\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} + 6)$ times
+$d_y / (\mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} + 6)$ times
 $\varepsilon_{\mu\nu\gamma}$. The width adds
 $\mathrm{err}^\star(B, \rho_j, \delta_j, c_j)$, which is $c_j - 1$ times the
 false witness probability of the code of the obligation.

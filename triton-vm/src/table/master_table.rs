@@ -153,12 +153,6 @@ use crate::table::auxiliary_table::all_degrees_with_origin;
 use crate::table::degree_lowering::DegreeLoweringTable;
 use crate::table::processor::ClkJumpDiffs;
 
-/// Helper trait to turn a slice of either [`BFieldElement`]s or
-/// [`XFieldElement`]s into a slice of [`BFieldElement`]s.
-///
-/// In particular, this is helpful when writing code that is generic over the
-/// two fields but should also perform well, i.e., where calling
-/// [`BFieldCodec::encode`] (which performs allocations) is not a good idea.
 /// The layout of the Merkle leaf of a row of the auxiliary table, for the
 /// instruction `x_absorb_horner3`: for each word that the leaf hashes,
 /// the index of the row's word it is, or `None` for a zero. A row's words are
@@ -211,6 +205,12 @@ pub fn merkle_leaf(row_words: &[BFieldElement]) -> Digest {
     Tip5::hash_varlen(&merkle_leaf_words(row_words))
 }
 
+/// Helper trait to turn a slice of either [`BFieldElement`]s or
+/// [`XFieldElement`]s into a slice of [`BFieldElement`]s.
+///
+/// In particular, this is helpful when writing code that is generic over the
+/// two fields but should also perform well, i.e., where calling
+/// [`BFieldCodec::encode`] (which performs allocations) is not a good idea.
 pub(crate) trait BfeSlice: FiniteField {
     /// The number of base field elements of one element.
     const WORDS: usize;

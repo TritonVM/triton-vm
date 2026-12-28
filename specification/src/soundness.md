@@ -225,7 +225,12 @@ polynomial whose coefficients are the entries. Lookup arguments use sums of
 fractions: the client adds $1/(x - a_i)$ for every entry it looks up, and the
 server adds $m/(x - b)$ for every entry $b$ it stores, where the *multiplicity*
 $m$ is the number of times the client looks $b$ up. The principle is the same:
-equal multisets give equal sums. When an entry spans several columns, further
+equal multisets give equal sums. The lookup of the Processor Table in the Hash
+Table needs neither this count nor a server free of duplicates: its
+multiplicities are not constrained, and its server may hold a pair more than
+once, as section
+[Soundness of the Hash Lookup](table-linking.md#soundness-of-the-hash-lookup)
+shows. When an entry spans several columns, further
 challenges first compress it into a single element, so in general the running
 values depend on several challenges.
 
@@ -248,7 +253,11 @@ The page relies on the following two properties.
   possibility: if an auxiliary table satisfies all AIR constraints, then every
   accumulator column holds the running value computed honestly from the main
   table. The same holds for `HashInputCompression` in every row that an
-  accumulator reads. There is one exception. To avoid division, the constraint that adds
+  accumulator reads, the last row of a permutation in mode `hash`: its honest
+  value there is the compression $s(a)$ of the permutation's input $a$,
+  `state_0` through `state_9` of the permutation's first row, as section
+  [Processor Table and Hash Table](table-linking.md#processor-table-and-hash-table)
+  defines it. There is one exception. To avoid division, the constraint that adds
   $m/(x - e)$ for a row's entry $e$ and multiplicity $m$ (on the client side,
   $m = 1$) is multiplied by $x - e$. If the
   challenge happens to equal the entry, $x = e$, the constraint for that row
@@ -993,11 +1002,18 @@ $\mathsf{P}_\mathsf{aux} \geqslant \mathsf{n}_\mathsf{aux}$ and
 $\mathsf{L}_\mathsf{main} > \mathsf{n}_\mathsf{main}$. So every trace column
 has its own power of $\mu$.
 
-These exponents follow the Merkle leaves. For an opened row with value $v_i$ in
-trace column $i$, section [Merkle Leaves](#merkle-leaves) shows that Horner's
-rule in $\mu$ over the words of the row's two leaves computes
-$\sum_i \mu^{\theta(i)} v_i$. So a verifier program can compute the batched
-value of an opened row while it hashes the row's leaves.
+These exponents follow the Merkle leaves, which section
+[Merkle Leaves](#merkle-leaves) defines, together with the packed elements of
+an auxiliary leaf. Let $v_i$ be the value of an opened row in trace column $i$,
+and let $\mu \neq 0$. Start an accumulator $A$ at
+$-\mu^{-(\mathsf{n}_\mathsf{main} + 1)}$. Replace $A$ by $\mu A + w$ for each
+of the $\mathsf{L}_\mathsf{main}$ words $w$ of the row's main leaf, in order.
+Then replace $A$ by $\mu A + e$ for each of the $\mathsf{P}_\mathsf{aux}$
+packed elements $e \in \mathbb{E}$ of its auxiliary leaf, in order, one step
+per 3 words, skipping the tenth word of every group of 10. That section shows
+that the result is $\sum_i \mu^{\theta(i)} v_i$. So a verifier
+program can compute the batched value of an opened row while it hashes the
+row's leaves.
 
 The batching is nested: the effective weight of $e_{j,i}$ is a product,
 $\gamma^j \mu^{\theta(i)}$ or $\gamma^j \nu^i$, and the same $\mu^{\theta(i)}$
@@ -1017,8 +1033,8 @@ $\mathsf{n}_\mathsf{main}$ and $\mathsf{n}_\mathsf{aux}$ for the number of
 columns of the main and of the auxiliary table, so that $i$ runs over
 $\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux}$ trace columns in the
 first and over the $k + 1$ randomized segments in the second. The first curve
-then has degree $\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} - 1$ in
-$\mu$ and the second degree $k$ in $\nu$. Likewise,
+then has degree $\mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} - 1$ in
+$\mu$, the largest exponent $\theta(i)$, and the second degree $k$ in $\nu$. Likewise,
 $y = \sum_j \gamma^j Y_j$ is a parametrized curve of degree
 $\mathsf{n}_\mathsf{deep} - 1 = 3$ in $\gamma$ over the code
 $\mathsf{RS}_{\rho\vert D\vert - 1}$ itself, where
@@ -1035,7 +1051,7 @@ every fixed value of the other two, so it also holds for random ones.
    $\vert \mathcal{A} \vert \geqslant (1 - \delta) \vert D \vert$, then every $Y_j$
    agrees with the code on $\mathcal{A}$.
 2. Except with probability
-   $(\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} - 1) \varepsilon_\mathsf{fw}$
+   $(\mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} - 1) \varepsilon_\mathsf{fw}$
    over $\mu$: every $\mathbf{e}_i$ then agrees with that code on $\mathcal{A}$.
 3. Except with probability $k \, \varepsilon_\mathsf{fw}$ over $\nu$: every
    $\mathbf{e}'_i$ then agrees with that code on $\mathcal{A}$.
@@ -1075,7 +1091,7 @@ transition happens only inside one of the three events, and a union bound gives
 $$ \varepsilon_{\mu\nu\gamma} := \left( 3 + \mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} - 1 + k \right) \varepsilon_\mathsf{fw} . $$
 
 The curve in $\mu$ has degree $\mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} - 1$,
-the largest exponent $\theta(i)$, and not $\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} - 1$:
+and not $\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} - 1$:
 the exponents from $\mathsf{n}_\mathsf{aux}$ to
 $\mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} - \mathsf{n}_\mathsf{main} - 1$
 belong to no column, and the curve has the zero word there. With the values
@@ -1258,9 +1274,12 @@ are oracles of the transcript. It proceeds as follows.
 4. Check whether $(T_i)_i$ encodes a valid execution. If so, read the witness
    off its evaluations on $H$:
    - the program, from the program table;
-   - the secret input, from the processor rows executing `divine` and from the
-     digests consumed by `merkle_step` and `merkle_step_mem`
-     ([instructions](instructions.md));
+   - the secret input, from the processor rows executing `divine`, from the
+     sibling digests that `merkle_step` reads, and from the ten words that each
+     `x_absorb_horner3` and each `b_absorb_horner10` reads, which are `st0`
+     through `st9` of the next row, `st0` the first
+     ([instructions](instructions.md)); `merkle_step_mem` reads its sibling
+     digest from RAM, not from the secret input;
    - the initial RAM, from the first access to each address in the RAM table.
 
 Every list member of the main table appears this way, except with probability
@@ -1366,18 +1385,28 @@ its 3 coefficients. The arrangement splits the packed elements into groups of
 It has $10 \mathsf{P}_\mathsf{aux} / 3 - 1$ words, so the hash's padding word 1
 completes the last group to 10 words.
 
-In both leaves, the number and the positions of the hashed words depend only on
-the number of columns. Every value of the row, or for the auxiliary table every
-coefficient, is at exactly one position. So the hashed words determine the
-row, and two different rows with the same leaf are a collision of Tip5. The
-leaves therefore bind the rows as the compilation with Merkle trees of this
-section requires. The [obligations](obligation-soundness.md#obligations) of a claim
+Leaf $r$ of the Merkle tree of the quotient table is the same hash,
+`Tip5::hash_varlen`, of the $3(k + 1)$ coefficients of row $r$: the values of
+the $k + 1$ randomized segments in order, each given by its 3 coefficients, the
+coefficient of $x^0$ first.
+
+In all three leaves, the number and the positions of the hashed words depend
+only on the number of columns. Every value of the row, or for the auxiliary and
+the quotient table every coefficient, is at exactly one position. So the hashed
+words determine the row, and two different rows with the same leaf are a
+collision of Tip5. This is what the compilation with Merkle trees of section
+[From IOP to Non-Interactive Proof](#from-iop-to-non-interactive-proof)
+requires of a leaf: there, Tip5 is modeled as a random oracle, and the term
+$3 (Q^2 + 1) / \vert \mathbb{F} \vert^5$ of the bound, which that section
+calls the collision term, covers collisions among the prover's $Q$ hash
+evaluations. The [obligations](obligation-soundness.md#obligations) of a claim
 arrange their rows as the auxiliary table does, for their own number of
 columns.
 
-The arrangement serves the batching weights of
-[Round 4](#round-4-deep-batching), where $\mu \in \mathbb{E}$; assume
-$\mu \neq 0$. Start an accumulator at
+The arrangement serves the batching weights $\mu^{\theta(i)}$ of
+[Round 4](#round-4-deep-batching), where $\mu \in \mathbb{E}$. These weights
+are defined for every $\mu$. The following computation of the batched value
+of a row from its leaves needs $\mu \neq 0$, because of its start value. Start an accumulator at
 $-\mu^{-(\mathsf{n}_\mathsf{main} + 1)}$. For every word $w$ of the main leaf, in
 order, replace the accumulator $A$ by $\mu A + w$. After the
 $\mathsf{L}_\mathsf{main}$ words, the start value contributes
@@ -1387,7 +1416,8 @@ $\mu^{\mathsf{L}_\mathsf{main} - \mathsf{n}_\mathsf{main} - 1}$. The value $v$ o
 main column $j$ contributes $\mu^{\mathsf{L}_\mathsf{main} - 1 - j} v$.
 
 Continue with the auxiliary leaf, now over its $\mathsf{P}_\mathsf{aux}$ packed
-elements in order, replacing $A$ by $\mu A$ plus the packed element. This skips the tenth word
+elements in order, replacing $A$ by $\mu A + e$ for each packed element $e$,
+read from its 3 words with the first as the coefficient of $x^0$. This skips the tenth word
 of every group of 10: a zero word, or, in the last group, the padding word 1.
 These steps multiply the accumulator by $\mu^{\mathsf{P}_\mathsf{aux}}$, and the
 value $u$ of auxiliary column $j$ contributes $\mu^j u$. With $v_i$ the row's
@@ -1396,6 +1426,15 @@ exponents $\theta(i)$ of Round 4. The instructions
 [`b_absorb_horner10`](instructions.md#b_absorb_horner10) and
 [`x_absorb_horner3`](instructions.md#x_absorb_horner3) perform these steps while
 they absorb the leaf's words into the Sponge.
+
+The Rust verifier, `Verifier::verify`, does not use this computation: it
+multiplies each value by its weight from `batching_weights` in
+`triton-vm/src/stark.rs`, which needs no inverse. A verifier that does use it
+cannot compute the start value if $\mu = 0$, and then fails on every proof.
+This happens with probability $1 / \vert \mathbb{E} \vert$,
+and it is an error of completeness, not of soundness: the honest prover's proof
+is rejected. The chapter on [Completeness](completeness.md) bounds the failures
+of the Rust prover and verifier only, so it does not count this event.
 
 ## Concrete Numbers
 
@@ -1547,7 +1586,7 @@ This section lists every check that the Rust verifier, `Verifier::verify` in `tr
 | Each item is of the kind the protocol expects next. Rows and segment values are fixed-size arrays, so this also fixes their widths. | `ProofStreamError::UnexpectedItem`, also wrapped in `LdtVerificationError` | `ProofItem::try_into_*` | every round, as above |
 | No item is missing. | `ProofStreamError::EmptyQueue`, also wrapped in `LdtVerificationError` | `ProofStream::dequeue` | every round, as above |
 | $8 \leqslant \log_2 N \leqslant 28$ | `Log2PaddedHeightTooLarge`, `Log2PaddedHeightTooSmall` | `Verifier::verify` | [the note on $N$](#the-interactive-oracle-proof); [Query Round](#query-round), where $\vert D \vert \leqslant 2^{31}$ makes the indices uniform; [Concrete Numbers](#concrete-numbers) |
-| The quotient equation holds. The claim enters it through `Challenges::new`, which computes the terminals of the program digest, the public input, the public output, and the obligation stream. | `OutOfDomainQuotientValueMismatch` | `Verifier::verify` | [Round 3](#round-3-out-of-domain-point); the [conditions](#conditions) after round 4 |
+| The quotient equation holds. The claim enters it through `Challenges::new`, which computes the terminals of the program digest, the public input, the public output, and the obligation stream. The same function computes the public terminal of the Lookup Table from Tip5's lookup table, which does not depend on the claim. | `OutOfDomainQuotientValueMismatch` | `Verifier::verify` | [Round 3](#round-3-out-of-domain-point); the [conditions](#conditions) after round 4 |
 | The last FRI codeword has $\vert D_R \vert$ entries. | `LdtVerificationError::LastCodewordMismatch` | `initialize` | [Final Round](#final-round) |
 | Each FRI opening reveals $t$ values. | `LdtVerificationError::IncorrectNumberOfRevealedLeaves` | `assert_enough_leaves_were_received` | [Query Round](#query-round): $t$ queries |
 | The opened values $f_0(x)$ and $f_0(-x)$ are in the tree of $f_0$. | `LdtVerificationError::BadMerkleAuthenticationPath` | `authenticate_partial_codeword_a_for_first_round`, `authenticate_partial_codeword_b_for_round` | [Query Round](#query-round); [From IOP to Non-Interactive Proof](#from-iop-to-non-interactive-proof) |
@@ -1557,7 +1596,7 @@ This section lists every check that the Rust verifier, `Verifier::verify` in `tr
 | The last polynomial has degree less than $\vert D_R \vert / 4$. | `LdtVerificationError::LastRoundPolynomialHasTooHighDegree` | `assert_last_round_codeword_corresponds_to_low_degree_polynomial` | [Final Round](#final-round) |
 | The last polynomial and the interpolant of the last codeword agree at a random point. | `LdtVerificationError::LastRoundPolynomialEvaluationMismatch` | `assert_last_round_codeword_corresponds_to_low_degree_polynomial` | [Final Round](#final-round): $\varepsilon_\mathsf{last}$ |
 | $t$ rows of the main table, $t$ rows of the auxiliary table, and $t$ rows of the quotient table are opened. | `IncorrectNumberOfMainTableRows`, `IncorrectNumberOfAuxTableRows`, `IncorrectNumberOfQuotientSegmentElements` | `Verifier::verify` | [FRI](#fri): $y$ is checked at every queried position |
-| The opened rows are in the trees of the main, auxiliary, and quotient tables. | `MainCodewordAuthenticationFailure`, `AuxiliaryCodewordAuthenticationFailure`, `QuotientCodewordAuthenticationFailure` | `Verifier::verify`, through `MerkleTreeInclusionProof::verify` | rounds 1 to 3, whose oracles these trees commit to; [From IOP to Non-Interactive Proof](#from-iop-to-non-interactive-proof) |
+| The opened rows are in the trees of the main, auxiliary, and quotient tables. The leaf of a main or quotient row is `Tip5::hash_varlen` of its words, and that of an auxiliary row is `merkle_leaf` of its words (section [Merkle Leaves](#merkle-leaves)). | `MainCodewordAuthenticationFailure`, `AuxiliaryCodewordAuthenticationFailure`, `QuotientCodewordAuthenticationFailure` | `Verifier::verify`, through `MerkleTreeInclusionProof::verify` | rounds 1 to 3, whose oracles these trees commit to; [From IOP to Non-Interactive Proof](#from-iop-to-non-interactive-proof) |
 | $f_0(x) = y(x)$, where $y(x)$ is computed from the opened rows; with obligations, $y'(x)$ of the chapter on [Obligation Soundness](obligation-soundness.md) | `CombinationCodewordMismatch` | `Verifier::verify` | [FRI](#fri) |
 
 The following checks are not relied on by this page.

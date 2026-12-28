@@ -1055,7 +1055,7 @@ the stack height unchanged.
 
 ### Soundness of the Horner step
 
-This section proves (AIR1) and (AIR2) of `AUTORESEARCH.md` for `b_horner3`.
+This section proves (AIR1) and (AIR2) of section [Hypotheses on the Arithmetization](soundness.md#hypotheses-on-the-arithmetization) of the chapter on Soundness for `b_horner3`.
 
 **(AIR2).** Let a main table satisfy the constraints, with the relation of every argument holding.
 Constraint 1 is a factor of the Ram Table's permutation argument; since that relation holds, the
@@ -1117,7 +1117,7 @@ Let `c₀`, `c₁` and `c₂` be the extension field elements `(hv2, hv1, hv0)`,
 
 ### Soundness of the Horner step
 
-This section proves (AIR1) and (AIR2) of `AUTORESEARCH.md` for `x_horner3`.
+This section proves (AIR1) and (AIR2) of section [Hypotheses on the Arithmetization](soundness.md#hypotheses-on-the-arithmetization) of the chapter on Soundness for `x_horner3`.
 
 **(AIR2).** The argument is that of `b_horner3`, with nine addresses in place of three. Constraint 1
 is a factor of the Ram Table's permutation argument with nine terms, so the Ram Table contains a
@@ -1175,7 +1175,7 @@ elements of secret input, or `hv6` through `hv14`.
 
 ### Soundness of `x_absorb_horner3`
 
-This section proves (AIR1) and (AIR2) of `AUTORESEARCH.md` for `x_absorb_horner3`.
+This section proves (AIR1) and (AIR2) of section [Hypotheses on the Arithmetization](soundness.md#hypotheses-on-the-arithmetization) of the chapter on Soundness for `x_absorb_horner3`.
 
 **(AIR2).** Let a main table satisfy the constraints, with the relation of every argument holding.
 Constraints 1 and 2 give `h₀ = α²` and `h₁ = α³`. Constraint 4 then reads
@@ -1193,6 +1193,21 @@ same ten elements produces, so the Sponge state changes as for `sponge_absorb`. 
 `no_ram` and `no_io` advance the instruction pointer by one and leave the jump stack, RAM, the input
 and the output unchanged.
 
+The AIR rejects an `x_absorb_horner3` on an uninitialized Sponge, on which the VM crashes. In the
+Hash Table, the rows in mode `sponge` follow the rows in mode `program_hashing`, by Hash Table
+initial constraint 1 and transition constraints 9 to 11, and Hash Table
+transition constraint 6 makes the first of them a `sponge_init`, whose `round_no` is 0 by Hash Table
+consistency constraint 5. Hash Table transition constraint 16 accumulates into
+`RunningEvaluationSponge` only rows with `round_no` 0 whose `CI` is not `hash`, which by Hash Table
+consistency constraint 2 are rows in mode `sponge`. The Evaluation Argument preserves the order of
+its entries. So if the Processor Table sends any entry, its first entry is a `sponge_init`. An
+`x_absorb_horner3` sends one, so it comes after a `sponge_init`.
+
+The row is not followed by a padding row, so the constraints above apply to it. As for `b_horner3`,
+the padding branch of the transition constraints keeps `ci` unchanged into padding, padding rows are
+followed only by padding rows, and the terminal constraint `last_ci_is_halt` requires the last row's
+`ci` to be the opcode of `halt`, 0, not 112.
+
 **(AIR1).** The instruction adds no accumulator column. It changes the update of
 `RunningEvaluationSponge`, Processor Table transition constraint 7, in two places. The product of
 factors `ci - opcode` that selects the unchanged accumulator gains the factors `ci - 112` and
@@ -1209,9 +1224,12 @@ accumulator into and within them, as before.
 This is intended. They hold secret input, which is not part of the claim, as do the elements that
 `divine` pushes. A later `x_absorb_horner3` or `b_absorb_horner10` that absorbs them binds them to
 the Sponge state from then on. The helper variables `hv6` through `hv14` occur in no constraint of
-`x_absorb_horner3`; they are don't-care cells by the argument for `b_horner3`, and the VM writes
-zero. The helper variables `hv0` through `hv5` are fixed by constraints 1 and 2, and `st10'` through
-`st15'` by constraints 3 and 4.
+`x_absorb_horner3`. No constraint outside an instruction's own set reads them either: the Processor
+Table's constraints `running_evaluation_sponge_updates_correctly` and
+`log_derivative_hash_lookup_updates_correctly` read only `hv0` through `hv5`. So they are don't-care
+cells, and the VM writes zero. The argument for `b_horner3` does not carry over, because 112 is one
+of the opcodes that the Sponge constraint selects. The helper variables `hv0` through `hv5` are
+fixed by constraints 1 and 2, and `st10'` through `st15'` by constraints 3 and 4.
 
 ## Instruction `b_absorb_horner10`
 
@@ -1243,7 +1261,7 @@ group `keep_op_stack_height` and constraints 6 and 7 determine the stack height 
 
 ### Soundness of `b_absorb_horner10`
 
-This section proves (AIR1) and (AIR2) of `AUTORESEARCH.md` for `b_absorb_horner10`.
+This section proves (AIR1) and (AIR2) of section [Hypotheses on the Arithmetization](soundness.md#hypotheses-on-the-arithmetization) of the chapter on Soundness for `b_absorb_horner10`.
 
 **(AIR2).** Let a main table satisfy the constraints, with the relation of every argument holding.
 Constraints 1 and 2 give `h₀ = α²` and `h₁ = α³`. Constraint 3 then gives
@@ -1251,7 +1269,8 @@ Constraints 1 and 2 give `h₀ = α²` and `h₁ = α³`. Constraint 3 then give
 `a₃ = acc·α⁹ + st0·α⁸ + st1·α⁷ + … + st7·α + st8`. Constraint 7 then reads
 `acc' = acc·α¹⁰ + st0·α⁹ + st1·α⁸ + … + st8·α + st9`, the accumulator that the chapter
 [Instructions](instructions.md#b_absorb_horner10) specifies, and constraint 6 keeps `α`. The rest of
-the argument is that of `x_absorb_horner3`.
+the argument is that of `x_absorb_horner3`, including the rejection of an uninitialized Sponge and
+the absence of a padding row after the row, with the opcode 120 in place of 112.
 
 **(AIR1).** As for `x_absorb_horner3`: the change to `RunningEvaluationSponge` covers both
 instructions, and its update for `ci` = 120 is the one for `ci` = 112.

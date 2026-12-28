@@ -2844,8 +2844,11 @@ fn powers_of(x: XFieldElement, n: usize) -> Vec<XFieldElement> {
 /// [extension field element][XFieldElement].
 ///
 /// Univariate batching: one indeterminate per category, and the weights are
-/// its powers. Main and auxiliary columns form one category: main column `i`
-/// has weight `α^i`, auxiliary column `j` has weight `α^(NUM_MAIN + j)`.
+/// its powers. Main and auxiliary columns form one category, with the
+/// indeterminate α: auxiliary column `j` has weight `α^j`, and main column `j`
+/// has weight `α^(S + L - 1 - j)`, with S and L as in [`batching_weights`].
+/// The indeterminates α, β and γ are μ, ν and γ of the chapter Soundness of
+/// the specification.
 struct LinearCombinationWeights {
     /// of length [`MasterMainTable::NUM_COLUMNS`]
     main: Array1<XFieldElement>,

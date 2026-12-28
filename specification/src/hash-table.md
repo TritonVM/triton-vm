@@ -6,26 +6,30 @@ The main processor achieves this by using a hash coprocessor.
 The Hash Table is part of the arithmetization of that coprocessor, the other two parts being the [Cascade Table](cascade-table.md) and the [Lookup Table](lookup-table.md).
 In addition to accelerating these [hashing instructions](instructions.md#hashing), the Hash Table helps with [program attestation](program-attestation.md) by hashing the [program](program-table.md).
     
-Note: the Hash Table is not “aware” of instruction `sponge_absorb_mem`.
-Instead, the processor requests a “regular” `sponge_absorb` from the Hash Table, fetching the to-be-absorbed elements from RAM instead of the stack.
+Note: the Hash Table is not “aware” of the instructions `sponge_absorb_mem`, `x_absorb_horner3`, and `b_absorb_horner10`.
+Instead, for each of them, the processor requests a “regular” `sponge_absorb` from the Hash Table.
+For `sponge_absorb_mem`, it fetches the to-be-absorbed elements from RAM instead of the stack; `x_absorb_horner3` and `b_absorb_horner10` absorb `st0` through `st9`, as `sponge_absorb` does.
 
 The arithmetization for instruction `hash`, the Sponge instructions `sponge_init`, `sponge_absorb`, and `sponge_squeeze`, and for program hashing are quite similar.
 The main differences are in updates to the `state` registers between executions of the pseudo-random permutation used in Triton VM, the permutation of [Tip5](https://eprint.iacr.org/2023/107.pdf).
 A summary of the four instructions' mechanics:
 
 - Instruction `hash`
-    1. sets all the hash coprocessor's rate registers (`state_0` through `state_9`) to equal the processor's stack registers `st0` through `st9`,
-    1. sets all the hash coprocessor's capacity registers (`state_10` through `state_15`) to 1,
-    1. executes the 5 rounds of the Tip5 permutation,
-    1. pops the processor's stack registers `st0` through `st9`, and
-    1. pushes the hash coprocessor's registers `state_0` through `state_4`, so that they are the processor's `st0` through `st4` in the next row.
+    1. pops the processor's stack registers `st0` through `st9`, the input, and
+    1. pushes `state_0` through `state_4` of the last row of the Hash Table's permutation for this input, so that they are the processor's `st0` through `st4` in the next row.
+
+    The Hash Table holds one permutation for every distinct input of the instructions `hash`, `merkle_step`, and `merkle_step_mem`, not one for every execution.
+    That permutation
+    1. sets all the hash coprocessor's rate registers (`state_0` through `state_9`) to the input,
+    1. sets all the hash coprocessor's capacity registers (`state_10` through `state_15`) to 1, and
+    1. executes the 5 rounds of the Tip5 permutation.
 - Instruction `sponge_init`
     1. sets all the hash coprocessor's registers (`state_0` through `state_15`) to 0.
 - Instruction `sponge_absorb`
-    1. overwrites the hash coprocessor's rate registers (`state_0` through `state_9`) with the processor's stack registers `state_0` through `state_9`, and
+    1. overwrites the hash coprocessor's rate registers (`state_0` through `state_9`) with the processor's stack registers `st0` through `st9`, and
     1. executes the 5 rounds of the Tip5 permutation.
 - Instruction `sponge_squeeze`
-    1. overwrites the processor's stack registers `state_0` through `state_9` with the hash coprocessor's rate registers (`state_0` through `state_9`), and
+    1. overwrites the processor's stack registers `st0` through `st9` with the hash coprocessor's rate registers (`state_0` through `state_9`), and
     1. executes the 5 rounds of the Tip5 permutation.
 
 Program hashing happens in the initialization phase of Triton VM.
@@ -183,7 +187,7 @@ define `state_i_hi_limbs_minus_2_pow_32 := 2^32 - 1 - 2^16·state_i_highest_lk_i
 ## Transition Constraints
 
 1. If the `round_no` is 5, then the `round_no` in the next row is 0.
-1. If the `Mode` is not `pad` and the current instruction `CI` is not `sponge_init` and the `round_no` is not 5, then the `round_no` increments by 1.
+1. If the `Mode` in the next row is not `pad` and the current instruction `CI` is not `sponge_init` and the `round_no` is not 5, then the `round_no` increments by 1.
 1. If the current instruction `CI` is `sponge_init`, then the `round_no` in the next row is 0.
 1. If the `Mode` in the next row is `program_hashing` and the `round_no` in the next row is 0, then receive a chunk of instructions with respect to challenges 🪣 and 🪑.
 1. If the `Mode` changes from `program_hashing`, then the [Evaluation Argument](evaluation-argument.md) of `state_0` through `state_4` with respect to indeterminate 🥬 equals the public program digest challenge, 🫑.
@@ -213,7 +217,7 @@ If the `round_no` is `r`, the `state` registers adhere to the rules of applying 
 ### Transition Constraints as Polynomials
 
 1. `(round_no - 0)·(round_no - 1)·(round_no - 2)·(round_no - 3)·(round_no - 4)·(round_no' - 0)`
-1. `(Mode - 0)·(round_no - 5)·(CI - opcode(sponge_init))·(round_no' - round_no - 1)`
+1. `(Mode' - 0)·(round_no - 5)·(CI - opcode(sponge_init))·(round_no' - round_no - 1)`
 1. `(CI - opcode(hash))·(CI - opcode(sponge_absorb))·(CI - opcode(sponge_squeeze))·round_no'`
 1. `RunningEvaluationReceiveChunk' - 🪣·RunningEvaluationReceiveChunk - (🪑^10 + state_0·🪑^9 + state_1·🪑^8 + state_2·🪑^7 + state_3·🪑^6 + state_4·🪑^5 + state_5·🪑^4 + state_6·🪑^3 + state_7·🪑^2 + state_8·🪑 + state_9)`
 1. `(Mode - 0)·(Mode - 2)·(Mode - 3)·(Mode' - 1)·(🥬^5 + state_0·🥬^4 + state_1·🥬^3 + state_2·🥬^2 + state_3·🥬^1 + state_4 - 🫑)`
