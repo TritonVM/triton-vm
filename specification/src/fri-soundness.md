@@ -167,8 +167,8 @@ The protocol constants are those of section [Concrete Numbers](soundness.md#conc
 | `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -143.8 | -145.2 | -148.8 | -149.6 |
 | `eps_queries` | $\varepsilon_\mathsf{query}$ | -83.5 | -137.0 | -83.5 | -140.9 |
 | `eps_last_round` | $\varepsilon_\mathsf{last}$ | -183.0 | -183.0 | -183.0 | -183.0 |
-| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -83.53 | -136.31 | -83.53 | -140.72 |
-| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -83.53 | -135.60 | -83.53 | -139.77 |
+| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -83.53 | -136.30 | -83.53 | -140.70 |
+| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -83.53 | -135.59 | -83.53 | -139.76 |
 <!-- fri-soundness-results stop -->
 
 The last row is the knowledge error of Triton VM's IOP with the implemented verifier. Compared with the results table of the chapter on Soundness, the error is larger by less than 1 bit, in both regimes and at both trace lengths.

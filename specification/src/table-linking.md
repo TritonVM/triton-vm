@@ -20,3 +20,73 @@ For example, if $a$, $b$, and $c$ are to be incorporated into the cryptographic 
 
 In the following, all cryptographic arguments are presented using single field elements.
 Depending on the use case, this single element represents multiple, “compressed” elements.
+
+## Processor Table and Hash Table
+
+The instructions `hash`, `merkle_step`, and `merkle_step_mem` take their digests from the [Hash Table](hash-table.md) through one [Lookup Argument](lookup-argument.md).
+The argument's entries are pairs of an input and a digest of the Tip5 permutation.
+
+**The pairs.**
+The *input* $a = (a_0, \dots, a_9)$ of such an instruction is the rate part of the state that Tip5 permutes.
+For `hash`, it is `st0` through `st9` of the instruction's row.
+For `merkle_step` and `merkle_step_mem`, it is the digest in `st0` through `st4` and the sibling digest in `hv0` through `hv4` of the instruction's row, in the order that `hv5` indicates; see instruction [`merkle_step`](instructions.md#merkle_step).
+The *digest* $d = (d_0, \dots, d_4)$ is `st0` through `st4` of the next row.
+In the Hash Table, every permutation in mode `hash` has a pair: the input is `state_0` through `state_9` in the permutation's first row, the row with `round_no` 0, and the digest is `state_0` through `state_4` in its last row, the row with `round_no` 5.
+
+**Compression.**
+Both tables compress a pair with the weights 🧄₀ through 🧄₉ and 🫛 into
+
+$$
+s(a) := \sum_{i=0}^{9} 🧄_i \cdot a_i , \qquad
+c(a, d) := 🫛 \cdot s(a) + \sum_{i=0}^{4} 🧄_i \cdot d_i .
+$$
+
+The digest reuses the weights 🧄₀ through 🧄₄ of the input on purpose; the weight 🫛 keeps the two apart, as the section on soundness below shows.
+The Hash Table computes $s(a)$ in the first row of a permutation, and its auxiliary column `HashInputCompression` carries $s(a)$ unchanged to the last row.
+
+**The argument.**
+The Processor Table's column `HashLookupClientLogDerivative` starts at 0.
+For every row whose instruction is `hash`, `merkle_step`, or `merkle_step_mem`, its value in the next row is its value in that row plus $1 / (🫖 - c(a, d))$; otherwise, it does not change.
+The Hash Table's column `HashLookupServerLogDerivative` starts at 0.
+In the last row of every permutation in mode `hash`, its value is its value in the row before plus $m / (🫖 - c(a, d))$, where $m$ is the last row's `HashLookupMultiplicity`; otherwise, it does not change.
+A terminal constraint requires
+
+$$
+\texttt{HashLookupClientLogDerivative} - \texttt{HashLookupServerLogDerivative} = 0 ,
+$$
+
+where the first column is read in the last row of the Processor Table and the second in the last row of the Hash Table.
+
+### Soundness of the Hash Lookup
+
+Suppose that the Hash Table satisfies its AIR constraints.
+This section shows that then every pair that the Processor Table looks up is the pair of some permutation in mode `hash` in the Hash Table, except with the soundness error of the Lookup Argument.
+The first step shows that each such pair consists of an input and its Tip5 digest.
+Together, the two statements say that every digest the Processor Table looks up is the Tip5 digest of its input.
+
+First, every pair of the Hash Table is a pair of input and digest of Tip5.
+In the first row of a permutation in mode `hash`, the Hash Table's consistency constraint 7 sets each of `state_10` through `state_15`, the capacity, to 1.
+The Hash Table's transition constraints 1, 2, and 8 put the rows with `round_no` 0 through 5 of the permutation into consecutive rows of mode `hash`, and its transition constraint 18 applies the 5 rounds of Tip5 between them.
+Its transition constraint 13 makes `HashInputCompression` in the last row equal to $s(a)$ for the input $a$ of the first row.
+
+Second, the weight 🫛 separates input from digest.
+The compression $c(a, d)$ is a polynomial of degree 2 in the 11 weights: the coefficient of $🫛 \cdot 🧄_i$ is $a_i$, and the coefficient of $🧄_i$ is $d_i$.
+So two different pairs give two different polynomials.
+Without 🫛, input and digest would share the weights 🧄₀ through 🧄₄.
+Then adding any $e_i$ to $a_i$ and subtracting it from $d_i$, for $i < 5$, would give a different pair with the same compression for every choice of weights.
+
+Third, let $(a^\ast, d^\ast)$ be a pair that the Processor Table looks up $k \geqslant 1$ times, and that is the pair of no permutation in the Hash Table.
+The prover commits to the main tables before the verifier samples 🫖 and the weights, so all pairs and multiplicities are fixed field elements.
+View the difference of the two columns' final values as a rational function of 🫖 and the weights.
+By the second step, no other term of it has the denominator $🫖 - c(a^\ast, d^\ast)$.
+
+So the term $k / (🫖 - c(a^\ast, d^\ast))$ does not cancel, provided $k \neq 0$ in $\mathbb{F}_p$, where $p = 2^{64} - 2^{32} + 1$.
+This requires one assumption on the number of lookups: each pair is looked up fewer than $p$ times.
+The assumption holds because the Processor Table has $N$ rows and looks up at most one pair per row, and the verifier rejects $N > 2^{28}$.
+
+Then the difference is a non-zero rational function.
+The terminal constraint holds only if the challenges are a root of its numerator, or of one of its denominators, where the corresponding transition constraint no longer determines the next value.
+Section [Round 1](soundness.md#round-1-table-linking-challenges) of the chapter on Soundness bounds the probability of these events.
+
+The argument does not need the multiplicities to count the lookups correctly, the pairs of the Hash Table to be distinct, or every pair of the Hash Table to be looked up.
+The honest prover puts every distinct input into the Hash Table once, with the number of its lookups as multiplicity.

@@ -966,7 +966,7 @@ impl AIR for HashTable {
         // Enforce the corresponding reset to round number 0 explicitly; without
         // it, the round number could leave its legal range `0..=NUM_ROUNDS`
         // after a `sponge_init` row, which would collapse the round-number-
-        // gated evaluation-argument constraints (e.g. the hash digest).
+        // gated constraints (e.g. those of the lookup multiplicity).
         let if_ci_is_sponge_init_then_round_number_next_is_0 =
             Self::instruction_deselector(circuit_builder, &ci, Instruction::SpongeInit)
                 * round_number_next.clone();

@@ -2896,9 +2896,11 @@ pub fn main_accumulator_start(alpha: XFieldElement) -> XFieldElement {
         .mod_pow_u64((MasterMainTable::NUM_COLUMNS + 1) as u64)
 }
 
-/// The exponent of α in the weight of the first packed main element: the
-/// number of packed elements of an auxiliary leaf, which
-/// [`merkle_leaf_words`] rounds up to a multiple of 3.
+/// The shift S of the exponents of the weights of the main columns, see
+/// [`batching_weights`]: the number of auxiliary columns, rounded up to a
+/// multiple of 3, as
+/// [`merkle_leaf_words`](crate::table::master_table::merkle_leaf_words) pads
+/// an auxiliary leaf.
 pub const MAIN_WEIGHT_SHIFT: usize = 3 * MasterAuxTable::NUM_COLUMNS.div_ceil(3);
 
 impl LinearCombinationWeights {

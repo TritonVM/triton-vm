@@ -148,24 +148,24 @@ The protocol constants are those of section [Concrete Numbers](soundness.md#conc
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | `num_rounds` | $M$ | 7 | 7 | 4 | 4 |
 | `log2_eta` | $\log_2 \eta$ | -19.10 | -3.80 | -21.00 | -4.00 |
-| `log2_eta_rounds` | $\log_2 \eta'_1$ | -20.20 | -4.90 | -29.50 | -5.20 |
+| `log2_eta_rounds` | $\log_2 \eta'_1$ | -20.20 | -4.70 | -29.50 | -5.20 |
 | `log2_list_size` | $\log_2 \ell$ of round 0 | 17.1 | 15.5 | 19.2 | 17.8 |
 | `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -141.8 | -143.4 | -146.7 | -148.1 |
 | `eps_quotient_weights` | $\varepsilon_\kappa$ | -165.6 | -167.3 | -163.5 | -165.0 |
 | `eps_ood_point` | $\varepsilon_\alpha$ | -143.7 | -145.3 | -148.6 | -150.0 |
-| `eps_deep_weights` | $\varepsilon_{\mu\nu\gamma}$ | -97.4 | -136.6 | -98.7 | -141.3 |
+| `eps_deep_weights` | $\varepsilon_{\mu\nu\gamma}$ | -97.3 | -136.6 | -98.6 | -141.3 |
 | `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -143.9 | -145.5 | -148.8 | -150.2 |
 | `eps_first_fold` | $\varepsilon_\mathsf{fold}$ | -106.5 | -145.7 | -110.5 | -150.4 |
 | `eps_out` | $\max_i \varepsilon_{\mathsf{out},i}$ | -160.7 | -160.7 | -167.7 | -167.7 |
 | `eps_first_queries` | $(1 - \delta_0)^{t_0}$ | -84.0 | -137.4 | -84.0 | -141.0 |
 | `eps_shift_queries` | $\max_i (1 - \delta_{i-1})^{t_{i-1}}$ | -84.0 | -137.4 | -84.0 | -141.0 |
-| `eps_degree_correction` | $\max_i \mathrm{err}^\star(d_i, \rho_i, \delta_i, t_{i-1} + \mathsf{s}_i + 1)$ | -98.6 | -141.8 | -100.2 | -145.6 |
-| `eps_shift_fold` | $\max_i \mathrm{err}^\star(d_i / \mathsf{k}, \rho_i, \delta_i, \mathsf{k})$ | -105.0 | -148.4 | -115.8 | -152.2 |
-| `eps_shift` | $\max_i \varepsilon_{\mathsf{shift},i}$ | -84.0 | -137.3 | -84.0 | -140.9 |
+| `eps_degree_correction` | $\max_i \mathrm{err}^\star(d_i, \rho_i, \delta_i, t_{i-1} + \mathsf{s}_i + 1)$ | -98.6 | -143.6 | -100.2 | -145.6 |
+| `eps_shift_fold` | $\max_i \mathrm{err}^\star(d_i / \mathsf{k}, \rho_i, \delta_i, \mathsf{k})$ | -105.0 | -150.2 | -115.8 | -152.2 |
+| `eps_shift` | $\max_i \varepsilon_{\mathsf{shift},i}$ | -84.0 | -137.4 | -84.0 | -140.9 |
 | `eps_final` | $\varepsilon_\mathsf{fin}$ | -104.0 | -164.5 | -85.0 | -152.1 |
-| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -84.00 | -136.59 | -84.00 | -140.90 |
-| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -81.54 | -135.49 | -81.83 | -140.04 |
-| `eps_iop_theorem_4_1` | $\varepsilon_\mathsf{IOP}$ with $\mathrm{err}^\star_{4.1}$ in the proven regime | -80.79 | -135.49 | -81.60 | -140.04 |
+| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -84.00 | -136.58 | -84.00 | -140.90 |
+| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -81.54 | -135.23 | -81.83 | -140.03 |
+| `eps_iop_theorem_4_1` | $\varepsilon_\mathsf{IOP}$ with $\mathrm{err}^\star_{4.1}$ in the proven regime | -80.79 | -135.23 | -81.60 | -140.03 |
 <!-- stir-soundness-results stop -->
 
 The row `eps_iop` is the knowledge error of Triton VM's IOP with STIR as the low-degree test, under the two assumptions on curves in both regimes and, in the conjectured regime, the assumptions of the chapter on Soundness. The last row replaces $\mathrm{err}^\star$ by the proven $\mathrm{err}^\star_{4.1}$ of the STIR paper, Theorem 4.1, in the proven regime, with $\eta$ and the $\eta'_i$ chosen anew; it needs only the mutual assumption for the first fold. In the conjectured regime, it equals `eps_iop`.

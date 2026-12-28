@@ -178,15 +178,8 @@ impl AIR for ProcessorTable {
                 * challenge(ChallengeId::ClockJumpDifferenceLookupIndeterminate)
                 - main_row(MainColumn::ClockJumpDifferenceLookupMultiplicity);
 
-        // from processor to hash table
-        // Like the transition constraint, absorb the first row's input if its
-        // instruction is `hash`, `merkle_step` or `merkle_step_mem`. Other
-        // initial constraints set st0 through st9 to 0, so the input of `hash`
-        // is 0. For `merkle_step` and `merkle_step_mem`, hv5 is 0 as well:
-        // their transition constraints require st5 = 2·st5' + hv5, the U32
-        // Table requires st5' to be a u32, and hv5 = 1 would give
-        // st5' = -1/2. The input is therefore (0, …, 0, hv0, …, hv4).
-        // Hash Table: the lookups start in the transition from the first row
+        // from processor to hash table: the transition constraint adds the
+        // lookup of each row, the first row's included
         let log_derivative_hash_lookup_is_initialized_correctly =
             aux_row(AuxColumn::HashLookupClientLogDerivative)
                 - x_constant(LookupArg::default_initial());
@@ -3395,8 +3388,8 @@ fn running_evaluation_sponge_updates_correctly(
         running_evaluation_updates_for_sponge_init.clone() - compressed_row_next;
     let running_evaluation_remains =
         next_aux_row(AuxColumn::SpongeEvalArg) - curr_aux_row(AuxColumn::SpongeEvalArg);
-    // `x_absorb_horner3` absorbs as `sponge_absorb` does, and appears in the
-    // Hash Table as `sponge_absorb`.
+    // `x_absorb_horner3` and `b_absorb_horner10` absorb as `sponge_absorb`
+    // does, and appear in the Hash Table as `sponge_absorb`.
     let running_evaluation_updates_for_absorb_horner = next_aux_row(AuxColumn::SpongeEvalArg)
         - challenge(ChallengeId::SpongeIndeterminate) * curr_aux_row(AuxColumn::SpongeEvalArg)
         - challenge(ChallengeId::HashCIWeight) * constant(Instruction::SpongeAbsorb.opcode())

@@ -703,6 +703,10 @@ fn soundness_chapter_agrees_with_code() {
         ("num_main_columns", MasterMainTable::NUM_COLUMNS as f64),
         ("num_aux_columns", MasterAuxTable::NUM_COLUMNS as f64),
         (
+            "max_column_weight_exponent",
+            (MAIN_WEIGHT_SHIFT + MAIN_LEAF_WORDS - 1) as f64,
+        ),
+        (
             "num_deep_codeword_components",
             NUM_DEEP_CODEWORD_COMPONENTS as f64,
         ),
@@ -740,10 +744,11 @@ fn soundness_chapter_agrees_with_code() {
     let num_constraints = c("num_constraints");
     // Round 4 batches along three curves, one per indeterminate: γ over the
     // DEEP points, μ over the trace columns, and ν over the k + 1 randomized
-    // quotient segments. A curve's degree is one less than the number of
-    // objects it batches.
+    // quotient segments. A curve's degree is its largest exponent: one less
+    // than the number of objects for γ and ν, and the largest exponent of a
+    // column's weight for μ, as the leaf layout leaves some exponents unused.
     let deep_curve_degrees = (c("num_deep_codeword_components") - 1.0)
-        + (c("num_main_columns") + c("num_aux_columns") - 1.0)
+        + c("max_column_weight_exponent")
         + c("num_quotient_segments");
 
     let mut computed: HashMap<&str, Vec<f64>> = HashMap::new();
