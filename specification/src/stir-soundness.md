@@ -151,7 +151,7 @@ The protocol constants are those of section [Concrete Numbers](soundness.md#conc
 | `log2_eta_rounds` | $\log_2 \eta'_1$ | -20.20 | -4.90 | -29.50 | -5.20 |
 | `log2_list_size` | $\log_2 \ell$ of round 0 | 17.1 | 15.5 | 19.2 | 17.8 |
 | `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -141.8 | -143.4 | -146.7 | -148.1 |
-| `eps_quotient_weights` | $\varepsilon_\kappa$ | -165.6 | -167.2 | -163.5 | -164.9 |
+| `eps_quotient_weights` | $\varepsilon_\kappa$ | -165.6 | -167.3 | -163.5 | -165.0 |
 | `eps_ood_point` | $\varepsilon_\alpha$ | -143.7 | -145.3 | -148.6 | -150.0 |
 | `eps_deep_weights` | $\varepsilon_{\mu\nu\gamma}$ | -97.4 | -136.6 | -98.7 | -141.3 |
 | `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -143.9 | -145.5 | -148.8 | -150.2 |

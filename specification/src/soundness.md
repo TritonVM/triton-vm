@@ -1316,10 +1316,10 @@ by the test `soundness_chapter_agrees_with_code`:
 | `num_quotient_segments` | $k$ | Quotient segments | 4 |
 | `air_fan_in` | | Rows per AIR constraint, hence the points $\alpha$ and $g\alpha$ | 2 |
 | `constraint_degree` | $\mathsf{d}$ | Maximal constraint degree | 4 |
-| `num_constraints` | $\mathsf{c}$ | AIR constraints | 625 |
+| `num_constraints` | $\mathsf{c}$ | AIR constraints | 613 |
 | `num_cascade_clients` | | Cascade lookups per hash-table row | 16 |
-| `num_main_columns` | $\mathsf{n}_\mathsf{main}$ | Columns of the main table | 385 |
-| `num_aux_columns` | $\mathsf{n}_\mathsf{aux}$ | Columns of the auxiliary table | 96 |
+| `num_main_columns` | $\mathsf{n}_\mathsf{main}$ | Columns of the main table | 387 |
+| `num_aux_columns` | $\mathsf{n}_\mathsf{aux}$ | Columns of the auxiliary table | 95 |
 | `num_deep_codeword_components` | $\mathsf{n}_\mathsf{deep}$ | DEEP words that $\gamma$ batches, one per point | 4 |
 | `max_log2_padded_height` | | Largest $\log_2 N$ the verifier accepts | 28 |
 | `last_fri_domain_len` | $\vert D_R \vert$ | Length of the last FRI codeword | 512 |
@@ -1344,7 +1344,7 @@ minimize $\varepsilon_\mathsf{IOP}$. All errors are given as $\log_2$:
 | `log2_eta` | $\log_2 \eta$ | -19.12 | -3.80 | -20.84 | -4.02 |
 | `log2_list_size` | $\log_2 \ell$ | 17.1 | 15.5 | 19.0 | 18.0 |
 | `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -141.8 | -143.4 | -146.9 | -147.9 |
-| `eps_quotient_weights` | $\varepsilon_\kappa$ | -165.6 | -167.2 | -163.7 | -164.7 |
+| `eps_quotient_weights` | $\varepsilon_\kappa$ | -165.6 | -167.3 | -163.7 | -164.7 |
 | `eps_ood_point` | $\varepsilon_\alpha$ | -143.7 | -145.3 | -148.8 | -149.8 |
 | `eps_deep_weights` | $\varepsilon_{\mu\nu\gamma}$ | -97.3 | -136.6 | -99.1 | -141.0 |
 | `eps_folding` | $\varepsilon_\mathsf{fold}$ | -107.2 | -146.5 | -109.1 | -151.0 |
