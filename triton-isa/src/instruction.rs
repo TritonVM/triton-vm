@@ -28,6 +28,11 @@ type Result<T> = result::Result<T, InstructionError>;
 /// An `Instruction` has `call` addresses encoded as absolute integers.
 pub type Instruction = AnInstruction<BFieldElement>;
 
+/// The number of coefficients that one Horner step consumes; see
+/// [`BHorner3`](AnInstruction::BHorner3) and
+/// [`XHorner3`](AnInstruction::XHorner3).
+pub const HORNER_NUM_COEFFICIENTS: usize = 3;
+
 pub const ALL_INSTRUCTIONS: [Instruction; Instruction::COUNT] = [
     Instruction::Pop(NumberOfWords::N1),
     Instruction::Push(BFieldElement::ZERO),
@@ -75,6 +80,8 @@ pub const ALL_INSTRUCTIONS: [Instruction; Instruction::COUNT] = [
     Instruction::MerkleStepMem,
     Instruction::XxDotStep,
     Instruction::XbDotStep,
+    Instruction::BHorner3,
+    Instruction::XHorner3,
 ];
 
 pub const ALL_INSTRUCTION_NAMES: [&str; Instruction::COUNT] = {
@@ -298,6 +305,10 @@ pub enum AnInstruction<Dest: PartialEq + Default> {
     MerkleStepMem,
     XxDotStep,
     XbDotStep,
+
+    // Horner steps
+    BHorner3,
+    XHorner3,
 }
 
 impl<Dest: PartialEq + Default> AnInstruction<Dest> {
@@ -350,6 +361,8 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::MerkleStepMem => 44,
             AnInstruction::XxDotStep => 80,
             AnInstruction::XbDotStep => 88,
+            AnInstruction::BHorner3 => 96,
+            AnInstruction::XHorner3 => 104,
         }
     }
 
@@ -401,6 +414,8 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::MerkleStepMem => "merkle_step_mem",
             AnInstruction::XxDotStep => "xx_dot_step",
             AnInstruction::XbDotStep => "xb_dot_step",
+            AnInstruction::BHorner3 => "b_horner3",
+            AnInstruction::XHorner3 => "x_horner3",
         }
     }
 
@@ -480,6 +495,8 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::MerkleStepMem => AnInstruction::MerkleStepMem,
             AnInstruction::XxDotStep => AnInstruction::XxDotStep,
             AnInstruction::XbDotStep => AnInstruction::XbDotStep,
+            AnInstruction::BHorner3 => AnInstruction::BHorner3,
+            AnInstruction::XHorner3 => AnInstruction::XHorner3,
         }
     }
 
@@ -531,6 +548,8 @@ impl<Dest: PartialEq + Default> AnInstruction<Dest> {
             AnInstruction::MerkleStepMem => 0,
             AnInstruction::XxDotStep => 0,
             AnInstruction::XbDotStep => 0,
+            AnInstruction::BHorner3 => 0,
+            AnInstruction::XHorner3 => 0,
         }
     }
 

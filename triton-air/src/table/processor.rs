@@ -14,6 +14,7 @@ use constraint_circuit::SingleRowIndicator;
 use constraint_circuit::SingleRowIndicator::Aux;
 use constraint_circuit::SingleRowIndicator::Main;
 use isa::instruction::ALL_INSTRUCTIONS;
+use isa::instruction::HORNER_NUM_COEFFICIENTS;
 use isa::instruction::Instruction;
 use isa::instruction::InstructionBit;
 use isa::op_stack::NUM_OP_STACK_REGISTERS;
@@ -2143,6 +2144,133 @@ fn update_dotstep_accumulator(
         .collect()
 }
 
+/// A Horner step over three coefficients that lie in RAM at descending
+/// addresses, the highest-indexed coefficient first. With `extension`, each
+/// coefficient occupies three addresses, its own coefficient 0 at the lowest.
+///
+/// The stack holds the pointer in `st0`, the accumulator in `st1..=3`, and the
+/// powers α, α² and α³ in `st4..=6`, `st7..=9` and `st10..=12`. The
+/// constraints use those three stack elements as they are, whether or not they
+/// are powers of one another; the chapter on
+/// [instructions](https://triton-vm.org/spec/instructions.html) specifies this.
+fn instruction_horner_step(
+    circuit_builder: &ConstraintCircuitBuilder<DualRowIndicator>,
+    extension: bool,
+) -> Vec<ConstraintCircuitMonad<DualRowIndicator>> {
+    const K: usize = HORNER_NUM_COEFFICIENTS;
+
+    let curr = |col: MainColumn| circuit_builder.input(CurrentMain(col.master_main_index()));
+    let next = |col: MainColumn| circuit_builder.input(NextMain(col.master_main_index()));
+    let constant = |c: u64| circuit_builder.b_constant(bfe!(c));
+    let xfe = |f: &dyn Fn(MainColumn) -> ConstraintCircuitMonad<DualRowIndicator>,
+               [a, b, c]: [MainColumn; 3]| [f(a), f(b), f(c)];
+
+    let num_words = if extension { 3 * K } else { K };
+
+    // The first six words read go into the helper variables. The remaining
+    // three, which only `x_horner3` reads, stay in the top of the next row's
+    // stack, from where the Ram Table's argument picks them up.
+    let hvs = [
+        MainColumn::HV0,
+        MainColumn::HV1,
+        MainColumn::HV2,
+        MainColumn::HV3,
+        MainColumn::HV4,
+        MainColumn::HV5,
+    ];
+    let word = |t: usize| {
+        if t < 6 {
+            curr(hvs[t])
+        } else {
+            next([MainColumn::ST13, MainColumn::ST14, MainColumn::ST15][t - 6])
+        }
+    };
+    let ptr = curr(MainColumn::ST0);
+    let ram = if extension {
+        read_from_ram_to(
+            circuit_builder,
+            std::array::from_fn::<_, { 3 * K }, _>(|t| ptr.clone() - constant(t as u64)),
+            std::array::from_fn(word),
+        )
+    } else {
+        read_from_ram_to(
+            circuit_builder,
+            std::array::from_fn::<_, K, _>(|t| ptr.clone() - constant(t as u64)),
+            std::array::from_fn(word),
+        )
+    };
+    let pointer_update = next(MainColumn::ST0) - curr(MainColumn::ST0) + constant(num_words as u64);
+
+    let alpha = [
+        xfe(&curr, [MainColumn::ST4, MainColumn::ST5, MainColumn::ST6]),
+        xfe(&curr, [MainColumn::ST7, MainColumn::ST8, MainColumn::ST9]),
+        xfe(
+            &curr,
+            [MainColumn::ST10, MainColumn::ST11, MainColumn::ST12],
+        ),
+    ];
+    // Multiplication by α^e, for 0 ⩽ e ⩽ K, using the powers on the stack.
+    let times_power = |x: [ConstraintCircuitMonad<DualRowIndicator>; 3], e: usize| match e {
+        0 => x,
+        _ => xx_product(x, alpha[e - 1].clone()),
+    };
+
+    // acc·α^K + Σ_j c_j·α^(K-1-j)
+    let mut rhs = times_power(
+        xfe(&curr, [MainColumn::ST1, MainColumn::ST2, MainColumn::ST3]),
+        K,
+    );
+    for j in 0..K {
+        let e = K - 1 - j;
+        let term = if extension {
+            times_power([word(3 * j + 2), word(3 * j + 1), word(3 * j)], e)
+        } else if e == 0 {
+            [word(j), constant(0), constant(0)]
+        } else {
+            xb_product(alpha[e - 1].clone(), word(j))
+        };
+        rhs = [
+            rhs[0].clone() + term[0].clone(),
+            rhs[1].clone() + term[1].clone(),
+            rhs[2].clone() + term[2].clone(),
+        ];
+    }
+    let [r0, r1, r2] = rhs;
+    let accumulator = vec![
+        next(MainColumn::ST1) - r0,
+        next(MainColumn::ST2) - r1,
+        next(MainColumn::ST3) - r2,
+    ];
+
+    // `x_horner3` overwrites `st13..=15` with the words it read last, and so
+    // keeps only `st4..=12`. `b_horner3` keeps everything below the pointer
+    // and the accumulator.
+    let keep = if extension {
+        let mut keep = (4..13)
+            .map(|i| {
+                let col = ProcessorTable::op_stack_column_by_index(i);
+                next(col) - curr(col)
+            })
+            .collect::<Vec<_>>();
+        keep.extend(instruction_group_keep_op_stack_height(circuit_builder));
+        keep
+    } else {
+        instruction_group_op_stack_remains_except_top_n(circuit_builder, 4)
+    };
+
+    // The order matters for the degree-lowering columns that the build
+    // generates: the accumulator constraints go last, where few instructions
+    // have constraints of their own, and the RAM constraint second.
+    [
+        vec![pointer_update, ram],
+        instruction_group_step_1(circuit_builder),
+        instruction_group_no_io(circuit_builder),
+        keep,
+        accumulator,
+    ]
+    .concat()
+}
+
 fn instruction_xx_dot_step(
     circuit_builder: &ConstraintCircuitBuilder<DualRowIndicator>,
 ) -> Vec<ConstraintCircuitMonad<DualRowIndicator>> {
@@ -2315,6 +2443,8 @@ pub fn transition_constraints_for_instruction(
         Instruction::MerkleStepMem => instruction_merkle_step_mem(circuit_builder),
         Instruction::XxDotStep => instruction_xx_dot_step(circuit_builder),
         Instruction::XbDotStep => instruction_xb_dot_step(circuit_builder),
+        Instruction::BHorner3 => instruction_horner_step(circuit_builder, false),
+        Instruction::XHorner3 => instruction_horner_step(circuit_builder, true),
     }
 }
 

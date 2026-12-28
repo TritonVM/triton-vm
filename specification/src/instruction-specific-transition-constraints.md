@@ -1005,3 +1005,114 @@ In addition to its [instruction groups](instruction-groups.md), this instruction
 1. Store `(RAM[st1], RAM[st1+1], RAM[st1+2])` in `(hv1, hv2, hv3)`.
 1. Add `hv0 · (hv1 + hv2·x + hv3·x²)` into `(st2, st3, st4)`
 1. Increase the pointers: `st0` and `st1` by 1 and 3, respectively.
+
+## Instruction `b_horner3`
+
+In addition to its [instruction groups](instruction-groups.md), this instruction has the following constraints.
+
+Throughout this section and the next, `z₁`, `z₂`, `z₃` and `acc` are the extension field elements
+`(st4, st5, st6)`, `(st7, st8, st9)`, `(st10, st11, st12)` and `(st1, st2, st3)`, each written with
+the coefficient of `x⁰` first, and `acc'` is `(st1', st2', st3')`.
+
+### Description
+
+1. Store `(RAM[st0], RAM[st0-1], RAM[st0-2])` in `(hv0, hv1, hv2)`.
+1. `acc'` is `acc·z₃ + hv0·z₂ + hv1·z₁ + hv2`.
+1. Decrease the pointer: `st0` by 3.
+
+The instruction group `op_stack_remains_except_top_n` with `n = 4` leaves `st4` through `st15` and
+the stack height unchanged.
+
+### Soundness of the Horner step
+
+This section proves (AIR1) and (AIR2) of `AUTORESEARCH.md` for `b_horner3`.
+
+**(AIR2).** Let a main table satisfy the constraints, with the relation of every argument holding.
+Constraint 1 is a factor of the Ram Table's permutation argument; since that relation holds, the
+Ram Table contains a read of each of the three addresses `st0`, `st0-1` and `st0-2` at the clock
+cycle of this row, returning `hv0`, `hv1` and `hv2`. By (AIR2) for the Ram Table, a read returns the
+word last written to that address, or zero if there was no write, so `hv0`, `hv1` and `hv2` are the
+words at those addresses. Constraints 2 and 3 then read off as the chapter
+[Instructions](instructions.md) specifies the instruction, with `RAM[st0]` for `hv0`, `RAM[st0-1]`
+for `hv1` and `RAM[st0-2]` for `hv2`. The group `op_stack_remains_except_top_n` leaves the rest of
+the stack and its height unchanged, as the specification does. The group `step_1` advances the
+instruction pointer by the instruction's size, which is 1, and leaves the jump stack unchanged; the
+group `no_io` leaves the input and output arguments unchanged. The instruction reads no other state
+and writes none, so the row records the step the specification describes.
+
+**(AIR1).** The instruction adds no accumulator column. It contributes a factor to
+`RamTablePermArg`, an accumulator the predecessor already has. Constraint 1 has the form
+`RamTablePermArg · f - RamTablePermArg' = 0`, where `f` is the product of three terms, each a
+challenge minus a compression of `clk`, the constant that marks a read, one of the three addresses,
+and one of `hv0`, `hv1`, `hv2`. Every quantity in `f` is a main-table cell of this row or a
+challenge, so `f` is determined, and the constraint determines `RamTablePermArg'` from
+`RamTablePermArg`. The accumulator's first row and its padding rows are unchanged by this instruction. A program may
+begin with `b_horner3`, so the initial constraints do apply to such a row, but the initial
+constraint for `RamTablePermArg` does not mention a helper variable or a stack register that this
+instruction writes, so the instruction does not alter it. A `b_horner3` row never precedes a
+padding row: the padding branch of the transition constraints forces `ci` to be unchanged into
+padding, and the terminal constraint `last_ci_is_halt` forces the last instruction to be `halt`.
+Were it to precede one, the accumulator would still be determined, because the padding branch
+applies `instruction_group_no_ram`.
+
+**Free cells.** The helper variables `hv3`, `hv4` and `hv5` occur in no constraint of `b_horner3`,
+so the prover may put anything in them; the VM writes zero. They are don't-care cells, but showing
+it takes more than the absence of a constraint of this instruction, because three constraints
+outside any instruction's own set read helper variables: the initial constraint for
+`HashInputEvalArg`, which reads `hv0` to `hv4` of row 0; the transition constraint
+`running_evaluation_sponge_updates_correctly`, which reads `hv0` to `hv5` of the current row; and
+`running_evaluation_hash_input_updates_correctly`, which reads them of the next row. Each is gated
+by a selector that is a product of factors `ci - opcode` over the instructions it concerns, taken on
+the row whose helper variables it reads. None of those opcodes is 96, so on a `b_horner3` row every
+such selector is nonzero and the corresponding deselector vanishes, which leaves the accumulator
+unchanged whatever `hv3`, `hv4` and `hv5` hold. The gating is on the right row: had the hash-input
+argument been gated on the current row's `ci`, as the hash-digest argument is, a `merkle_step` row
+followed by a `b_horner3` row would absorb that row's helper variables, and they would not be
+don't-care. This argument needs `ci_corresponds_to_ib0_thru_ib6` and the binarity of the
+instruction bits, which pin `ci` to the opcode the bits encode. The predecessor's `xb_dot_step`
+leaves `hv4` and `hv5` free in the same way. The instruction adds no other free cell: `hv0`, `hv1`
+and `hv2` are fixed by the Ram Table's argument, `st0'` by constraint 3, and `(st1', st2', st3')` by
+constraint 2.
+
+## Instruction `x_horner3`
+
+In addition to its [instruction groups](instruction-groups.md), this instruction has the following constraints.
+
+### Description
+
+Let `c₀`, `c₁` and `c₂` be the extension field elements `(hv2, hv1, hv0)`, `(hv5, hv4, hv3)` and
+`(st15', st14', st13')`, each written with the coefficient of `x⁰` first.
+
+1. Store `(RAM[st0], RAM[st0-1], …, RAM[st0-5])` in `(hv0, hv1, …, hv5)` and
+   `(RAM[st0-6], RAM[st0-7], RAM[st0-8])` in `(st13', st14', st15')`.
+1. `acc'` is `acc·z₃ + c₀·z₂ + c₁·z₁ + c₂`.
+1. Decrease the pointer: `st0` by 9.
+1. `st4` through `st12` do not change.
+
+### Soundness of the Horner step
+
+This section proves (AIR1) and (AIR2) of `AUTORESEARCH.md` for `x_horner3`.
+
+**(AIR2).** The argument is that of `b_horner3`, with nine addresses in place of three. Constraint 1
+is a factor of the Ram Table's permutation argument with nine terms, so the Ram Table contains a
+read of each of `st0` down to `st0-8` at this clock cycle, returning `hv0` to `hv5` and the next
+row's `st13`, `st14`, `st15`. Three of the nine words are witnessed on the next row's stack rather
+than in a helper variable, because the row has six helper variables and the instruction reads nine
+words; the permutation argument binds all nine the same way, so which cell holds a word does not
+affect the argument. Constraints 2 and 3 then read off as the chapter
+[Instructions](instructions.md) specifies the instruction. Constraint 4 and the instruction group
+`keep_op_stack_height` leave `st4` through `st12` and the stack height unchanged, which is what the
+specification states; `st13`, `st14` and `st15` change, and the specification says so. As for
+`b_horner3`, the groups `step_1` and `no_io` advance the instruction pointer by one and leave the
+jump stack, the input and the output unchanged.
+
+**(AIR1).** As for `b_horner3`, with a product of nine terms. Three of those terms compress a cell
+of the next row, `st13'`, `st14'` or `st15'`, which a transition constraint may read. Every quantity
+in the factor is therefore a cell of one of the two rows or a challenge, so the factor is determined
+and the constraint determines `RamTablePermArg'` from `RamTablePermArg`.
+
+**Free cells.** The instruction adds none. All six helper variables are fixed by the Ram Table's
+argument, as are `st13'`, `st14'` and `st15'`; `st0'` is fixed by constraint 3 and
+`(st1', st2', st3')` by constraint 2. The cells `st13`, `st14`, `st15` of the *current* row are
+whatever the program left there, which the instruction overwrites; they are the program's cells, not
+cells this instruction leaves open.

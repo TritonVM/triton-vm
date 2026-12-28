@@ -255,6 +255,9 @@ impl VM {
 }
 
 impl VMState {
+    /// Coefficients that one Horner step consumes; see [`Self::horner_step`].
+    const HORNER_NUM_COEFFICIENTS: usize = isa::instruction::HORNER_NUM_COEFFICIENTS;
+
     /// Create initial `VMState` for a given `program`.
     pub fn new(
         program: Program,
@@ -369,6 +372,12 @@ impl VMState {
                 hvs[2] = ram_read(self.op_stack[1] + bfe!(1));
                 hvs[3] = ram_read(self.op_stack[1] + bfe!(2));
             }
+            Instruction::BHorner3 | Instruction::XHorner3 => {
+                let num_words = Self::horner_num_words(current_instruction);
+                for (i, hv) in hvs.iter_mut().enumerate().take(num_words) {
+                    *hv = ram_read(self.op_stack[0] - bfe!(i as u64));
+                }
+            }
             _ => (),
         }
 
@@ -445,6 +454,8 @@ impl VMState {
             Instruction::MerkleStepMem => self.merkle_step_mem()?,
             Instruction::XxDotStep => self.xx_dot_step()?,
             Instruction::XbDotStep => self.xb_dot_step()?,
+            Instruction::BHorner3 => self.horner_step(false),
+            Instruction::XHorner3 => self.horner_step(true),
         };
         let op_stack_calls = self.stop_recording_op_stack_calls();
         co_processor_calls.extend(op_stack_calls);
@@ -1127,6 +1138,68 @@ impl VMState {
         self.instruction_pointer += 1;
         let ram_calls = self.stop_recording_ram_calls();
         Ok(ram_calls)
+    }
+
+    /// Number of RAM words a Horner step reads.
+    fn horner_num_words(instruction: Instruction) -> usize {
+        match instruction {
+            Instruction::BHorner3 => Self::HORNER_NUM_COEFFICIENTS,
+            Instruction::XHorner3 => 3 * Self::HORNER_NUM_COEFFICIENTS,
+            _ => 0,
+        }
+    }
+
+    /// One step of Horner's rule over [`HORNER_NUM_COEFFICIENTS`] coefficients
+    /// that lie in RAM at descending addresses, the highest-indexed
+    /// coefficient first.
+    ///
+    /// The stack holds the pointer in `st0`, the accumulator in `st1..=3`, and
+    /// the powers α, α² and α³ in `st4..=6`, `st7..=9` and `st10..=12`. With
+    /// `extension`, each coefficient occupies three addresses, its own
+    /// coefficient 0 at the lowest. The step sets
+    /// `acc ← acc·α³ + Σ_j c_j·α^(2-j)` and `ptr ← ptr - num_words`. The words
+    /// beyond the six helper variables stay in `st13..=15`.
+    ///
+    /// Like the AIR, this uses `st4..=6`, `st7..=9` and `st10..=12` as the
+    /// three powers, whether or not they are powers of one another.
+    ///
+    /// [`HORNER_NUM_COEFFICIENTS`]: Self::HORNER_NUM_COEFFICIENTS
+    fn horner_step(&mut self, extension: bool) -> Vec<CoProcessorCall> {
+        self.start_recording_ram_calls();
+        let xfe_at =
+            |s: &Self, i: usize| xfe!([s.op_stack[i], s.op_stack[i + 1], s.op_stack[i + 2]]);
+        let k = Self::HORNER_NUM_COEFFICIENTS;
+        let ptr = self.op_stack[0];
+        let num_words = if extension { 3 * k } else { k };
+        let words = (0..num_words)
+            .map(|t| self.ram_read(ptr - bfe!(t as u64)))
+            .collect::<Vec<_>>();
+        let coefficients = (0..k).map(|j| {
+            if extension {
+                xfe!([words[3 * j + 2], words[3 * j + 1], words[3 * j]])
+            } else {
+                xfe!(words[j])
+            }
+        });
+        let alpha = [xfe_at(self, 4), xfe_at(self, 7), xfe_at(self, 10)];
+        let power = |e: usize| match e {
+            0 => XFieldElement::ONE,
+            _ => alpha[e - 1],
+        };
+        let acc = coefficients
+            .enumerate()
+            .fold(xfe_at(self, 1) * power(k), |acc, (j, c)| {
+                acc + c * power(k - 1 - j)
+            });
+        self.op_stack[0] = ptr - bfe!(num_words as u64);
+        for (i, &c) in acc.coefficients.iter().enumerate() {
+            self.op_stack[1 + i] = c;
+        }
+        for (i, &w) in words.iter().skip(6).enumerate() {
+            self.op_stack[13 + i] = w;
+        }
+        self.instruction_pointer += 1;
+        self.stop_recording_ram_calls()
     }
 
     pub fn to_processor_row(&self) -> Array1<BFieldElement> {

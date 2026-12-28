@@ -26,10 +26,6 @@ const CONSTANTS_MARKERS: [&str; 2] = [
     "<!-- soundness-constants start -->",
     "<!-- soundness-constants stop -->",
 ];
-const SENSITIVITY_MARKERS: [&str; 2] = [
-    "<!-- soundness-sensitivity start -->",
-    "<!-- soundness-sensitivity stop -->",
-];
 const RESULTS_MARKERS: [&str; 2] = [
     "<!-- soundness-results start -->",
     "<!-- soundness-results stop -->",
@@ -156,22 +152,24 @@ impl Bounds {
     }
 }
 
-/// The form of the conjectured bound on the number of exceptional challenges
-/// per line, for code length m, rate ρ, and slack η.
+/// The conjectured bound on the number of exceptional challenges per line,
+/// for code length m, rate ρ, and slack η: the form of the S-two whitepaper,
+/// Appendix A.5, which is m · c₁ · 2^(c₂ H₂(ρ)/η) with c₁ = 1.
 #[derive(Debug, Clone, Copy)]
-enum Form {
-    /// S-two whitepaper, Appendix A.5: m · c₁ · 2^(c₂ H₂(ρ)/η).
-    Exponential { c1: f64, c2: f64 },
-    /// BCIKS20, Conjecture 8.4: m^e_n / (ηρ)^e_η.
-    Polynomial { e_eta: f64, e_n: f64 },
+struct Form {
+    c2: f64,
 }
 
 impl Form {
     fn exceptional(self, m: f64, eta: f64, rate: f64) -> f64 {
-        match self {
-            Form::Exponential { c1, c2 } => m * c1 * (c2 * binary_entropy(rate) / eta).exp2(),
-            Form::Polynomial { e_eta, e_n } => m.powf(e_n) / (eta * rate).powf(e_eta),
-        }
+        m * (self.c2 * binary_entropy(rate) / eta).exp2()
+    }
+
+    /// The same count for a parametrized curve of degree `d`, not a line. The
+    /// whitepaper states no curve case, so the degree enters as the factor d
+    /// that BCIKS20, Theorem 1.5 proves.
+    fn exceptional_curve(self, d: f64, m: f64, eta: f64, rate: f64) -> f64 {
+        d * self.exceptional(m, eta, rate)
     }
 }
 
@@ -214,6 +212,12 @@ struct Params {
     /// The maximum over all table-linking arguments of the number of terms
     /// plus the degree of the defect polynomial, divided by the trace length.
     max_link_terms_per_row: f64,
+    /// Univariate batching: the number of AIR constraints the powers of one
+    /// indeterminate batch in round 2, so the degree of that curve plus one.
+    num_constraints: f64,
+    /// Univariate batching: the sum of the degrees of the curves along which
+    /// round 4 batches, one per indeterminate.
+    deep_curve_degrees: f64,
     /// The form of the conjecture, with its constants.
     form: Form,
     fri_variant: FriVariant,
@@ -236,13 +240,15 @@ impl Params {
     }
 
     /// The chapter's error terms for a given slack η and list size ℓ,
-    /// exceptional count B(m, k) for code length m and k coefficients, and
+    /// exceptional count B(m, k) for code length m and k coefficients,
+    /// exceptional count `deep_curve` for the curve of round 4, and
     /// agreement A.
     fn bounds(
         &self,
         eta: f64,
         list_size: f64,
         exceptional: impl Fn(f64, f64) -> f64,
+        deep_curve: f64,
         agreement: f64,
     ) -> Bounds {
         let log2_e = self.log2_ext_field();
@@ -278,11 +284,11 @@ impl Params {
             log2_eta: eta.log2(),
             log2_list_size: l.log2(),
             eps_challenges: (l * self.max_link_terms_per_row * self.trace_len).log2() - log2_e,
-            eps_quotient_weights: l.log2() - log2_e,
+            eps_quotient_weights: (l * (self.num_constraints - 1.0)).log2() - log2_e,
             eps_ood_point: (l * qe_degree + ood_exclusions).log2() - log2_e,
             // The false witness probability is B/(|E| − 1) for exceptional
             // count B; the − 1 is invisible at f64 precision.
-            eps_deep_weights: (2.0 * exceptional(n, self.code_dim())).log2() - log2_e,
+            eps_deep_weights: deep_curve.log2() - log2_e,
             eps_folding: fold_max.log2() - log2_e,
             eps_queries: self.num_queries * (agreement / n).log2(),
             eps_last_round: (self.last_fri_domain_len - 1.0).log2() - log2_e,
@@ -319,7 +325,10 @@ impl Params {
             return None;
         }
         let list_size = n * (agreement - self.code_dim()) / list_denominator;
-        Some(self.bounds(eta, list_size, exceptional, agreement))
+        // Dao–Kominers–Thaler state only the case of a line. The factor d is
+        // the one BCIKS20, Theorem 1.5 proves for its own bound.
+        let deep_curve = self.deep_curve_degrees * exceptional(n, self.code_dim());
+        Some(self.bounds(eta, list_size, exceptional, deep_curve, agreement))
     }
 
     /// The conjecture of section “Conjectured Regime” of `soundness.md`.
@@ -335,7 +344,10 @@ impl Params {
         let exceptional = |m: f64, k: f64| self.form.exceptional(m, eta + rate - k / m, k / m);
         let list_size = exceptional(n, rate * n) / n;
         let agreement = (rate + eta) * self.fri_domain_len;
-        Some(self.bounds(eta, list_size, exceptional, agreement))
+        let deep_curve = self
+            .form
+            .exceptional_curve(self.deep_curve_degrees, n, eta, rate);
+        Some(self.bounds(eta, list_size, exceptional, deep_curve, agreement))
     }
 
     /// Minimize the soundness error of the IOP over η ∈ {2^(−j/50)}.
@@ -651,7 +663,6 @@ fn soundness_chapter_agrees_with_code() {
     let spec = std::fs::read_to_string(Path::new(SPEC_PATH)).unwrap();
     let constants = read_table(&spec, CONSTANTS_MARKERS);
     let results = read_table(&spec, RESULTS_MARKERS);
-    let sensitivity = read_table(&spec, SENSITIVITY_MARKERS);
     let c = |key| constant(&constants, key);
 
     // constants that are taken from the code
@@ -689,6 +700,12 @@ fn soundness_chapter_agrees_with_code() {
         ("constraint_degree", air::TARGET_DEGREE as f64),
         ("num_constraints", MasterAuxTable::NUM_CONSTRAINTS as f64),
         ("num_cascade_clients", num_cascade_clients as f64),
+        ("num_main_columns", MasterMainTable::NUM_COLUMNS as f64),
+        ("num_aux_columns", MasterAuxTable::NUM_COLUMNS as f64),
+        (
+            "num_deep_codeword_components",
+            NUM_DEEP_CODEWORD_COMPONENTS as f64,
+        ),
         ("max_log2_padded_height", f64::from(MAX_LOG2_PADDED_HEIGHT)),
         ("last_fri_domain_len", last_fri_domain_len as f64),
         (
@@ -706,61 +723,28 @@ fn soundness_chapter_agrees_with_code() {
     // segments equals the constraint degree. The chapter states this.
     assert_eq!(NUM_QUOTIENT_SEGMENTS as isize, air::TARGET_DEGREE);
 
-    // The conjecture's constants, fitted to the published attack: the smallest
-    // values, rounded up to two decimals, whose threshold the attack's number of
+    // The conjecture's constant, fitted to the published attack: the smallest
+    // value, rounded up to two decimals, whose threshold the attack's number of
     // bad challenges does not exceed.
     let attack_radius = c("attack_unsafe_index") / c("attack_domain_len");
     let attack_eta = 1.0 - c("attack_rate") - attack_radius;
     let attack_log2_n = c("attack_domain_len").log2();
     let attack_log2_bad = c("attack_log2_bad_challenges");
-    let attack_log2_inv_eta_rho = -(attack_eta * c("attack_rate")).log2();
-    let exponential_c2 =
+    let fitted_c2 =
         ceil2((attack_log2_bad - attack_log2_n) * attack_eta / binary_entropy(c("attack_rate")));
-    let polynomial_e_eta =
-        |e_n: f64| ceil2((attack_log2_bad - attack_log2_n * e_n) / attack_log2_inv_eta_rho);
-    let equal_e = ceil2(attack_log2_bad / (attack_log2_n + attack_log2_inv_eta_rho));
-    let forms = [
-        (
-            "exponential",
-            Form::Exponential {
-                c1: 1.0,
-                c2: exponential_c2,
-            },
-        ),
-        (
-            "polynomial_linear",
-            Form::Polynomial {
-                e_eta: polynomial_e_eta(1.0),
-                e_n: 1.0,
-            },
-        ),
-        (
-            "polynomial_en_1.5",
-            Form::Polynomial {
-                e_eta: polynomial_e_eta(1.5),
-                e_n: 1.5,
-            },
-        ),
-        (
-            "polynomial_quadratic",
-            Form::Polynomial {
-                e_eta: polynomial_e_eta(2.0),
-                e_n: 2.0,
-            },
-        ),
-        (
-            "polynomial_equal",
-            Form::Polynomial {
-                e_eta: equal_e,
-                e_n: equal_e,
-            },
-        ),
-    ];
-    assert_eq!(exponential_c2, c("c2"), "c₂ must be fitted to the attack");
-    let form = forms[0].1;
+    assert_eq!(fitted_c2, c("c2"), "c₂ must be fitted to the attack");
+    let form = Form { c2: fitted_c2 };
 
     let log2_field = (BFieldElement::P as f64).log2();
     let max_link_terms_per_row = 2.0 * (c("num_cascade_clients") + 1.0);
+    let num_constraints = c("num_constraints");
+    // Round 4 batches along three curves, one per indeterminate: γ over the
+    // DEEP points, μ over the trace columns, and ν over the k + 1 randomized
+    // quotient segments. A curve's degree is one less than the number of
+    // objects it batches.
+    let deep_curve_degrees = (c("num_deep_codeword_components") - 1.0)
+        + (c("num_main_columns") + c("num_aux_columns") - 1.0)
+        + c("num_quotient_segments");
 
     let mut computed: HashMap<&str, Vec<f64>> = HashMap::new();
     let mut computed_fri: HashMap<&str, Vec<f64>> = HashMap::new();
@@ -778,33 +762,11 @@ fn soundness_chapter_agrees_with_code() {
             last_fri_domain_len: (fri.initial_domain().len() >> fri.num_rounds()) as f64,
             num_folding_rounds: fri.num_rounds() as f64,
             max_link_terms_per_row,
+            num_constraints,
+            deep_curve_degrees,
             form,
             fri_variant: FriVariant::Described,
         };
-        for (key, form) in forms {
-            let b = Params { form, ..params }.optimal(Regime::Conjectured);
-            let (c1, c2) = match form {
-                Form::Exponential { c1, c2 } => (c1, c2),
-                Form::Polynomial { e_eta, e_n } => (e_eta, e_n),
-            };
-            let row = sensitivity
-                .get(key)
-                .unwrap_or_else(|| panic!("form `{key}` must be listed"));
-            assert_eq!(4, row.len(), "form `{key}`: wrong number of columns");
-            assert_eq!((c1, c2), (row[0].0, row[1].0), "form `{key}`: constants");
-            let column = if log2_trace_len == MAX_LOG2_PADDED_HEIGHT {
-                2
-            } else {
-                3
-            };
-            let (doc_value, decimals) = row[column];
-            let tolerance = 0.5 * 10_f64.powi(-(decimals as i32)) + 1e-9;
-            assert!(
-                (b.eps_iop() - doc_value).abs() <= tolerance,
-                "form `{key}`, log₂ N = {log2_trace_len}: chapter says {doc_value}, computed {}",
-                b.eps_iop()
-            );
-        }
         let variants = [
             (FriVariant::Described, &mut computed),
             (FriVariant::Implemented, &mut computed_fri),
@@ -868,6 +830,8 @@ fn soundness_chapter_agrees_with_code() {
             last_fri_domain_len: 1.0,
             num_folding_rounds: 0.0,
             max_link_terms_per_row,
+            num_constraints,
+            deep_curve_degrees,
             form,
             fri_variant: FriVariant::Described,
         };

@@ -563,9 +563,12 @@ impl Prover {
         profiler!(start "Fiat-Shamir" ("hash"));
         proof_stream.enqueue(ProofItem::MerkleRoot(aux_merkle_tree.root()));
 
-        // Get the weights with which to compress the many quotients into one.
-        let quotient_combination_weights =
-            proof_stream.sample_scalars(MasterAuxTable::NUM_CONSTRAINTS);
+        // Get the weights with which to compress the many quotients into one:
+        // the powers of one sampled indeterminate.
+        let quotient_combination_weights = powers_of(
+            proof_stream.sample_scalars(1)[0],
+            MasterAuxTable::NUM_CONSTRAINTS,
+        );
         profiler!(stop "Fiat-Shamir");
         profiler!(stop "aux tables");
 
@@ -1866,7 +1869,10 @@ impl Verifier {
         // Sample weights for quotient codeword, which is a part of the
         // combination codeword. See corresponding part in the prover for a more
         // detailed explanation.
-        let quot_codeword_weights = proof_stream.sample_scalars(MasterAuxTable::NUM_CONSTRAINTS);
+        let quot_codeword_weights = powers_of(
+            proof_stream.sample_scalars(1)[0],
+            MasterAuxTable::NUM_CONSTRAINTS,
+        );
         let quot_codeword_weights = Array1::from(quot_codeword_weights);
         let quotient_codeword_merkle_root = proof_stream.dequeue()?.try_into_merkle_root()?;
         profiler!(stop "Fiat-Shamir 1");
@@ -2677,8 +2683,19 @@ impl<'a> Arbitrary<'a> for Stark {
     }
 }
 
+/// The powers `x^0, x^1, …, x^(n-1)`.
+fn powers_of(x: XFieldElement, n: usize) -> Vec<XFieldElement> {
+    std::iter::successors(Some(XFieldElement::ONE), |&p| Some(p * x))
+        .take(n)
+        .collect()
+}
+
 /// Fiat-Shamir-sampled challenges to compress a row into a single
 /// [extension field element][XFieldElement].
+///
+/// Univariate batching: one indeterminate per category, and the weights are
+/// its powers. Main and auxiliary columns form one category: main column `i`
+/// has weight `α^i`, auxiliary column `j` has weight `α^(NUM_MAIN + j)`.
 struct LinearCombinationWeights {
     /// of length [`MasterMainTable::NUM_COLUMNS`]
     main: Array1<XFieldElement>,
@@ -2694,23 +2711,17 @@ struct LinearCombinationWeights {
 }
 
 impl LinearCombinationWeights {
-    const NUM: usize = MasterMainTable::NUM_COLUMNS
-        + MasterAuxTable::NUM_COLUMNS
-        + NUM_RANDOMIZED_QUOTIENT_SEGMENTS
-        + NUM_DEEP_CODEWORD_COMPONENTS;
-
     fn sample(proof_stream: &mut ProofStream) -> Self {
-        const MAIN_END: usize = MasterMainTable::NUM_COLUMNS;
-        const AUX_END: usize = MAIN_END + MasterAuxTable::NUM_COLUMNS;
-        const QUOT_END: usize = AUX_END + NUM_RANDOMIZED_QUOTIENT_SEGMENTS;
-
-        let weights = proof_stream.sample_scalars(Self::NUM);
+        const NUM_MAIN: usize = MasterMainTable::NUM_COLUMNS;
+        let [alpha, beta, gamma] = proof_stream.sample_scalars(3).try_into().unwrap();
+        let mut main_and_aux = powers_of(alpha, NUM_MAIN + MasterAuxTable::NUM_COLUMNS);
+        let aux = main_and_aux.split_off(NUM_MAIN);
 
         Self {
-            main: weights[..MAIN_END].to_vec().into(),
-            aux: weights[MAIN_END..AUX_END].to_vec().into(),
-            quot_segments: weights[AUX_END..QUOT_END].to_vec().into(),
-            deep: weights[QUOT_END..].to_vec().into(),
+            main: main_and_aux.into(),
+            aux: aux.into(),
+            quot_segments: powers_of(beta, NUM_RANDOMIZED_QUOTIENT_SEGMENTS).into(),
+            deep: powers_of(gamma, NUM_DEEP_CODEWORD_COMPONENTS).into(),
         }
     }
 
@@ -3080,11 +3091,11 @@ pub(crate) mod tests {
 
         insta::assert_snapshot!(
             Tip5::hash(&proof),
-            @"07006065669954221773,\
-            14153600161182505684,\
-            09640731320424112563,\
-            17766010165059253668,\
-            15224378157441861615",
+            @"12938148258718364552,\
+            08320300036077520696,\
+            00592138266325268054,\
+            16715090690720903051,\
+            08347713088463873470",
         );
     }
 
@@ -4298,6 +4309,49 @@ pub(crate) mod tests {
     }
 
     #[macro_rules_attr::apply(test)]
+    fn prove_verify_horner_steps() {
+        // Writes 9 words at 1..=9, then reads them back with Horner steps.
+        // The stack holds z₃ z₂ z₁ (all arbitrary), an accumulator, a pointer.
+        let program = triton_program! {
+            push 9 push 8 push 7 push 6 push 5 push 4 push 3 push 2 push 1
+            push 1 write_mem 5 write_mem 4 pop 1
+            push 13 push 12 push 11 push 10 push 9 push 8 push 7 push 6 push 5
+            push 0 push 0 push 0 push 9
+            b_horner3 x_horner3 b_horner3
+            pop 1 write_io 3 pop 5 pop 4
+            halt
+        };
+
+        // The expected accumulator, from the chapter “Instructions” only: a
+        // step is acc·z₃ + c₀·z₂ + c₁·z₁ + c₂, where cⱼ is the word, or the
+        // triple of words, at the j-th address below the pointer. RAM holds i
+        // at address i for 1 ≤ i ≤ 9 and zero everywhere else, so the second
+        // and third step read zeros.
+        let ram = |i: i64| {
+            if (1..=9).contains(&i) {
+                bfe!(i)
+            } else {
+                bfe!(0)
+            }
+        };
+        let xfe_at = |i: i64| xfe!([ram(i - 2), ram(i - 1), ram(i)]);
+        let [z1, z2, z3] = [xfe!([5, 6, 7]), xfe!([8, 9, 10]), xfe!([11, 12, 13])];
+        let step_b =
+            |acc: XFieldElement, p: i64| acc * z3 + z2 * ram(p) + z1 * ram(p - 1) + ram(p - 2);
+        let step_x = |acc: XFieldElement, p: i64| {
+            acc * z3 + xfe_at(p) * z2 + xfe_at(p - 3) * z1 + xfe_at(p - 6)
+        };
+        let expected = step_b(step_x(step_b(XFieldElement::ZERO, 9), 6), -3);
+
+        let program = TestableProgram::new(program);
+        let output = program.clone().run().unwrap();
+        assert_eq!(expected.coefficients.to_vec(), output);
+
+        triton_constraints_evaluate_to_zero(program.clone()).unwrap();
+        program.prove_and_verify();
+    }
+
+    #[macro_rules_attr::apply(test)]
     fn constraints_evaluate_to_zero_on_many_u32_operations() -> ConstraintResult {
         let many_u32_instructions = TestableProgram::new(
             crate::example_programs::PROGRAM_WITH_MANY_U32_INSTRUCTIONS.clone(),
@@ -4573,6 +4627,27 @@ pub(crate) mod tests {
             xx_dot_step             // _ [accumulator; 3] addr_0 addr_1
             write_io 5              // _
 
+            // Horner steps: write 9 words to RAM, then read them back. The
+            // three elements z₁, z₂, z₃ need not be powers of one element,
+            // and are not here. `x_horner3` overwrites `st13` to `st15`,
+            // which hold zeros at this point.
+            push 9 push 8 push 7    // _ [words; 3]
+            push 6 push 5 push 4    // _ [words; 6]
+            push 3 push 2 push 1    // _ [words; 9]
+            push 1                  // _ [words; 9] addr
+            write_mem 5             // _ [words; 4] addr+5
+            write_mem 4             // _ addr+9
+            pop 1                   // _
+            push 13 push 12 push 11 // _ [z₃; 3]
+            push 10 push 9 push 8   // _ [z₃; 3] [z₂; 3]
+            push 7 push 6 push 5    // _ [z₃; 3] [z₂; 3] [z₁; 3]
+            push 0 push 0 push 0    // _ [z₃; 3] [z₂; 3] [z₁; 3] [acc; 3]
+            push 9                  // _ [z₃; 3] [z₂; 3] [z₁; 3] [acc; 3] addr
+            b_horner3               // _ [z₃; 3] [z₂; 3] [z₁; 3] [acc; 3] addr-3
+            x_horner3               // _ [z₃; 3] [z₂; 3] [z₁; 3] [acc; 3] addr-12
+            b_horner3               // _ [z₃; 3] [z₂; 3] [z₁; 3] [acc; 3] addr-15
+            pop 5 pop 5 pop 3       // _
+
             // extension field arithmetic
             push 1 push 2 push 3    // _ [xfe_0; 3]
             push 7 push 8 push 9    // _ [xfe_0; 3] [xfe_1; 3]
@@ -4723,11 +4798,11 @@ pub(crate) mod tests {
     fn program_hash_is_unchanged() {
         insta::assert_snapshot!(
             program_executing_every_instruction().program.hash(),
-            @"16249222752446630867,\
-              09491561388146595314,\
-              17212103075750520093,\
-              13456916676490887543,\
-              03342244920869747600",
+            @"00849581231803158620,\
+              11110317512774129149,\
+              01386634425851158301,\
+              04470986570245588239,\
+              01328595397851246156",
         );
     }
 

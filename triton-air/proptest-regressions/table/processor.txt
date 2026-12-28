@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 003c012ab8c373bd032a68d5201c2e52a4d8f9cfc701d1958434f318067a1fa8 # shrinks to input = _CannotGetHelperVariableForOutOfRangeIndexArgs { index: 6 }
+cc 388a602aec7964cbbf95d7a228503b54d895b94a36a3e24b406ca6599b2be265 # shrinks to input = _CannotGetIndicatorPolynomialForOutOfRangeIndexArgs { index: 16 }
+cc 55549f548c769058f2b55e7355786667bc7873af0495418e4fd59f63a7b555c3 # shrinks to input = _CannotGetOpStackColumnForOutOfRangeIndexArgs { index: 16 }
