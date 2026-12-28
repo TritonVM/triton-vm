@@ -222,7 +222,7 @@ The S-box values of `state_0` through `state_3` are the values that the current 
 1. `(CI - opcode(hash))·(CI - opcode(sponge_absorb))·(CI - opcode(sponge_squeeze))·round_no'`
 1. `RunningEvaluationReceiveChunk' - 🪣·RunningEvaluationReceiveChunk - (🪑^10 + state_0·🪑^9 + state_1·🪑^8 + state_2·🪑^7 + state_3·🪑^6 + state_4·🪑^5 + state_5·🪑^4 + state_6·🪑^3 + state_7·🪑^2 + state_8·🪑 + state_9)`
 1. `(Mode - 0)·(Mode - 2)·(Mode - 3)·(Mode' - 1)·(🥬^5 + state_0·🥬^4 + state_1·🥬^3 + state_2·🥬^2 + state_3·🥬^1 + state_4 - 🫑)`
-1. `(Mode - 0)·(Mode - 2)·(Mode - 3)·(Mode' - 2)·(CI' - opcode(sponge_init))`
+1. `(Mode - 0)·(Mode - 2)·(Mode - 3)·(Mode' - 0)·(Mode' - 1)·(Mode' - 3)·(CI' - opcode(sponge_init))`
 1. `(round_no - 5)·(CI - opcode(sponge_init))·(CI' - CI)`
 1. `(round_no - 5)·(CI - opcode(sponge_init))·(Mode' - Mode)`
 1. `(Mode - 0)·(Mode - 1)·(Mode - 3)·(Mode' - 0)·(Mode' - 2)·(Mode' - 3)`
