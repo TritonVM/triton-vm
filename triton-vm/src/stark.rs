@@ -4715,9 +4715,11 @@ pub(crate) mod tests {
             });
             let padded = [row.clone(), vec![bfe!(0); 2]].concat();
             let expected = padded
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .enumerate()
-                .map(|(k, e)| xfe!([e[0], e[1], e[2]]) * alpha.mod_pow_u32(k as u32))
+                .map(|(k, &e)| xfe!(e) * alpha.mod_pow_u32(k as u32))
                 .sum::<XFieldElement>();
             assert_eq!(expected, horner, "row length {len}");
         }
