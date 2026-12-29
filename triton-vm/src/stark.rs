@@ -175,6 +175,8 @@ pub use ldt_choice::LdtChoice;
 mod obligations;
 pub use obligations::ObligationCheck;
 
+// The derives use the deprecated variant `Fri`.
+#[allow(deprecated)]
 mod ldt_choice {
     use arbitrary::Arbitrary;
     use serde::Deserialize;
