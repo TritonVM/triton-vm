@@ -181,7 +181,8 @@ pub enum ProvingError {
     MalformedObligation(usize),
 
     #[error(
-        "obligation {0} is unsupported, or the claim has more obligations than {0}, or the low-degree test is FRI"
+        "obligation {0} is unsupported, or the claim has more obligations than {0}, \
+         or the low-degree test is FRI"
     )]
     UnsupportedObligation(usize),
 
@@ -241,7 +242,8 @@ pub enum VerificationError {
     MalformedObligation(usize),
 
     #[error(
-        "obligation {0} is unsupported, or the claim has more obligations than {0}, or the low-degree test is FRI"
+        "obligation {0} is unsupported, or the claim has more obligations than {0}, \
+         or the low-degree test is FRI"
     )]
     UnsupportedObligation(usize),
 
