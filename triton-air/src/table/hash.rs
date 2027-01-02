@@ -509,8 +509,7 @@ impl AIR for HashTable {
         let lookup_arg_default_initial = circuit_builder.x_constant(LookupArg::default_initial());
 
         let mode = main_row(Self::MainColumn::Mode);
-        let running_evaluation_hash_input = aux_row(Self::AuxColumn::HashInputRunningEvaluation);
-        let running_evaluation_hash_digest = aux_row(Self::AuxColumn::HashDigestRunningEvaluation);
+        let log_derivative_hash_lookup = aux_row(Self::AuxColumn::HashLookupServerLogDerivative);
         let running_evaluation_sponge = aux_row(Self::AuxColumn::SpongeRunningEvaluation);
         let running_evaluation_receive_chunk =
             aux_row(Self::AuxColumn::ReceiveChunkRunningEvaluation);
@@ -570,10 +569,9 @@ impl AIR for HashTable {
         let mode_is_program_hashing =
             Self::select_mode(circuit_builder, &mode, HashTableMode::ProgramHashing);
         let round_number_is_0 = main_row(Self::MainColumn::RoundNumber);
-        let running_evaluation_hash_input_is_default_initial =
-            running_evaluation_hash_input - running_evaluation_initial.clone();
-        let running_evaluation_hash_digest_is_default_initial =
-            running_evaluation_hash_digest - running_evaluation_initial.clone();
+        // The first row is in program-hashing mode: no lookup yet.
+        let log_derivative_hash_lookup_is_default_initial =
+            log_derivative_hash_lookup - lookup_arg_default_initial.clone();
         let running_evaluation_sponge_is_default_initial =
             running_evaluation_sponge - running_evaluation_initial;
 
@@ -586,8 +584,7 @@ impl AIR for HashTable {
         let mut initial_constraints = vec![
             mode_is_program_hashing,
             round_number_is_0,
-            running_evaluation_hash_input_is_default_initial,
-            running_evaluation_hash_digest_is_default_initial,
+            log_derivative_hash_lookup_is_default_initial,
             running_evaluation_sponge_is_default_initial,
             running_evaluation_receive_chunk_is_initialized_correctly,
             cascade_log_derivative_init_circuit(
@@ -880,8 +877,8 @@ impl AIR for HashTable {
         let compress_program_digest_indeterminate =
             challenge(ChallengeId::CompressProgramDigestIndeterminate);
         let expected_program_digest = challenge(ChallengeId::CompressedProgramDigest);
-        let hash_input_eval_indeterminate = challenge(ChallengeId::HashInputIndeterminate);
-        let hash_digest_eval_indeterminate = challenge(ChallengeId::HashDigestIndeterminate);
+        let hash_lookup_indeterminate = challenge(ChallengeId::HashLookupIndeterminate);
+        let hash_lookup_input_weight = challenge(ChallengeId::HashLookupInputWeight);
         let sponge_indeterminate = challenge(ChallengeId::SpongeIndeterminate);
 
         let mode = current_main_row(Self::MainColumn::Mode);
@@ -889,10 +886,9 @@ impl AIR for HashTable {
         let round_number = current_main_row(Self::MainColumn::RoundNumber);
         let running_evaluation_receive_chunk =
             current_aux_row(Self::AuxColumn::ReceiveChunkRunningEvaluation);
-        let running_evaluation_hash_input =
-            current_aux_row(Self::AuxColumn::HashInputRunningEvaluation);
-        let running_evaluation_hash_digest =
-            current_aux_row(Self::AuxColumn::HashDigestRunningEvaluation);
+        let log_derivative_hash_lookup =
+            current_aux_row(Self::AuxColumn::HashLookupServerLogDerivative);
+        let input_compression = current_aux_row(Self::AuxColumn::HashInputCompression);
         let running_evaluation_sponge = current_aux_row(Self::AuxColumn::SpongeRunningEvaluation);
 
         let mode_next = next_main_row(Self::MainColumn::Mode);
@@ -900,10 +896,10 @@ impl AIR for HashTable {
         let round_number_next = next_main_row(Self::MainColumn::RoundNumber);
         let running_evaluation_receive_chunk_next =
             next_aux_row(Self::AuxColumn::ReceiveChunkRunningEvaluation);
-        let running_evaluation_hash_input_next =
-            next_aux_row(Self::AuxColumn::HashInputRunningEvaluation);
-        let running_evaluation_hash_digest_next =
-            next_aux_row(Self::AuxColumn::HashDigestRunningEvaluation);
+        let log_derivative_hash_lookup_next =
+            next_aux_row(Self::AuxColumn::HashLookupServerLogDerivative);
+        let input_compression_next = next_aux_row(Self::AuxColumn::HashInputCompression);
+        let multiplicity_next = next_main_row(Self::MainColumn::HashLookupMultiplicity);
         let running_evaluation_sponge_next = next_aux_row(Self::AuxColumn::SpongeRunningEvaluation);
 
         let [state_0, state_1, state_2, state_3] =
@@ -970,7 +966,7 @@ impl AIR for HashTable {
         // Enforce the corresponding reset to round number 0 explicitly; without
         // it, the round number could leave its legal range `0..=NUM_ROUNDS`
         // after a `sponge_init` row, which would collapse the round-number-
-        // gated evaluation-argument constraints (e.g. the hash digest).
+        // gated constraints (e.g. those of the lookup multiplicity).
         let if_ci_is_sponge_init_then_round_number_next_is_0 =
             Self::instruction_deselector(circuit_builder, &ci, Instruction::SpongeInit)
                 * round_number_next.clone();
@@ -1057,51 +1053,42 @@ impl AIR for HashTable {
 
         // Evaluation Arguments
 
-        // If (and only if) the row number in the next row is 0 and the mode in
-        // the next row is `hash`, update running evaluation “hash input.”
-        let running_evaluation_hash_input_remains =
-            running_evaluation_hash_input_next.clone() - running_evaluation_hash_input.clone();
-        let tip5_input = state_next[..tip5::RATE].to_owned();
-        let compressed_row_from_processor = tip5_input
-            .into_iter()
+        // The input of a permutation in hash mode is compressed in its first
+        // row and carried through its rounds.
+        let compressed_input_next = state_next[..tip5::RATE]
+            .iter()
             .zip_eq(state_weights[..tip5::RATE].iter())
-            .map(|(state, weight)| weight.clone() * state)
-            .sum();
-
-        let running_evaluation_hash_input_updates = running_evaluation_hash_input_next
-            - hash_input_eval_indeterminate * running_evaluation_hash_input
-            - compressed_row_from_processor;
-        let running_evaluation_hash_input_is_updated_correctly =
+            .map(|(state, weight)| weight.clone() * state.clone())
+            .sum::<ConstraintCircuitMonad<_>>();
+        let input_compression_is_carried_or_set =
             Self::round_number_deselector(circuit_builder, &round_number_next, 0)
                 * Self::mode_deselector(circuit_builder, &mode_next, HashTableMode::Hash)
-                * running_evaluation_hash_input_updates
-                + round_number_next.clone() * running_evaluation_hash_input_remains.clone()
-                + (circuit_builder.b_constant(HashTableMode::Hash) - mode_next.clone())
-                    * running_evaluation_hash_input_remains;
+                * (input_compression_next.clone() - compressed_input_next)
+                + round_number_next.clone() * (input_compression_next.clone() - input_compression);
 
-        // If (and only if) the row number in the next row is NUM_ROUNDS and the
-        // current instruction in the next row corresponds to `hash`, update
-        // running evaluation “hash digest.”
+        // In the last round of a permutation in hash mode, the log derivative
+        // absorbs the (input, digest) pair with its multiplicity; otherwise,
+        // it remains.
         let round_number_next_is_num_rounds =
             round_number_next.clone() - constant(NUM_ROUNDS as u64);
-        let running_evaluation_hash_digest_remains =
-            running_evaluation_hash_digest_next.clone() - running_evaluation_hash_digest.clone();
-        let hash_digest = state_next[..Digest::LEN].to_owned();
-        let compressed_row_hash_digest = hash_digest
-            .into_iter()
+        let log_derivative_hash_lookup_remains =
+            log_derivative_hash_lookup_next.clone() - log_derivative_hash_lookup.clone();
+        let compressed_digest_next = state_next[..Digest::LEN]
+            .iter()
             .zip_eq(state_weights[..Digest::LEN].iter())
-            .map(|(state, weight)| weight.clone() * state)
-            .sum();
-        let running_evaluation_hash_digest_updates = running_evaluation_hash_digest_next
-            - hash_digest_eval_indeterminate * running_evaluation_hash_digest
-            - compressed_row_hash_digest;
-        let running_evaluation_hash_digest_is_updated_correctly =
+            .map(|(state, weight)| weight.clone() * state.clone())
+            .sum::<ConstraintCircuitMonad<_>>();
+        let pair_next = hash_lookup_input_weight * input_compression_next + compressed_digest_next;
+        let log_derivative_hash_lookup_updates = log_derivative_hash_lookup_remains.clone()
+            * (hash_lookup_indeterminate - pair_next)
+            - multiplicity_next;
+        let log_derivative_hash_lookup_is_updated_correctly =
             Self::round_number_deselector(circuit_builder, &round_number_next, NUM_ROUNDS)
                 * Self::mode_deselector(circuit_builder, &mode_next, HashTableMode::Hash)
-                * running_evaluation_hash_digest_updates
-                + round_number_next_is_num_rounds * running_evaluation_hash_digest_remains.clone()
+                * log_derivative_hash_lookup_updates
+                + round_number_next_is_num_rounds * log_derivative_hash_lookup_remains.clone()
                 + Self::select_mode(circuit_builder, &mode_next, HashTableMode::Hash)
-                    * running_evaluation_hash_digest_remains;
+                    * log_derivative_hash_lookup_remains;
 
         // The running evaluation for “Sponge” updates correctly.
         let compressed_row_next = state_weights[..tip5::RATE]
@@ -1168,8 +1155,8 @@ impl AIR for HashTable {
             if_mode_is_pad_then_mode_next_is_pad,
             capacity_doesnt_change_at_section_start_when_program_hashing_or_absorbing,
             if_round_number_next_is_0_and_ci_next_is_squeeze_then_state_doesnt_change,
-            running_evaluation_hash_input_is_updated_correctly,
-            running_evaluation_hash_digest_is_updated_correctly,
+            input_compression_is_carried_or_set,
+            log_derivative_hash_lookup_is_updated_correctly,
             running_evaluation_sponge_is_updated_correctly,
             Self::cascade_log_derivative_update_circuit(
                 circuit_builder,

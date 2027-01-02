@@ -8,6 +8,7 @@ use air::table::op_stack;
 use air::table::processor;
 use air::table::ram;
 use air::table_column::HashMainColumn::CI;
+use air::table_column::HashMainColumn::HashLookupMultiplicity;
 use air::table_column::MasterMainColumn;
 use arbitrary::Arbitrary;
 use indexmap::IndexMap;
@@ -65,8 +66,13 @@ pub struct AlgebraicExecutionTrace {
     pub program_hash_trace: Array2<BFieldElement>,
 
     /// For the `hash` instruction, the hash trace records the internal state of
-    /// the Tip5 permutation for each round.
+    /// the Tip5 permutation for each round. Every distinct input appears once;
+    /// the last round of its permutation holds how often it was hashed.
     pub hash_trace: Array2<BFieldElement>,
+
+    /// For every distinct input in the [hash trace](Self::hash_trace), the
+    /// index of its permutation.
+    pub hash_trace_permutations: IndexMap<[BFieldElement; tip5::STATE_SIZE], usize>,
 
     /// For the Sponge instructions, i.e., `sponge_init`, `sponge_absorb`,
     /// `sponge_absorb_mem`, and `sponge_squeeze`, the Sponge trace records the
@@ -148,6 +154,7 @@ impl AlgebraicExecutionTrace {
             ram_trace: Array2::default([0, RAM_WIDTH]),
             program_hash_trace: Array2::default([0, HASH_WIDTH]),
             hash_trace: Array2::default([0, HASH_WIDTH]),
+            hash_trace_permutations: IndexMap::new(),
             sponge_trace: Array2::default([0, HASH_WIDTH]),
             u32_entries: IndexMap::new(),
             cascade_table_lookup_multiplicities: IndexMap::new(),
@@ -308,11 +315,29 @@ impl AlgebraicExecutionTrace {
         trace: PermutationTrace,
         cascade_entry_indices: &mut CascadeEntryIndexCache,
     ) {
+        let rows_per_permutation = trace.len();
+        let multiplicity_of = |permutation: usize| {
+            [
+                rows_per_permutation * permutation + rows_per_permutation - 1,
+                HashLookupMultiplicity.main_index(),
+            ]
+        };
+        if let Some(&permutation) = self.hash_trace_permutations.get(&trace[0]) {
+            self.hash_trace[multiplicity_of(permutation)].increment();
+            return;
+        }
+        self.hash_trace_permutations
+            .insert(trace[0], self.hash_trace_permutations.len());
+
         self.increase_lookup_multiplicities(trace, cascade_entry_indices);
         let mut hash_trace_addendum = table::hash::trace_to_table_rows(trace);
         hash_trace_addendum
             .slice_mut(s![.., CI.main_index()])
             .fill(Instruction::Hash.opcode_b());
+        hash_trace_addendum[[
+            rows_per_permutation - 1,
+            HashLookupMultiplicity.main_index(),
+        ]] = bfe!(1);
         self.hash_trace
             .append(ROW_AXIS, hash_trace_addendum.view())
             .expect("shapes must be identical");

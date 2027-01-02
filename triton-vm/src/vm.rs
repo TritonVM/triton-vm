@@ -386,6 +386,26 @@ impl VMState {
                 hvs[2] = ram_read(self.op_stack[1] + bfe!(1));
                 hvs[3] = ram_read(self.op_stack[1] + bfe!(2));
             }
+            Instruction::XAbsorbHorner3 => {
+                let alpha = self.absorb_horner_alpha();
+                let alpha_squared = alpha * alpha;
+                let alpha_cubed = alpha_squared * alpha;
+                hvs[..3].copy_from_slice(&alpha_squared.coefficients);
+                hvs[3..6].copy_from_slice(&alpha_cubed.coefficients);
+            }
+            Instruction::BAbsorbHorner10 => {
+                let alpha = self.absorb_horner_alpha();
+                let accumulator = xfe!([self.op_stack[10], self.op_stack[11], self.op_stack[12]]);
+                let words: [BFieldElement; tip5::RATE] = std::array::from_fn(|i| self.op_stack[i]);
+                let first = Self::b_absorb_horner_accumulator(accumulator, alpha, &words[..3]);
+                let second = Self::b_absorb_horner_accumulator(first, alpha, &words[3..6]);
+                let third = Self::b_absorb_horner_accumulator(second, alpha, &words[6..9]);
+                hvs[..3].copy_from_slice(&(alpha * alpha).coefficients);
+                hvs[3..6].copy_from_slice(&(alpha * alpha * alpha).coefficients);
+                hvs[6..9].copy_from_slice(&first.coefficients);
+                hvs[9..12].copy_from_slice(&second.coefficients);
+                hvs[12..].copy_from_slice(&third.coefficients);
+            }
             Instruction::BHorner3 | Instruction::XHorner3 => {
                 let num_words = Self::horner_num_words(current_instruction);
                 for (i, hv) in hvs.iter_mut().enumerate().take(num_words) {
@@ -471,6 +491,8 @@ impl VMState {
             Instruction::XbDotStep => self.xb_dot_step()?,
             Instruction::BHorner3 => self.horner_step(false),
             Instruction::XHorner3 => self.horner_step(true),
+            Instruction::XAbsorbHorner3 => self.x_absorb_horner3(false)?,
+            Instruction::BAbsorbHorner10 => self.x_absorb_horner3(true)?,
         };
         let op_stack_calls = self.stop_recording_op_stack_calls();
         co_processor_calls.extend(op_stack_calls);
@@ -762,7 +784,7 @@ impl VMState {
             sponge.state[i] = element;
 
             // not enough helper variables – overwrite part of the stack :(
-            if i < tip5::RATE - NUM_HELPER_VARIABLE_REGISTERS {
+            if i < tip5::RATE - 6 {
                 self.op_stack[i] = element;
             }
         }
@@ -1165,6 +1187,75 @@ impl VMState {
         Ok(ram_calls)
     }
 
+    /// The indeterminate of [`XAbsorbHorner3`](Instruction::XAbsorbHorner3), in
+    /// `st13..=15`.
+    fn absorb_horner_alpha(&self) -> XFieldElement {
+        xfe!([self.op_stack[13], self.op_stack[14], self.op_stack[15]])
+    }
+
+    /// The accumulator after one [`XAbsorbHorner3`](Instruction::XAbsorbHorner3):
+    /// Horner's rule at `alpha` over the first 9 of the 10 `words`, read as 3
+    /// extension field elements of 3 consecutive words each, coefficient of
+    /// `x⁰` first; the first element is the highest coefficient. The last word
+    /// is no coefficient.
+    pub fn x_absorb_horner3_accumulator(
+        accumulator: XFieldElement,
+        alpha: XFieldElement,
+        words: &[BFieldElement; tip5::RATE],
+    ) -> XFieldElement {
+        let coefficient = |j: usize| xfe!([words[3 * j], words[3 * j + 1], words[3 * j + 2]]);
+        (0..3).fold(accumulator, |acc, j| acc * alpha + coefficient(j))
+    }
+
+    /// The accumulator after Horner's rule at `alpha` over the base field
+    /// `words`, the first the highest coefficient; for
+    /// [`BAbsorbHorner10`](Instruction::BAbsorbHorner10) all 10 words.
+    pub fn b_absorb_horner_accumulator(
+        accumulator: XFieldElement,
+        alpha: XFieldElement,
+        words: &[BFieldElement],
+    ) -> XFieldElement {
+        words.iter().fold(accumulator, |acc, &w| acc * alpha + w)
+    }
+
+    /// Absorb `st0..=9` into the Sponge and fold them into the accumulator in
+    /// `st10..=12`, with the indeterminate in `st13..=15`, as base field
+    /// coefficients if `base` and as 3 extension field elements otherwise;
+    /// then replace `st0..=9` with the next 10 words of secret input, `st0`
+    /// the first.
+    fn x_absorb_horner3(&mut self, base: bool) -> InstructionResult<Vec<CoProcessorCall>> {
+        let input_len = self.secret_individual_tokens.len();
+        if input_len < tip5::RATE {
+            return Err(InstructionError::EmptySecretInput(input_len));
+        }
+        let words: [BFieldElement; tip5::RATE] = std::array::from_fn(|i| self.op_stack[i]);
+        let Some(ref mut sponge) = self.sponge else {
+            return Err(InstructionError::SpongeNotInitialized);
+        };
+        sponge.state[..tip5::RATE].copy_from_slice(&words);
+        let tip5_trace = sponge.trace();
+
+        let alpha = self.absorb_horner_alpha();
+        let accumulator = xfe!([self.op_stack[10], self.op_stack[11], self.op_stack[12]]);
+        let accumulator = if base {
+            Self::b_absorb_horner_accumulator(accumulator, alpha, &words)
+        } else {
+            Self::x_absorb_horner3_accumulator(accumulator, alpha, &words)
+        };
+        for i in 0..tip5::RATE {
+            self.op_stack[i] = self.secret_individual_tokens.pop_front().unwrap();
+        }
+        for (i, &c) in accumulator.coefficients.iter().enumerate() {
+            self.op_stack[10 + i] = c;
+        }
+
+        self.instruction_pointer += 1;
+        Ok(vec![CoProcessorCall::Tip5Trace(
+            Instruction::SpongeAbsorb,
+            Box::new(tip5_trace),
+        )])
+    }
+
     /// Number of RAM words a Horner step reads.
     fn horner_num_words(instruction: Instruction) -> usize {
         match instruction {
@@ -1279,6 +1370,15 @@ impl VMState {
         row[Col::HV3.main_index()] = helper_variables[3];
         row[Col::HV4.main_index()] = helper_variables[4];
         row[Col::HV5.main_index()] = helper_variables[5];
+        row[Col::HV6.main_index()] = helper_variables[6];
+        row[Col::HV7.main_index()] = helper_variables[7];
+        row[Col::HV8.main_index()] = helper_variables[8];
+        row[Col::HV9.main_index()] = helper_variables[9];
+        row[Col::HV10.main_index()] = helper_variables[10];
+        row[Col::HV11.main_index()] = helper_variables[11];
+        row[Col::HV12.main_index()] = helper_variables[12];
+        row[Col::HV13.main_index()] = helper_variables[13];
+        row[Col::HV14.main_index()] = helper_variables[14];
 
         row
     }
@@ -1748,7 +1848,9 @@ pub(crate) mod tests {
                 construct_test_program_for_instruction(test_instruction);
             let public_input = PublicInput::from(bfe_array![0]);
             let mock_digests = [Digest::default()];
-            let non_determinism = NonDeterminism::from(bfe_array![0]).with_digests(mock_digests);
+            // enough secret input for the instructions that read the most of it
+            let secret_input = bfe_array![0; tip5::RATE];
+            let non_determinism = NonDeterminism::from(secret_input).with_digests(mock_digests);
 
             let mut vm_state = VMState::new(program, public_input, non_determinism);
             let_assert!(Ok(()) = vm_state.run());

@@ -455,7 +455,12 @@ impl StirParams {
 
     /// The terms of the chapter for slack η, given the outer bounds at η and
     /// the radius δ_0 of the initial word, and slack η'_i of every full round
-    /// i = 1, …, M, as `eta_rounds[i - 1]`.
+    /// i = 1, …, M, as `eta_rounds[i - 1]`. If `log` is given, it receives
+    /// one line with the terms of each full round and one with the totals.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the optional log of the per-round terms is the eighth"
+    )]
     fn bounds(
         &self,
         params: &Params,
@@ -464,6 +469,7 @@ impl StirParams {
         eta: f64,
         eta_rounds: &[f64],
         theorem_4_1: bool,
+        mut log: Option<&mut Vec<String>>,
     ) -> Option<StirBounds> {
         let log2_e = params.log2_ext_field();
         let q = log2_e.exp2();
@@ -567,6 +573,19 @@ impl StirParams {
             fold_max = fold_max.max(fold.log2());
             out_max = out_max.max(out.log2());
             shift_max = shift_max.max(shift.log2());
+            if let Some(log) = log.as_deref_mut() {
+                log.push(format!(
+                    "round {}: log2 η' = {:.2}, out = {:.2}, shift = {:.2} + {:.2} + {:.2} \
+                     (queries + degree correction + fold), out + shift = {:.2}",
+                    (per_round.len() - 3) / 2,
+                    eta_rounds.log2(),
+                    out.log2(),
+                    queries.log2(),
+                    degree_correction.log2(),
+                    fold.log2(),
+                    (out + shift).log2(),
+                ));
+            }
             per_round.extend([out.log2(), shift.log2()]);
             sum += out + shift;
             prev_delta = delta;
@@ -576,6 +595,16 @@ impl StirParams {
         sum += final_queries;
 
         let outer_sum = outer_terms.into_iter().map(f64::exp2).sum::<f64>();
+        if let Some(log) = log {
+            log.push(format!(
+                "first fold = {:.2}, final = {:.2}, outer = {outer_terms:.2?}, \
+                 sum of rounds 1 to M = {:.2}, eps_iop = {:.2}",
+                first_fold.log2(),
+                final_queries.log2(),
+                (sum - first_fold - final_queries).log2(),
+                (sum + outer_sum).log2(),
+            ));
+        }
 
         Some(StirBounds {
             outer,
@@ -603,6 +632,18 @@ impl StirParams {
     /// optimized for each round in turn, from the best common value of all
     /// rounds, which keeps every round's constraints satisfied.
     fn optimal(&self, params: &Params, regime: Regime, theorem_4_1: bool) -> StirBounds {
+        self.optimal_logged(params, regime, theorem_4_1).0
+    }
+
+    /// [`Self::optimal`], with a log of the search for the chosen η: for each
+    /// round, the candidates η'_i whose computed log₂ ε_IOP is within 10⁻¹²
+    /// of the smallest, printed in full, then the terms of every round.
+    fn optimal_logged(
+        &self,
+        params: &Params,
+        regime: Regime,
+        theorem_4_1: bool,
+    ) -> (StirBounds, Vec<String>) {
         let grid = || (50..1500).step_by(5).map(|j| (-f64::from(j) / 50.0).exp2());
         let best = |candidates: Vec<(f64, StirBounds)>| {
             candidates.into_iter().reduce(|best, c| {
@@ -621,12 +662,17 @@ impl StirParams {
                     Regime::Conjectured => params.conjectured(eta)?,
                 };
                 let bounds = |eta_rounds: &[f64]| {
-                    self.bounds(params, regime, outer, eta, eta_rounds, theorem_4_1)
+                    self.bounds(params, regime, outer, eta, eta_rounds, theorem_4_1, None)
                 };
                 let common = grid()
                     .filter_map(|e| Some((e, bounds(&vec![e; num_rounds])?)))
                     .collect_vec();
                 let (common, mut result) = best(common)?;
+                let mut log = vec![format!(
+                    "log2 η = {:.2}, common log2 η' = {:.2}",
+                    eta.log2(),
+                    common.log2()
+                )];
                 let mut eta_rounds = vec![common; num_rounds];
                 for i in 0..num_rounds {
                     let candidates = grid()
@@ -636,15 +682,139 @@ impl StirParams {
                             Some((e, bounds(&trial)?))
                         })
                         .collect_vec();
-                    if let Some((e, b)) = best(candidates) {
-                        eta_rounds[i] = e;
-                        result = b;
-                    }
+                    let Some((e, b)) = best(candidates.clone()) else {
+                        continue;
+                    };
+                    let near = candidates
+                        .iter()
+                        .filter(|(_, c)| c.eps_iop - b.eps_iop <= 1e-12)
+                        .map(|(e, c)| format!("{:.2}: {:?}", e.log2(), c.eps_iop))
+                        .join(", ");
+                    log.push(format!(
+                        "round {}: chose log2 η' = {:.2}; log2 η' and computed log2 ε_IOP: {near}",
+                        i + 1,
+                        e.log2()
+                    ));
+                    eta_rounds[i] = e;
+                    result = b;
                 }
-                Some(result)
+                self.bounds(
+                    params,
+                    regime,
+                    outer,
+                    eta,
+                    &eta_rounds,
+                    theorem_4_1,
+                    Some(&mut log),
+                );
+                Some((result, log))
             })
-            .reduce(|best, b| if b.eps_iop < best.eps_iop { b } else { best })
+            .reduce(|best, b| {
+                if b.0.eps_iop < best.0.eps_iop {
+                    b
+                } else {
+                    best
+                }
+            })
             .unwrap()
+    }
+}
+
+/// The parameters that do not depend on the trace length, from the constants
+/// table of the chapter on Soundness. The other fields are 0.
+fn base_params(constants: &HashMap<String, Row>) -> Params {
+    let c = |key| constant(constants, key);
+    // Round 4 batches along three curves, one per indeterminate: γ over the
+    // DEEP points, μ over the trace columns, and ν over the k + 1 randomized
+    // quotient segments. A curve's degree is its largest exponent: one less
+    // than the number of objects for γ and ν, and the largest exponent of a
+    // column's weight for μ, as the leaf layout leaves some exponents unused.
+    let deep_curve_degrees = (c("num_deep_codeword_components") - 1.0)
+        + c("max_column_weight_exponent")
+        + c("num_quotient_segments");
+    Params {
+        log2_field: (BFieldElement::P as f64).log2(),
+        num_queries: c("num_queries"),
+        num_segments: c("num_quotient_segments"),
+        trace_len: 0.0,
+        randomized_trace_len: 0.0,
+        fri_domain_len: 0.0,
+        last_fri_domain_len: 0.0,
+        num_folding_rounds: 0.0,
+        max_link_terms_per_row: 2.0 * (c("num_cascade_clients") + 1.0),
+        num_constraints: c("num_constraints"),
+        deep_curve_degrees,
+        form: Form { c2: c("c2") },
+        fri_variant: FriVariant::Described,
+    }
+}
+
+/// The STIR instance of `Stark::default()` for traces of length
+/// 2^`log2_trace_len`, and the parameters of the chapter on STIR soundness
+/// for it, with the length-independent ones from `base`.
+fn stir_chapter_params(stark: &Stark, log2_trace_len: u32, base: &Params) -> (StirParams, Params) {
+    let stir = stark.stir(1 << log2_trace_len).unwrap();
+    let (folding_factor, rounds, final_queries, _) = stir.soundness_parameters();
+    let initial_domain_len = stir.initial_domain().len() as f64;
+    let expansion_factor = f64::from(1_u32 << stark.log2_ldt_expansion_factor);
+    let stir_params = StirParams::new(
+        folding_factor as f64,
+        initial_domain_len,
+        initial_domain_len / expansion_factor,
+        rounds
+            .into_iter()
+            .map(|(t, s)| (t as f64, s as f64))
+            .collect(),
+        final_queries as f64,
+        base.log2_field,
+    );
+    let randomized_trace_len =
+        Stark::randomized_trace_len(1 << log2_trace_len, Stark::num_trace_randomizers(&stir));
+    let params = Params {
+        num_queries: 0.0,
+        num_segments: base.num_segments,
+        trace_len: (randomized_trace_len / 2) as f64,
+        randomized_trace_len: stir_params.initial_degree,
+        fri_domain_len: initial_domain_len,
+        last_fri_domain_len: 1.0,
+        num_folding_rounds: 0.0,
+        fri_variant: FriVariant::Described,
+        ..*base
+    };
+    (stir_params, params)
+}
+
+/// Prints the search of `StirParams::optimal` and the terms of every round,
+/// at N = 2^28 in the conjectured regime, for the factor 3 + 485 + 4 = 492 of
+/// ε_μνγ and for the factor 3 + 481 + 4 = 488 that n_main + n_aux − 1 in place
+/// of the curve degree P_aux + L_main − 1 would give. The chapter on STIR
+/// soundness quotes this output.
+///
+/// `cargo test --release -p triton-vm --lib -- stir_search_at_max_length --ignored --nocapture`
+#[test]
+#[ignore = "prints the data the chapter on STIR soundness quotes"]
+fn stir_search_at_max_length() {
+    let spec = std::fs::read_to_string(Path::new(SPEC_PATH)).unwrap();
+    let constants = read_table(&spec, CONSTANTS_MARKERS);
+    let c = |key| constant(&constants, key);
+    let base = base_params(&constants);
+    let unused_exponents =
+        c("max_column_weight_exponent") - (c("num_main_columns") + c("num_aux_columns") - 1.0);
+    for deep_curve_degrees in [
+        base.deep_curve_degrees,
+        base.deep_curve_degrees - unused_exponents,
+    ] {
+        let base = Params {
+            deep_curve_degrees,
+            ..base
+        };
+        let (stir_params, params) =
+            stir_chapter_params(&Stark::default(), MAX_LOG2_PADDED_HEIGHT, &base);
+        let (_, log) = stir_params.optimal_logged(&params, Regime::Conjectured, false);
+        println!("factor {deep_curve_degrees}:");
+        for line in log {
+            println!("  {line}");
+        }
     }
 }
 
@@ -703,6 +873,10 @@ fn soundness_chapter_agrees_with_code() {
         ("num_main_columns", MasterMainTable::NUM_COLUMNS as f64),
         ("num_aux_columns", MasterAuxTable::NUM_COLUMNS as f64),
         (
+            "max_column_weight_exponent",
+            (MAIN_WEIGHT_SHIFT + MAIN_LEAF_WORDS - 1) as f64,
+        ),
+        (
             "num_deep_codeword_components",
             NUM_DEEP_CODEWORD_COMPONENTS as f64,
         ),
@@ -733,18 +907,14 @@ fn soundness_chapter_agrees_with_code() {
     let fitted_c2 =
         ceil2((attack_log2_bad - attack_log2_n) * attack_eta / binary_entropy(c("attack_rate")));
     assert_eq!(fitted_c2, c("c2"), "c₂ must be fitted to the attack");
-    let form = Form { c2: fitted_c2 };
-
-    let log2_field = (BFieldElement::P as f64).log2();
-    let max_link_terms_per_row = 2.0 * (c("num_cascade_clients") + 1.0);
-    let num_constraints = c("num_constraints");
-    // Round 4 batches along three curves, one per indeterminate: γ over the
-    // DEEP points, μ over the trace columns, and ν over the k + 1 randomized
-    // quotient segments. A curve's degree is one less than the number of
-    // objects it batches.
-    let deep_curve_degrees = (c("num_deep_codeword_components") - 1.0)
-        + (c("num_main_columns") + c("num_aux_columns") - 1.0)
-        + c("num_quotient_segments");
+    let Params {
+        log2_field,
+        max_link_terms_per_row,
+        num_constraints,
+        deep_curve_degrees,
+        form,
+        ..
+    } = base_params(&constants);
 
     let mut computed: HashMap<&str, Vec<f64>> = HashMap::new();
     let mut computed_fri: HashMap<&str, Vec<f64>> = HashMap::new();
@@ -803,38 +973,8 @@ fn soundness_chapter_agrees_with_code() {
 
     let mut computed_stir: HashMap<&str, Vec<f64>> = HashMap::new();
     for log2_trace_len in LOG2_TRACE_LENGTHS {
-        let stir = stark.stir(1 << log2_trace_len).unwrap();
-        let (folding_factor, rounds, final_queries, _) = stir.soundness_parameters();
-        let initial_domain_len = stir.initial_domain().len() as f64;
-        let expansion_factor = f64::from(1_u32 << stark.log2_ldt_expansion_factor);
-        let stir_params = StirParams::new(
-            folding_factor as f64,
-            initial_domain_len,
-            initial_domain_len / expansion_factor,
-            rounds
-                .into_iter()
-                .map(|(t, s)| (t as f64, s as f64))
-                .collect(),
-            final_queries as f64,
-            log2_field,
-        );
-        let randomized_trace_len =
-            Stark::randomized_trace_len(1 << log2_trace_len, Stark::num_trace_randomizers(&stir));
-        let params = Params {
-            log2_field,
-            num_queries: 0.0,
-            num_segments: c("num_quotient_segments"),
-            trace_len: (randomized_trace_len / 2) as f64,
-            randomized_trace_len: stir_params.initial_degree,
-            fri_domain_len: initial_domain_len,
-            last_fri_domain_len: 1.0,
-            num_folding_rounds: 0.0,
-            max_link_terms_per_row,
-            num_constraints,
-            deep_curve_degrees,
-            form,
-            fri_variant: FriVariant::Described,
-        };
+        let (stir_params, params) =
+            stir_chapter_params(&stark, log2_trace_len, &base_params(&constants));
         for regime in [Regime::Proven, Regime::Conjectured] {
             let b = stir_params.optimal(&params, regime, false);
             let b_theorem_4_1 = stir_params.optimal(&params, regime, true);

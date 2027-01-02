@@ -61,6 +61,9 @@ use crate::table::master_table::all_quotients_combined_in_points;
 use crate::table::master_table::evaluate_randomized_interpolant_into;
 use crate::table::master_table::evaluate_randomized_interpolant_on_short_domain;
 use crate::table::master_table::max_degree_with_origin;
+use crate::table::master_table::merkle_leaf;
+#[cfg(test)]
+use crate::table::master_table::merkle_leaf_words;
 use crate::table::master_table::offset_rng_seed;
 
 /// The largest log₂ of the padded height that the verifier accepts.
@@ -226,6 +229,11 @@ pub struct Prover {
     /// uniformly at random, and independently of all other input. No
     /// information about it must reach the verifier.
     randomness_seed: <StdRng as SeedableRng>::Seed,
+
+    /// The smallest padded height of a proof: the padded height is the larger
+    /// of the [AET][AlgebraicExecutionTrace]'s and the power of two at least
+    /// this. Default 0. See [`Prover::set_min_padded_height`].
+    min_padded_height: usize,
 }
 
 /// The verifier for Triton VM's [zs-STARK](Stark). The core method is
@@ -425,7 +433,20 @@ impl Prover {
         Self {
             parameters,
             randomness_seed: random(),
+            min_padded_height: 0,
         }
+    }
+
+    /// Pad every proof to at least `min_padded_height` rows, rounded up to a
+    /// power of two. A proof that carries obligations needs this if their
+    /// domain is that of a larger padded height than its trace has: the
+    /// obligations are then direct instead of unsupported. Padding rows are
+    /// constrained like any other, and the verifier reads the padded height
+    /// from the proof, so it needs no change.
+    #[must_use]
+    pub fn set_min_padded_height(mut self, min_padded_height: usize) -> Self {
+        self.min_padded_height = min_padded_height;
+        self
     }
 
     /// Manually set the seed for the randomness used during
@@ -480,7 +501,9 @@ impl Prover {
         profiler!(stop "Fiat-Shamir: claim");
 
         profiler!(start "derive additional parameters");
-        let padded_height = aet.padded_height();
+        let padded_height = aet
+            .padded_height()
+            .max(self.min_padded_height.next_power_of_two());
         Self::ensure_verifiable_padded_height(padded_height)?;
         let ldt = self.parameters.ldt(padded_height)?;
         let num_trace_randomizers = Stark::num_trace_randomizers(&*ldt);
@@ -950,10 +973,10 @@ impl Prover {
         profiler!(stop "open trace leafs");
 
         profiler!(start "open obligations");
-        for (codewords, merkle_tree) in obligation_openings {
+        for (rows, merkle_tree) in obligation_openings {
             let values = revealed_current_row_indices
                 .iter()
-                .flat_map(|&i| crate::obligation::row(&codewords, i))
+                .flat_map(|&i| rows.row(i))
                 .collect();
             let authentication_structure =
                 merkle_tree.authentication_structure(&revealed_current_row_indices)?;
@@ -991,13 +1014,13 @@ impl Prover {
                 if witness.coefficients.iter().any(|c| c.len() > degree_bound) {
                     return Err(mismatch());
                 }
-                let (expected, codewords, merkle_tree) = witness
+                let (expected, rows, merkle_tree) = witness
                     .commit(obligation.degree_bound)
                     .ok_or_else(mismatch)?;
                 if &expected != obligation {
                     return Err(mismatch());
                 }
-                Ok((codewords, merkle_tree, witness.polynomials()))
+                Ok((rows, merkle_tree, witness.polynomials()))
             })
             .collect()
     }
@@ -2162,7 +2185,7 @@ impl Verifier {
             .par_iter()
             .map(|row| row.as_slice())
             .map(XFieldElement::bfe_slice)
-            .map(Tip5::hash_varlen)
+            .map(merkle_leaf)
             .collect();
         profiler!(stop "dequeue auxiliary elements");
 
@@ -2508,6 +2531,15 @@ impl Stark {
         max_degree_supported_by_that_smallest_arithmetic_domain as isize
     }
 
+    /// The length of the trace domain of a proof with padded height
+    /// `padded_height`: half the length of the randomized trace domain. It is
+    /// larger than `padded_height` if the number of trace randomizers is.
+    pub fn trace_domain_len(&self, padded_height: usize) -> Result<usize, LdtParameterError> {
+        let ldt = self.ldt(padded_height)?;
+        let num_trace_randomizers = Self::num_trace_randomizers(&*ldt);
+        Ok(Self::randomized_trace_len(padded_height, num_trace_randomizers) / 2)
+    }
+
     /// The degree bound of the codeword that the low-degree test `ldt` of this
     /// STARK decides: polynomials of smaller degree are low.
     pub fn ldt_degree_bound(&self, ldt: &dyn LowDegreeTest) -> usize {
@@ -2814,8 +2846,11 @@ fn powers_of(x: XFieldElement, n: usize) -> Vec<XFieldElement> {
 /// [extension field element][XFieldElement].
 ///
 /// Univariate batching: one indeterminate per category, and the weights are
-/// its powers. Main and auxiliary columns form one category: main column `i`
-/// has weight `α^i`, auxiliary column `j` has weight `α^(NUM_MAIN + j)`.
+/// its powers. Main and auxiliary columns form one category, with the
+/// indeterminate α: auxiliary column `j` has weight `α^j`, and main column `j`
+/// has weight `α^(S + L - 1 - j)`, with S and L as in [`batching_weights`].
+/// The indeterminates α, β and γ are μ, ν and γ of the chapter Soundness of
+/// the specification.
 struct LinearCombinationWeights {
     /// of length [`MasterMainTable::NUM_COLUMNS`]
     main: Array1<XFieldElement>,
@@ -2830,15 +2865,56 @@ struct LinearCombinationWeights {
     deep: Array1<XFieldElement>,
 }
 
+/// The weights of the auxiliary and of the main columns in the batched
+/// codeword, given the batching indeterminate α.
+///
+/// Every column has its own power of α, as the univariate batching of the
+/// chapter Soundness requires. Auxiliary column j has weight α^j. Main column
+/// j has weight α^(S + L - 1 - j), with S = [`MAIN_WEIGHT_SHIFT`] and L =
+/// [`MAIN_LEAF_WORDS`]: `b_absorb_horner10` folds the words of the main leaf,
+/// the row followed by the padding of [`Tip5::hash_varlen`], the first word
+/// the highest coefficient, and `x_absorb_horner3` continues from that value
+/// over the auxiliary leaf, which multiplies it by α^S. The padding's one
+/// would add α^(S + L - 1 - NUM_MAIN); [`main_accumulator_start`] cancels it.
+pub fn batching_weights(alpha: XFieldElement) -> (Vec<XFieldElement>, Vec<XFieldElement>) {
+    const NUM_MAIN: usize = MasterMainTable::NUM_COLUMNS;
+    let aux = powers_of(alpha, MasterAuxTable::NUM_COLUMNS);
+    let shift = alpha.mod_pow_u64((MAIN_WEIGHT_SHIFT + MAIN_LEAF_WORDS - NUM_MAIN) as u64);
+    let mut main = powers_of(alpha, NUM_MAIN);
+    main.reverse();
+    let main = main.into_iter().map(|w| shift * w).collect();
+    (aux, main)
+}
+
+/// The number of words that `b_absorb_horner10` folds for a row of the main
+/// table: the row and the padding of [`Tip5::hash_varlen`].
+pub const MAIN_LEAF_WORDS: usize =
+    (MasterMainTable::NUM_COLUMNS + 1).div_ceil(tip5::RATE) * tip5::RATE;
+
+/// The start of the accumulator of the main leaf, -α^-(NUM_MAIN + 1). Horner's
+/// rule over the L = [`MAIN_LEAF_WORDS`] words of the leaf multiplies it by
+/// α^L, and the padding's one, word NUM_MAIN, adds α^(L - 1 - NUM_MAIN): the
+/// two cancel.
+pub fn main_accumulator_start(alpha: XFieldElement) -> XFieldElement {
+    -alpha
+        .inverse()
+        .mod_pow_u64((MasterMainTable::NUM_COLUMNS + 1) as u64)
+}
+
+/// The shift S of the exponents of the weights of the main columns, see
+/// [`batching_weights`]: the number of auxiliary columns, rounded up to a
+/// multiple of 3, as
+/// [`merkle_leaf_words`](crate::table::master_table::merkle_leaf_words) pads
+/// an auxiliary leaf.
+pub const MAIN_WEIGHT_SHIFT: usize = 3 * MasterAuxTable::NUM_COLUMNS.div_ceil(3);
+
 impl LinearCombinationWeights {
     fn sample(proof_stream: &mut ProofStream) -> Self {
-        const NUM_MAIN: usize = MasterMainTable::NUM_COLUMNS;
         let [alpha, beta, gamma] = proof_stream.sample_scalars(3).try_into().unwrap();
-        let mut main_and_aux = powers_of(alpha, NUM_MAIN + MasterAuxTable::NUM_COLUMNS);
-        let aux = main_and_aux.split_off(NUM_MAIN);
+        let (aux, main) = batching_weights(alpha);
 
         Self {
-            main: main_and_aux.into(),
+            main: main.into(),
             aux: aux.into(),
             quot_segments: powers_of(beta, NUM_RANDOMIZED_QUOTIENT_SEGMENTS).into(),
             deep: powers_of(gamma, NUM_DEEP_CODEWORD_COMPONENTS).into(),
@@ -3211,11 +3287,11 @@ pub(crate) mod tests {
 
         insta::assert_snapshot!(
             Tip5::hash(&proof),
-            @"06497115972663030588,\
-            09886597286058009074,\
-            07839201205940993871,\
-            06056014836540785061,\
-            01600274645983605132",
+            @"16955602802796993990,\
+            12380451878558810750,\
+            05109872951605344536,\
+            12760333093718430489,\
+            16980235343805580440",
         );
     }
 
@@ -3937,7 +4013,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// The initial constraint on the Processor Table's `HashInputEvalArg`
+    /// The initial constraint on the Processor Table's hash input argument
     /// absorbed the first row's input only for instruction `hash`, so programs
     /// that begin with `merkle_step` or `merkle_step_mem` could not be proven.
     /// Reported by tcp-raw.
@@ -3947,6 +4023,43 @@ pub(crate) mod tests {
         let non_determinism = NonDeterminism::default().with_digests(vec![sibling]);
         let program = TestableProgram::new(triton_program!(merkle_step halt))
             .with_non_determinism(non_determinism);
+        triton_constraints_evaluate_to_zero(program.clone())?;
+        program.prove_and_verify();
+        Ok(())
+    }
+
+    /// Hashing one input twice gives one permutation in the Hash Table, with
+    /// multiplicity 2.
+    #[macro_rules_attr::apply(test)]
+    fn repeated_hash_appears_once_in_the_hash_table() -> ConstraintResult {
+        use air::table_column::HashMainColumn;
+
+        let program = triton_program!(
+            push 0 push 0 push 0 push 0 push 0 push 0 push 0 push 0 push 0 push 0
+            hash pop 5
+            push 0 push 0 push 0 push 0 push 0 push 0 push 0 push 0 push 0 push 0
+            hash pop 5
+            push 1 push 0 push 0 push 0 push 0 push 0 push 0 push 0 push 0 push 0
+            hash pop 5
+            halt
+        );
+        let (aet, _) = VM::trace_execution(
+            program.clone(),
+            PublicInput::default(),
+            NonDeterminism::default(),
+        )
+        .unwrap();
+        assert_eq!(2 * (tip5::NUM_ROUNDS + 1), aet.hash_trace.nrows());
+        let multiplicities = aet
+            .hash_trace
+            .column(HashMainColumn::HashLookupMultiplicity.main_index())
+            .iter()
+            .filter(|&&m| m != bfe!(0))
+            .copied()
+            .collect_vec();
+        assert_eq!(bfe_vec![2, 1], multiplicities);
+
+        let program = TestableProgram::new(program);
         triton_constraints_evaluate_to_zero(program.clone())?;
         program.prove_and_verify();
         Ok(())
@@ -4463,6 +4576,156 @@ pub(crate) mod tests {
     }
 
     #[macro_rules_attr::apply(test)]
+    fn prove_verify_x_absorb_horner3() {
+        // Below the 10 words: an accumulator 0 and α = (2, 3, 4). Two steps
+        // absorb the first 20 words of secret input; the second divines the
+        // last 10, which are left over.
+        let program = triton_program! {
+            sponge_init
+            push 4 push 3 push 2 push 0 push 0 push 0
+            divine 5 divine 5
+            x_absorb_horner3 x_absorb_horner3
+            pop 5 pop 5 write_io 3 pop 3
+            sponge_squeeze write_io 5 pop 5
+            halt
+        };
+        let secret = (0..30_u64).map(|i| bfe!(i * i + 7)).collect_vec();
+        let alpha = xfe!([2, 3, 4]);
+
+        // `divine 5 divine 5` pushes the first 10 words one by one, so the
+        // last lies in `st0`. `x_absorb_horner3` puts the first in `st0`.
+        let first_chunk: [BFieldElement; 10] = secret[0..10]
+            .iter()
+            .rev()
+            .copied()
+            .collect_vec()
+            .try_into()
+            .unwrap();
+        let second_chunk: [BFieldElement; 10] = secret[10..20].try_into().unwrap();
+        let accumulator = [first_chunk, second_chunk]
+            .iter()
+            .fold(XFieldElement::ZERO, |acc, words| {
+                crate::vm::VMState::x_absorb_horner3_accumulator(acc, alpha, words)
+            });
+        let mut sponge = Tip5::init();
+        sponge.absorb(first_chunk);
+        sponge.absorb(second_chunk);
+        let squeezed = sponge.squeeze();
+        let expected = [accumulator.coefficients.to_vec(), squeezed[..5].to_vec()].concat();
+
+        let program =
+            TestableProgram::new(program).with_non_determinism(NonDeterminism::new(secret));
+        let output = program.clone().run().unwrap();
+        assert_eq!(expected, output);
+
+        triton_constraints_evaluate_to_zero(program.clone()).unwrap();
+        program.prove_and_verify();
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn prove_verify_b_absorb_horner10() {
+        // As for `x_absorb_horner3`, with base field coefficients.
+        let program = triton_program! {
+            sponge_init
+            push 4 push 3 push 2 push 0 push 0 push 0
+            divine 5 divine 5
+            b_absorb_horner10 b_absorb_horner10
+            pop 5 pop 5 write_io 3 pop 3
+            sponge_squeeze write_io 5 pop 5
+            halt
+        };
+        let secret = (0..30_u64).map(|i| bfe!(i * i + 7)).collect_vec();
+        let alpha = xfe!([2, 3, 4]);
+        let first_chunk = secret[0..10].iter().rev().copied().collect_vec();
+        let second_chunk = secret[10..20].to_vec();
+        let words = [first_chunk.clone(), second_chunk.clone()].concat();
+        let accumulator = words
+            .iter()
+            .fold(XFieldElement::ZERO, |acc, &w| acc * alpha + w);
+        let mut sponge = Tip5::init();
+        sponge.absorb(first_chunk.try_into().unwrap());
+        sponge.absorb(second_chunk.try_into().unwrap());
+        let squeezed = sponge.squeeze();
+        let expected = [accumulator.coefficients.to_vec(), squeezed[..5].to_vec()].concat();
+
+        let program =
+            TestableProgram::new(program).with_non_determinism(NonDeterminism::new(secret));
+        let output = program.clone().run().unwrap();
+        assert_eq!(expected, output);
+
+        triton_constraints_evaluate_to_zero(program.clone()).unwrap();
+        program.prove_and_verify();
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn horner_over_main_and_aux_leaves_gives_the_batched_value() {
+        let alpha = xfe!([5, 6, 7]);
+        let main_row = (0..MasterMainTable::NUM_COLUMNS as u64)
+            .map(|i| bfe!(3 * i + 1))
+            .collect_vec();
+        let aux_row = (0..MasterAuxTable::NUM_COLUMNS as u64)
+            .map(|i| xfe!([i, 2 * i + 1, 5]))
+            .collect_vec();
+
+        let mut main_words = main_row.clone();
+        main_words.push(bfe!(1));
+        main_words.resize(MAIN_LEAF_WORDS, bfe!(0));
+        let after_main = main_words
+            .chunks(10)
+            .fold(main_accumulator_start(alpha), |acc, chunk| {
+                crate::vm::VMState::b_absorb_horner_accumulator(acc, alpha, chunk)
+            });
+        let aux_words = [
+            merkle_leaf_words(XFieldElement::bfe_slice(&aux_row)),
+            vec![bfe!(1)],
+        ]
+        .concat();
+        let horner = aux_words.chunks(10).fold(after_main, |acc, chunk| {
+            crate::vm::VMState::x_absorb_horner3_accumulator(acc, alpha, chunk.try_into().unwrap())
+        });
+
+        let (aux_weights, main_weights) = batching_weights(alpha);
+        let expected = main_row
+            .iter()
+            .zip(&main_weights)
+            .map(|(&m, &w)| w * m)
+            .chain(aux_row.iter().zip(&aux_weights).map(|(&a, &w)| w * a))
+            .sum::<XFieldElement>();
+        assert_eq!(expected, horner);
+
+        // every column has its own power of α
+        let mut weights = [main_weights, aux_weights].concat();
+        weights.sort_by_key(|w| w.coefficients.map(|c| c.value()));
+        assert!(weights.windows(2).all(|w| w[0] != w[1]));
+    }
+
+    #[test]
+    fn merkle_leaf_words_give_the_packed_horner_sum() {
+        let alpha = xfe!([5, 6, 7]);
+        for len in [1, 8, 9, 10, 26, 27, 28, 385, 282] {
+            let row = (0..len as u64).map(|i| bfe!(3 * i + 1)).collect_vec();
+            let words = [merkle_leaf_words(&row), vec![bfe!(1)]].concat();
+            assert_eq!(0, words.len() % 10);
+            let horner = words.chunks(10).fold(XFieldElement::ZERO, |acc, chunk| {
+                crate::vm::VMState::x_absorb_horner3_accumulator(
+                    acc,
+                    alpha,
+                    chunk.try_into().unwrap(),
+                )
+            });
+            let padded = [row.clone(), vec![bfe!(0); 2]].concat();
+            let expected = padded
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .enumerate()
+                .map(|(k, &e)| xfe!(e) * alpha.mod_pow_u32(k as u32))
+                .sum::<XFieldElement>();
+            assert_eq!(expected, horner, "row length {len}");
+        }
+    }
+
+    #[macro_rules_attr::apply(test)]
     fn prove_verify_horner_steps() {
         // Writes 9 words at 1..=9, then reads them back with Horner steps.
         // The stack holds z₃ z₂ z₁ (all arbitrary), an accumulator, a pointer.
@@ -4848,6 +5111,14 @@ pub(crate) mod tests {
             hash                    // _ [stuff; 5]
             pop 5                   // _
 
+            // absorbing secret input into the Sponge and a Horner accumulator
+            push 0 push 0 push 0    // _ [α; 3]
+            push 0 push 0 push 0    // _ [α; 3] [acc; 3]
+            divine 5 divine 5       // _ [α; 3] [acc; 3] [stuff; 10]
+            x_absorb_horner3        // _ [α; 3] [acc'; 3] [stuff'; 10]
+            b_absorb_horner10       // _ [α; 3] [acc''; 3] [stuff''; 10]
+            pop 5 pop 5 pop 5 pop 1 // _
+
             // RAM
             push 300                // _ address
             read_mem 5              // _ [stuff; 5] address
@@ -4893,7 +5164,12 @@ pub(crate) mod tests {
 
         let public_input = tree_node_5.values().to_vec();
 
-        let secret_input = [tree_node_1.reversed().values().to_vec(), bfe_vec![1337; 10]].concat();
+        let secret_input = [
+            tree_node_1.reversed().values().to_vec(),
+            bfe_vec![1337; 10],
+            bfe_vec![7; 3 * tip5::RATE],
+        ]
+        .concat();
         let mut ram = (0..)
             .zip(42..)
             .take(1_000)
@@ -4957,11 +5233,11 @@ pub(crate) mod tests {
     fn program_hash_is_unchanged() {
         insta::assert_snapshot!(
             program_executing_every_instruction().program.hash(),
-            @"00849581231803158620,\
-              11110317512774129149,\
-              01386634425851158301,\
-              04470986570245588239,\
-              01328595397851246156",
+            @"10470710665643392854,\
+            12087060893726882944,\
+            02983260068426347006,\
+            07631419774993803561,\
+            08977145787195650359",
         );
     }
 

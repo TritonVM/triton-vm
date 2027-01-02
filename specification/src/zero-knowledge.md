@@ -73,14 +73,17 @@ where:
  - $D$ is the LD domain.
  - The first sum runs over all $\mathsf{w}$ randomized trace polynomials and the second over all $k+1$ randomized
    quotient segment polynomials.
- - $b(D)$ is the batch randomizer. It is a column of the auxiliary table – the column of index $\mathsf{w}$, which the
-   count $\mathsf{w}$ does not include – trace-randomized differently from the trace columns, as detailed in the note
-   under "Determining $h$" below. The weights are built from the indeterminates that the verifier samples in round 4,
-   as the chapter [Soundness](soundness.md) describes. That round gives each trace polynomial two DEEP
-   quotients, one per out-of-domain point, with weights $\gamma^j \mu^i$; the weight $w_i$ of the equation
-   above is the weight of that pair, and $w_\mathsf{w}$ is the one of the batch randomizer. Each is a product
-   of powers of sampled field elements, so it is zero only if one of those elements is zero, which happens
-   with probability at most $2/\vert{}\mathbb{E}\vert{}$. The argument below assumes $w_\mathsf{w} \neq 0$
+ - $b(D)$ is the batch randomizer. It is the last column of the auxiliary table – the column of index $\mathsf{w}$
+   if the main columns are counted first, which the count $\mathsf{w}$ does not include – trace-randomized differently
+   from the trace columns, as detailed in the note under "Determining $h$" below. The weights are built from the
+   indeterminates that the verifier samples in round 4, as section
+   [Round 4](soundness.md#round-4-deep-batching) of the chapter Soundness describes. That round gives each column
+   of the main and the auxiliary table, the batch randomizer included, a weight $\mu^{\theta}$, with an exponent
+   $\theta$ of its own (the chapter numbers the columns of each table from 0), and two DEEP quotients, one per out-of-domain point, which it multiplies by $\gamma^j$ for
+   $j \in \{0, 1\}$. The weight $w_i$, for $i \leqslant \mathsf{w}$, of the equation above is the weight
+   $\mu^{\theta}$ that the chapter gives column $i$, with the main columns counted first as above; the factor $\gamma^j$ of its first quotient is $\gamma^0 = 1$; for
+   $i = \mathsf{w}$, the batch randomizer, $\theta = \mathsf{n}_\mathsf{aux} - 1$. These weights are powers of $\mu$, so each is zero only if $\mu = 0$,
+   which happens with probability $1/\vert{}\mathbb{E}\vert{}$. The argument below assumes $w_\mathsf{w} \neq 0$
    and establishes witness-independence for every transcript in which it holds; it is not part of the
    soundness error of the chapter [Soundness](soundness.md), which has no such summand. The argument needs
    only that $w_\mathsf{w} \neq 0$ and that the right hand side is a codeword, so it does not depend on the

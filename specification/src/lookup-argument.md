@@ -4,6 +4,7 @@ The [Lookup Argument](https://eprint.iacr.org/2023/107.pdf) establishes that all
 In this context, $A$ contains the values that are being looked up, while $B$ is the lookup table.[^1]
 Both lists $A$ and $B$ may contain duplicates.
 However, it is inefficient if $B$ does, and is therefore assumed not to.
+The lookup of the [Processor Table in the Hash Table](table-linking.md#processor-table-and-hash-table) needs neither this assumption nor multiplicities that count the lookups: its $B$ may contain duplicates, and its multiplicities are not constrained; section [Soundness of the Hash Lookup](table-linking.md#soundness-of-the-hash-lookup) shows why.
 
 The example at the end of this section summarizes the necessary computations for the Lookup Argument.
 The rest of the section derives those computations.

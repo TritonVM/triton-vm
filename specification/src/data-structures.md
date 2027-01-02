@@ -45,7 +45,7 @@ So the proof system reads `ci` and `nia` at `ip` by the same rule as the VM.
 The proof system also rejects the three cases in which decoding crashes the VM.
 An `ip` $\geqslant L$ has no triple.
 A padding row copies `ip`, `ci` and `nia` from the row before it, which was looked up.
-In every row but the last, the Processor Table's transition constraint 10 rejects a `ci` that is not the opcode of an instruction.
+In every row but the last, the Processor Table's transition constraint 9 rejects a `ci` that is not the opcode of an instruction.
 The last row holds `halt` by the Processor Table's terminal constraint 1.
 The [instruction groups](instruction-groups.md) `decompose_arg` and `prohibit_illegal_num_words` reject an argument outside its range.
 They apply to a row whose instruction takes an argument, because its next row is not a padding row.

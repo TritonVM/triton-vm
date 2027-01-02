@@ -33,7 +33,7 @@ It is possible to establish a subset relation by skipping over certain elements 
 The running evaluation must incorporate the same elements in both tables.
 Otherwise, the Evaluation Argument will fail.
 
-Examples for subset Evaluation Arguments can be found between the [Hash Table](hash-table.md#auxiliary-columns) and the [Processor Table](processor-table.md#auxiliary-columns).
+An example of a subset Evaluation Argument links the [Hash Table](hash-table.md#auxiliary-columns) and the [Processor Table](processor-table.md#auxiliary-columns) for the Sponge instructions.
 
 [^1]: This depends on the length $n$ of the lists $A$ and $B$ as well as the field size.
 For Triton VM, $n < 2^{32}$.

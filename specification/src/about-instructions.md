@@ -25,7 +25,8 @@ a manner deviating from this general scheme.
 
 ### Non-Deterministic Instructions
 
-Instructions [`divine`](instructions.md#divine--n) and [`merkle_step`](instructions.md#merkle_step)
+Instructions [`divine`](instructions.md#divine--n), [`merkle_step`](instructions.md#merkle_step),
+[`x_absorb_horner3`](instructions.md#x_absorb_horner3), and [`b_absorb_horner10`](instructions.md#b_absorb_horner10)
 make Triton a virtual machine that can execute non-deterministic programs.
 As programs go, this concept is somewhat unusual and benefits from additional explanation.
 

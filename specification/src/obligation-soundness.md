@@ -57,7 +57,8 @@ and each $l < c$. The obligations of a claim are part of the claim. The
 functions of $\mathsf{C}$ are the functions
 $u_0, \ldots, u_{c-1} \colon L \to \mathbb{E}$ such that leaf $r$ of the
 Merkle tree with root $\mathsf{root}$ is the hash of the row
-$(u_0(w), \ldots, u_{c-1}(w))$ at $w = o \cdot \omega_L^r$. The IOP treats the
+$(u_0(w), \ldots, u_{c-1}(w))$ at $w = o \cdot \omega_L^r$, its words laid out
+as those of a row of the auxiliary table. The IOP treats the
 $u_l$ as oracles that are fixed with the claim, before the first challenge. In
 the non-interactive proof, the verifier absorbs the claim, obligations
 included, into the Fiat-Shamir sponge before it squeezes the first challenge,
@@ -69,7 +70,31 @@ a sketch: the claim counts as part of the prover's first message, and the
 extractor of the compiled proof reads the row at every position whose leaf it
 finds among the prover's queries to the hash function below the root, together
 with the row hashed there, and sets the other rows to 0. A prover that opens one
-of those other positions inverts the hash function.
+of those other positions inverts the hash function. This extractor fails for a root
+that is a constant of the program: the prover can copy that tree's
+authentication paths without querying the hash function. The claim holds only
+the program's digest, so the rule below is for a statement about one fixed
+program, such as a recursive verifier, which a consumer of the claim knows and
+whose digest it compares with the claim's. Then the extractor is given that
+program. A constant root of the program is *computable from the program* if
+the program fixes, as constants, every input of a deterministic computation of
+the rows of a tree whose Merkle root is that constant, as a program that verifies a PLONK proof fixes the
+preprocessed polynomials of the circuit, and the sizes and parameters that
+determine their codewords, and holds the root of their tree (tasm-lib's
+`verifier::plonk`). For such a root, the extractor
+computes the rows from the program and sets every row to the row that the tree
+hashes at that position. The $2 \vert L \vert - 1$ hash evaluations of each
+such tree count in $Q$ of the bound of section
+[From IOP to Non-Interactive Proof](soundness.md#from-iop-to-non-interactive-proof),
+in both of its terms: $Q$ there is the prover's evaluations plus those of these
+trees. At most $2^{16}$ trees on at most $2^{31}$ points each, the largest
+values that `MAX_NUM_OBLIGATIONS` and `MAX_LOG2_DOMAIN_LENGTH` allow, add fewer
+than $2^{48}$ evaluations, which changes the bound by less than $2^{-14}$ bits for a prover
+that makes $2^{64}$, the example of that section. A prover that opens
+another row at a position then finds a collision of the hash function. For a
+constant root whose rows are not computable from the program, this chapter
+gives no extractor, and its theorems do not cover obligations with such a
+root.
 
 Words $w_0, \ldots, w_{c-1}$ on $L$ are *jointly $\delta'$-close* to
 $\mathsf{RS}[L, d']$ if there is a set of at least $(1 - \delta') \vert L \vert$
@@ -467,12 +492,15 @@ The error depends on the obligations. The terms that grow with the degree
 correction are $(d_y - d_j + m_j) \varepsilon_\mathsf{fw}$ for a direct
 obligation and $(d_y - B_j + t + \mathsf{s}) \varepsilon_\mathsf{fw}$ for an
 obligation round. For comparison, round 4 contributes
-$\varepsilon_{\mu\nu\gamma} = (\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} + 6) \varepsilon_\mathsf{fw}$,
-by the chapter on Soundness, with its 4 quotient segments. A direct obligation
+$\varepsilon_{\mu\nu\gamma} = (\mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} + 6) \varepsilon_\mathsf{fw} = 492 \, \varepsilon_\mathsf{fw}$,
+by section [Round 4](soundness.md#round-4-deep-batching) of the chapter on
+Soundness, with its 4 quotient segments and the numbers
+$\mathsf{P}_\mathsf{aux}$ and $\mathsf{L}_\mathsf{main}$ of its section
+[Merkle Leaves](soundness.md#merkle-leaves). A direct obligation
 with $d - m = d_y$ needs no correction, and an obligation round with
 $B = d_y$ needs $t + \mathsf{s}$ terms. An obligation of lower degree adds
 $d_y - B$ terms, up to $d_y$, which is about
-$d_y / (\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} + 6)$ times
+$d_y / (\mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} + 6)$ times
 $\varepsilon_{\mu\nu\gamma}$. The width adds
 $\mathrm{err}^\star(B, \rho_j, \delta_j, c_j)$, which is $c_j - 1$ times the
 false witness probability of the code of the obligation.

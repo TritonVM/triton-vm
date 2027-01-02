@@ -160,7 +160,8 @@ a verifier challenge.
    for $s_i((\zeta\alpha)^k)$ with $1 \leqslant i \leqslant k$, for a fixed
    constant $\zeta \in \mathbb{F}$. The verifier checks the *quotient equation*
    defined below and samples $\mu, \nu, \gamma \in \mathbb{E}$, whose powers
-   batch the DEEP quotients: $\mu^i$ for trace column $i$, $\nu^i$ for
+   batch the DEEP quotients: $\mu^{\theta(i)}$ for trace column $i$, with the
+   exponent $\theta(i)$ defined in section [Round 4](#round-4-deep-batching), $\nu^i$ for
    randomized segment $i$, and $\gamma^j$ for the $j$-th of the four points
    $\alpha$, $g\alpha$, $\alpha^k$, $(\zeta\alpha)^k$.
 5. The prover and the verifier run FRI on the batched DEEP word $y$ defined in
@@ -205,8 +206,12 @@ the same two words for the two sides. Each of these columns is an
 $\boldsymbol{\chi}$ into one running value. A final constraint requires the two
 running values in the last rows to be equal. A few arguments compare one
 table's running value with a value the verifier computes from the claim, or
-check an identity within one table. The batch randomizer is the only auxiliary
-column that is not an accumulator.
+check an identity within one table. The auxiliary columns that are not
+accumulators are the batch randomizer, the auxiliary columns of the
+degree-lowering table, and the hash table's
+`HashInputCompression`, which carries a compressed input through the rows of a
+Tip5 permutation for the
+[hash lookup](table-linking.md#processor-table-and-hash-table).
 
 **An example.** A permutation argument shows that the entries $a_1, \ldots, a_n$
 of one table are a reordering of the entries $b_1, \ldots, b_n$ of another. With
@@ -221,7 +226,12 @@ polynomial whose coefficients are the entries. Lookup arguments use sums of
 fractions: the client adds $1/(x - a_i)$ for every entry it looks up, and the
 server adds $m/(x - b)$ for every entry $b$ it stores, where the *multiplicity*
 $m$ is the number of times the client looks $b$ up. The principle is the same:
-equal multisets give equal sums. When an entry spans several columns, further
+equal multisets give equal sums. The lookup of the Processor Table in the Hash
+Table needs neither this count nor a server free of duplicates: its
+multiplicities are not constrained, and its server may hold a pair more than
+once, as section
+[Soundness of the Hash Lookup](table-linking.md#soundness-of-the-hash-lookup)
+shows. When an entry spans several columns, further
 challenges first compress it into a single element, so in general the running
 values depend on several challenges.
 
@@ -229,12 +239,21 @@ values depend on several challenges.
 $\Delta_j$ is the difference between the two final running values, viewed as a
 polynomial in the challenges. For lookup arguments, first multiply by all
 denominators so that the difference is a polynomial. In the example,
-$\Delta_j = (x - a_1) \cdots (x - a_n) - (x - b_1) \cdots (x - b_n)$. The
-relation that argument $j$ is meant to prove holds exactly when $\Delta_j$ is
-the zero polynomial. For an argument that checks an identity within one table,
+$\Delta_j = (x - a_1) \cdots (x - a_n) - (x - b_1) \cdots (x - b_n)$.
+For an argument that checks an identity within one table,
 $\Delta_j$ is the difference of the identity's two sides. Since the running
 values are computed from the main table and the challenges only, the main table
 and the claim determine $\Delta_j$ before any challenge is sampled.
+
+If the relation that argument $j$ is meant to prove fails, then $\Delta_j$ is
+not the zero polynomial. Round 1 and (AIR2) below use only this direction. The
+converse fails for the lookup of the Processor Table in the Hash Table. Its
+relation is that the server stores every pair that the client looks up, and its
+multiplicities are not constrained. So $\Delta_j$ is not the zero polynomial
+whenever, for some pair, the multiplicities that the server records for it do
+not add up to the number of its lookups, even if the relation holds. Section
+[Soundness of the Hash Lookup](table-linking.md#soundness-of-the-hash-lookup)
+proves the direction used for this argument.
 
 The page relies on the following two properties.
 
@@ -243,7 +262,21 @@ The page relies on the following two properties.
   the previous one. (AIR1) states that these constraints leave exactly one
   possibility: if an auxiliary table satisfies all AIR constraints, then every
   accumulator column holds the running value computed honestly from the main
-  table. There is one exception. To avoid division, the constraint that adds
+  table. The same holds for `HashInputCompression` in every row that an
+  accumulator reads, the last row of a permutation in mode `hash`: its honest
+  value there is the compression $s(a)$ of the permutation's input $a$,
+  `state_0` through `state_9` of the permutation's first row, as section
+  [Processor Table and Hash Table](table-linking.md#processor-table-and-hash-table)
+  defines it. The permutation's last row is a row with `round_no` 5 and
+  `Mode` `hash`, and its first row is the row five rows before its last row.
+  Section
+  [The Permutations in Mode `hash`](table-linking.md#the-permutations-in-mode-hash)
+  derives this from constraints that do not involve the challenges, so the main
+  table alone determines $a$, and with it the defect polynomial of the hash
+  lookup. Section
+  [The Accumulated Pairs](table-linking.md#the-accumulated-pairs) proves this
+  part of (AIR1) for `HashInputCompression` and
+  `HashLookupServerLogDerivative`. There is one exception. To avoid division, the constraint that adds
   $m/(x - e)$ for a row's entry $e$ and multiplicity $m$ (on the client side,
   $m = 1$) is multiplied by $x - e$. If the
   challenge happens to equal the entry, $x = e$, the constraint for that row
@@ -255,9 +288,9 @@ The page relies on the following two properties.
   [Round 1](#round-1-table-linking-challenges) adds the probability that it does
   happen to the soundness error.
 - **(AIR2) The AIR describes Triton VM correctly.** Suppose a main table
-  satisfies every AIR constraint that does not involve the challenges, and every
-  argument's relation holds, that is, $\Delta_j$ is the zero polynomial for
-  every $j$. Then the main table records a correct execution: a program whose
+  satisfies every AIR constraint that does not involve the challenges, and
+  $\Delta_j$ is the zero polynomial for every $j$. Then the main table records
+  a correct execution: a program whose
   [Tip5](https://eprint.iacr.org/2023/107) digest is the one in the claim, run
   on the claim's public input, some secret input, and some initial RAM, halts
   with the claim's public output and the claim's obligation stream.
@@ -317,8 +350,8 @@ These two radii define the two regimes of this page. The *proven* regime uses a
 radius just below the Johnson radius, and the *conjectured* regime a radius at
 most the Elias radius. In both, a parameter $\eta > 0$ sets the radius, as
 defined in each regime's section. The section
-[Concrete Numbers](#concrete-numbers) chooses $\eta$ to minimize the knowledge
-error of the IOP.
+[Concrete Numbers](#concrete-numbers) chooses $\eta$ by a search on a grid
+for the smallest knowledge error of the IOP.
 
 In Triton VM, the trace has $N$ rows. Randomization adds $h$ random
 coefficients to each column polynomial, and Triton VM rounds the resulting
@@ -463,7 +496,7 @@ distance, and with their own symbols. They translate as follows.
 > $N = 2^{21}$. It costs so little because the proven result is pinned by
 > $\varepsilon_\mathsf{query}$, which contains no $\theta$, while raising $\eta$
 > lowers $\theta$ and costs $\varepsilon_\mathsf{query}$ almost nothing: the
-> optimal $\eta$ becomes $2^{-13.30}$ and $2^{-14.44}$ in place of $2^{-19.12}$
+> optimal $\eta$ becomes $2^{-13.28}$ and $2^{-14.44}$ in place of $2^{-19.10}$
 > and $2^{-20.84}$, and there $\varepsilon_{\mu\nu\gamma}$ is $-92.2$, still
 > more than 8 bits below $\varepsilon_\mathsf{query}$.
 
@@ -666,6 +699,9 @@ probability at most $d / \vert \mathbb{E} \vert$
 Every compressed entry is a linear combination of main-table cells with
 challenges as coefficients, so each denominator $x - (\ldots)$ is a polynomial
 of degree 1 in $\boldsymbol{\chi}$, and it is non-zero because of the term $x$.
+The [hash lookup](table-linking.md#processor-table-and-hash-table) is the one
+exception: it multiplies a compressed input by a further challenge, so each of
+its denominators has degree 2.
 Apply the lemma to $\Delta_j$ and to each denominator. A union bound over these
 events gives
 
@@ -673,9 +709,10 @@ $$
 \Pr_{\boldsymbol{\chi}} [\text{argument } j \text{ passes}] \leqslant \frac{\deg \Delta_j + n_j}{\vert \mathbb{E} \vert} ,
 $$
 
-where $n_j$ is the number of denominators of argument $j$ (zero for
+where $n_j$ is the sum of the degrees of the denominators of argument $j$:
+their number, twice their number for the hash lookup, and zero for
 [permutation](permutation-argument.md) and
-[evaluation arguments](evaluation-argument.md)).
+[evaluation arguments](evaluation-argument.md).
 
 The following table bounds both quantities. A *term* is one element entering an
 accumulator. Each table has $N$ rows. Each instruction moves at most 10 elements
@@ -689,7 +726,8 @@ most 10 terms to those arguments.
 | Instruction lookup | lookup | $1 + 1$ | $4N$ |
 | Op stack, RAM | permutation | $10 + 1$ | $10N$ |
 | Jump stack | permutation | $1 + 1$ | $N$ |
-| Hash input, hash digest, sponge | evaluation | $1 + 1$ | $N$ |
+| Hash lookup | lookup | processor table: 1 per row; hash table: 1 per 6 rows | $14N/3$ |
+| Sponge | evaluation | $1 + 1$ | $N$ |
 | Hash table to cascade table | lookup | $16 + 1$ | $34N$ |
 | Cascade table to lookup table | lookup | $2 + 1$ | $6N$ |
 | Processor to U32 table | lookup | $2 + 1$ | $6N$ |
@@ -707,8 +745,14 @@ from a fixed public table.
   of one power of $x$. So $\deg \Delta_j$ is at most the larger side's number of
   terms, and the compression challenges add nothing.
 - **Lookup arguments.** A [lookup argument](lookup-argument.md) with $n_j$
-  denominators, one per term, becomes a polynomial of degree at most $n_j - 1$
+  denominators of degree 1, one per term, becomes a polynomial of degree at most $n_j - 1$
   after clearing the denominators, so $\deg \Delta_j + n_j < 2 n_j$.
+- **Hash lookup.** Let $n$ be its number of denominators, each of degree 2 in
+  $\boldsymbol{\chi}$. Then $n_j = 2n$, and after clearing the denominators
+  $\Delta_j$ has degree at most $2(n - 1)$, so $\deg \Delta_j + n_j < 4n$. The
+  processor table looks up at most one pair per row, and the hash table stores
+  one pair per permutation of 6 rows, so $n \leqslant N + N/6$ and
+  $\deg \Delta_j + n_j < 14N/3$.
 - **Program attestation.** It compresses the $k$-th chunk of 10 instructions,
   $a_{k,0}, \ldots, a_{k,9}$, into
   $\mathrm{chunk}_k(\beta) := \beta^{10} + \sum_i a_{k,i} \beta^{9-i}$, a
@@ -959,13 +1003,41 @@ $e_{3,0} := 0$. The word that FRI tests is
 
 $$
 y := \sum_{j=0}^{3} \gamma^j Y_j , \qquad
-Y_0 := \sum_i \mu^i e_{0,i} , \quad Y_1 := \sum_i \mu^i e_{1,i} , \quad
+Y_0 := \sum_i \mu^{\theta(i)} e_{0,i} , \quad Y_1 := \sum_i \mu^{\theta(i)} e_{1,i} , \quad
 Y_2 := \sum_{i=0}^{k} \nu^i e_{2,i} , \quad Y_3 := \sum_{i=0}^{k} \nu^i e_{3,i} .
 $$
 
+Here $i$ runs over the trace columns, and $\theta(i)$ is the exponent of trace
+column $i$. Number the auxiliary columns from 0 to $\mathsf{n}_\mathsf{aux} - 1$
+in the order of the auxiliary table, and the main columns from 0 to
+$\mathsf{n}_\mathsf{main} - 1$ in the order of the main table, and let $\mathsf{P}_\mathsf{aux}$ and $\mathsf{L}_\mathsf{main}$
+be the numbers defined in section [Merkle Leaves](#merkle-leaves). Then
+auxiliary column $j$ has the exponent $j$, and main column $j$ has the exponent
+$\mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} - 1 - j$. The smallest
+exponent of a main column,
+$\mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} - \mathsf{n}_\mathsf{main}$,
+exceeds $\mathsf{n}_\mathsf{aux}$, because
+$\mathsf{P}_\mathsf{aux} \geqslant \mathsf{n}_\mathsf{aux}$ and
+$\mathsf{L}_\mathsf{main} > \mathsf{n}_\mathsf{main}$. So every trace column
+has its own power of $\mu$.
+
+These exponents follow the Merkle leaves, which section
+[Merkle Leaves](#merkle-leaves) defines, together with the packed elements of
+an auxiliary leaf. Let $v_i$ be the value of an opened row in trace column $i$,
+and let $\mu \neq 0$. Start an accumulator $A$ at
+$-\mu^{-(\mathsf{n}_\mathsf{main} + 1)}$. Replace $A$ by $\mu A + w$ for each
+of the $\mathsf{L}_\mathsf{main}$ words $w$ of the row's main leaf, in order.
+Then replace $A$ by $\mu A + e$ for each of the $\mathsf{P}_\mathsf{aux}$
+packed elements $e \in \mathbb{E}$ of its auxiliary leaf, in order, one step
+per 3 words, skipping the tenth word of every group of 10. That section shows
+that the result is $\sum_i \mu^{\theta(i)} v_i$. So a verifier
+program can compute the batched value of an opened row while it hashes the
+row's leaves.
+
 The batching is nested: the effective weight of $e_{j,i}$ is a product,
-$\gamma^j \mu^i$ or $\gamma^j \nu^i$, and the same $\mu^i$ multiplies both DEEP
-quotients of trace column $i$. This structure is specific to Triton VM.
+$\gamma^j \mu^{\theta(i)}$ or $\gamma^j \nu^i$, and the same $\mu^{\theta(i)}$
+multiplies both DEEP quotients of trace column $i$. This structure is specific
+to Triton VM.
 
 The analysis pairs the two elementary DEEP words of each column and of each
 segment, since the two share a weight. For a trace column $i$,
@@ -973,15 +1045,15 @@ let $\mathbf{e}_i := (e_{0,i}, e_{1,i})$, and for a segment $i$, let
 $\mathbf{e}'_i := (e_{2,i}, e_{3,i})$. Each is a pair of words, to be compared
 with the twofold interleaved code. Then
 
-$$ (Y_0, Y_1) = \sum_i \mu^i \mathbf{e}_i , \qquad (Y_2, Y_3) = \sum_i \nu^i \mathbf{e}'_i $$
+$$ (Y_0, Y_1) = \sum_i \mu^{\theta(i)} \mathbf{e}_i , \qquad (Y_2, Y_3) = \sum_i \nu^i \mathbf{e}'_i $$
 
 are parametrized curves over that interleaved code. Write
 $\mathsf{n}_\mathsf{main}$ and $\mathsf{n}_\mathsf{aux}$ for the number of
 columns of the main and of the auxiliary table, so that $i$ runs over
 $\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux}$ trace columns in the
 first and over the $k + 1$ randomized segments in the second. The first curve
-then has degree $\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} - 1$ in
-$\mu$ and the second degree $k$ in $\nu$. Likewise,
+then has degree $\mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} - 1$ in
+$\mu$, the largest exponent $\theta(i)$, and the second degree $k$ in $\nu$. Likewise,
 $y = \sum_j \gamma^j Y_j$ is a parametrized curve of degree
 $\mathsf{n}_\mathsf{deep} - 1 = 3$ in $\gamma$ over the code
 $\mathsf{RS}_{\rho\vert D\vert - 1}$ itself, where
@@ -998,7 +1070,7 @@ every fixed value of the other two, so it also holds for random ones.
    $\vert \mathcal{A} \vert \geqslant (1 - \delta) \vert D \vert$, then every $Y_j$
    agrees with the code on $\mathcal{A}$.
 2. Except with probability
-   $(\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} - 1) \varepsilon_\mathsf{fw}$
+   $(\mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} - 1) \varepsilon_\mathsf{fw}$
    over $\mu$: every $\mathbf{e}_i$ then agrees with that code on $\mathcal{A}$.
 3. Except with probability $k \, \varepsilon_\mathsf{fw}$ over $\nu$: every
    $\mathbf{e}'_i$ then agrees with that code on $\mathcal{A}$.
@@ -1035,9 +1107,17 @@ satisfies the quotient equation with its own values, since these are the
 claimed ones. That contradicts the doomed state after round 3. So the
 transition happens only inside one of the three events, and a union bound gives
 
-$$ \varepsilon_{\mu\nu\gamma} := \left( 3 + \mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} - 1 + k \right) \varepsilon_\mathsf{fw} . $$
+$$ \varepsilon_{\mu\nu\gamma} := \left( 3 + \mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} - 1 + k \right) \varepsilon_\mathsf{fw} . $$
 
-The factor 484 comes from univariate batching. With one independently sampled
+The curve in $\mu$ has degree $\mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} - 1$,
+and not $\mathsf{n}_\mathsf{main} + \mathsf{n}_\mathsf{aux} - 1$:
+the exponents from $\mathsf{n}_\mathsf{aux}$ to
+$\mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} - \mathsf{n}_\mathsf{main} - 1$
+belong to no column, and the curve has the zero word there. With the values
+of section [Concrete Numbers](#concrete-numbers), the factor is
+$3 + 485 + 4 = 492$.
+
+The factor comes from univariate batching. With one independently sampled
 weight per batched word every family would be affine, each application would
 cost $\varepsilon_\mathsf{fw}$ whatever the number of words in it, and the
 factor would be the number of applications. The predecessor needs two of them,
@@ -1213,9 +1293,20 @@ are oracles of the transcript. It proceeds as follows.
 4. Check whether $(T_i)_i$ encodes a valid execution. If so, read the witness
    off its evaluations on $H$:
    - the program, from the program table;
-   - the secret input, from the processor rows executing `divine` and from the
-     digests consumed by `merkle_step` and `merkle_step_mem`
-     ([instructions](instructions.md));
+   - the secret input, which consists of two streams, the fields
+     `individual_tokens` and `digests` of `NonDeterminism` in
+     `triton-vm/src/vm.rs`. The VM reads each stream from its front, in the
+     order of execution. The stream of individual tokens lists, for each
+     processor row in order, the words that the row's instruction reads from
+     it. Instruction `divine n` reads $n$ words, which are `st(n-1)` down to
+     `st0` of the next row, in this order, because the VM pushes them one by
+     one. Instructions `x_absorb_horner3` and `b_absorb_horner10` each read
+     ten words, which replace `st0` through `st9` and are therefore `st0`
+     through `st9` of the next row, `st0` the first
+     ([instructions](instructions.md)). The stream of digests is the
+     sequence, over the rows executing `merkle_step` in order, of the sibling
+     digest `hv0` through `hv4` of the row. `merkle_step_mem` reads its sibling
+     digest from RAM and takes nothing from either stream;
    - the initial RAM, from the first access to each address in the RAM table.
 
 Every list member of the main table appears this way, except with probability
@@ -1295,9 +1386,85 @@ give the same bound for knowledge soundness, with a straight-line extractor.
 The first term dominates. Each factor of 2 in $Q$ costs one bit: for example, a
 prover that makes $Q = 2^{64}$ hash evaluations faces a soundness error of
 about $2^{64} \cdot 2^{-84.00} = 2^{-20.00}$ in the proven regime, and about
-$2^{64} \cdot 2^{-136.60} = 2^{-72.60}$ in the conjectured regime at
+$2^{64} \cdot 2^{-136.58} = 2^{-72.58}$ in the conjectured regime at
 $N = 2^{28}$, with the values of $\varepsilon_\mathsf{rbr}$ of section
 [Concrete Numbers](#concrete-numbers).
+
+### Merkle Leaves
+
+Leaf $r$ of the Merkle tree of the main table is the Tip5 hash of variable
+length, `Tip5::hash_varlen`, of the $\mathsf{n}_\mathsf{main}$ values of row
+$r$, in the order of the columns. This hash appends one word 1 and then zeros
+up to the next multiple of the rate, 10, before it absorbs. So it absorbs
+$\mathsf{L}_\mathsf{main} := 10 \lceil (\mathsf{n}_\mathsf{main} + 1) / 10 \rceil$
+words.
+
+Leaf $r$ of the Merkle tree of the auxiliary table is the same hash of a fixed
+arrangement of row $r$. The row has $\mathsf{n}_\mathsf{aux}$ elements of
+$\mathbb{E}$, each given by its 3 coefficients in $\mathbb{F}$, the coefficient
+of $x^0$ first. Let
+$\mathsf{P}_\mathsf{aux} := 3 \lceil \mathsf{n}_\mathsf{aux} / 3 \rceil$. The
+arrangement lists $\mathsf{P}_\mathsf{aux}$ *packed elements*: first
+$\mathsf{P}_\mathsf{aux} - \mathsf{n}_\mathsf{aux}$ zero elements, then the row's
+elements from the last column to the first. Each packed element is written as
+its 3 coefficients. The arrangement splits the packed elements into groups of
+3, that is, of 9 words, and puts a zero word after every group but the last.
+It has $10 \mathsf{P}_\mathsf{aux} / 3 - 1$ words, so the hash's padding word 1
+completes the last group to 10 words.
+
+Leaf $r$ of the Merkle tree of the quotient table is the same hash,
+`Tip5::hash_varlen`, of the $3(k + 1)$ coefficients of row $r$: the values of
+the $k + 1$ randomized segments in order, each given by its 3 coefficients, the
+coefficient of $x^0$ first.
+
+In all three leaves, the number and the positions of the hashed words depend
+only on the number of columns. Every value of the row, or for the auxiliary and
+the quotient table every coefficient, is at exactly one position. So the hashed
+words determine the row, and two different rows with the same leaf are a
+collision of Tip5. This is what the compilation with Merkle trees of section
+[From IOP to Non-Interactive Proof](#from-iop-to-non-interactive-proof)
+requires of a leaf: there, Tip5 is modeled as a random oracle, and the term
+$3 (Q^2 + 1) / \vert \mathbb{F} \vert^5$ of the bound, which that section
+calls the collision term, covers collisions among the prover's $Q$ hash
+evaluations. The [obligations](obligation-soundness.md#obligations) of a claim
+arrange their rows as the auxiliary table does, for their own number of
+columns.
+
+The arrangement serves the batching weights $\mu^{\theta(i)}$ of
+[Round 4](#round-4-deep-batching), where $\mu \in \mathbb{E}$. These weights
+are defined for every $\mu$. The following computation of the batched value
+of a row from its leaves needs $\mu \neq 0$, because of its start value. Start an accumulator at
+$-\mu^{-(\mathsf{n}_\mathsf{main} + 1)}$. For every word $w$ of the main leaf, in
+order, replace the accumulator $A$ by $\mu A + w$. After the
+$\mathsf{L}_\mathsf{main}$ words, the start value contributes
+$-\mu^{\mathsf{L}_\mathsf{main} - \mathsf{n}_\mathsf{main} - 1}$ to the
+accumulator. This cancels the contribution of the padding word 1, which is
+$\mu^{\mathsf{L}_\mathsf{main} - \mathsf{n}_\mathsf{main} - 1}$. The value $v$ of
+main column $j$ contributes $\mu^{\mathsf{L}_\mathsf{main} - 1 - j} v$.
+
+Continue with the auxiliary leaf, now over its $\mathsf{P}_\mathsf{aux}$ packed
+elements in order, replacing $A$ by $\mu A + e$ for each packed element $e$,
+read from its 3 words with the first as the coefficient of $x^0$. This skips the tenth word
+of every group of 10: a zero word, or, in the last group, the padding word 1.
+These steps multiply the accumulator by $\mu^{\mathsf{P}_\mathsf{aux}}$, and the
+value $u$ of auxiliary column $j$ contributes $\mu^j u$. With $v_i$ the row's
+value in trace column $i$, the result is $\sum_i \mu^{\theta(i)} v_i$, with the
+exponents $\theta(i)$ of Round 4. The instructions
+[`b_absorb_horner10`](instructions.md#b_absorb_horner10) and
+[`x_absorb_horner3`](instructions.md#x_absorb_horner3) perform these steps while
+they absorb the leaf's words into the Sponge.
+
+The Rust verifier, `Verifier::verify`, does not use this computation: it
+multiplies each value by its weight from `batching_weights` in
+`triton-vm/src/stark.rs`, which needs no inverse. A verifier that does use it
+cannot compute the start value if $\mu = 0$, and then fails on every proof.
+This happens with probability $1 / \vert \mathbb{E} \vert$,
+and it is an error of completeness, not of soundness: the honest prover's proof
+is rejected. The chapter on [Completeness](completeness.md) defines the honest
+verifier as `Verifier::verify`, which never computes this start value, so that
+chapter does not count this event. A verifier that does compute it fails with
+probability at most $1 / \vert \mathbb{E} \vert$ more than the bound
+$\varepsilon_\mathsf{C}$ of that chapter.
 
 ## Concrete Numbers
 
@@ -1316,10 +1483,11 @@ by the test `soundness_chapter_agrees_with_code`:
 | `num_quotient_segments` | $k$ | Quotient segments | 4 |
 | `air_fan_in` | | Rows per AIR constraint, hence the points $\alpha$ and $g\alpha$ | 2 |
 | `constraint_degree` | $\mathsf{d}$ | Maximal constraint degree | 4 |
-| `num_constraints` | $\mathsf{c}$ | AIR constraints | 625 |
+| `num_constraints` | $\mathsf{c}$ | AIR constraints | 613 |
 | `num_cascade_clients` | | Cascade lookups per hash-table row | 16 |
-| `num_main_columns` | $\mathsf{n}_\mathsf{main}$ | Columns of the main table | 385 |
-| `num_aux_columns` | $\mathsf{n}_\mathsf{aux}$ | Columns of the auxiliary table | 96 |
+| `num_main_columns` | $\mathsf{n}_\mathsf{main}$ | Columns of the main table | 387 |
+| `num_aux_columns` | $\mathsf{n}_\mathsf{aux}$ | Columns of the auxiliary table | 95 |
+| `max_column_weight_exponent` | $\mathsf{P}_\mathsf{aux} + \mathsf{L}_\mathsf{main} - 1$ | Largest exponent of the weight of a trace column, see [Merkle Leaves](#merkle-leaves) | 485 |
 | `num_deep_codeword_components` | $\mathsf{n}_\mathsf{deep}$ | DEEP words that $\gamma$ batches, one per point | 4 |
 | `max_log2_padded_height` | | Largest $\log_2 N$ the verifier accepts | 28 |
 | `last_fri_domain_len` | $\vert D_R \vert$ | Length of the last FRI codeword | 512 |
@@ -1341,30 +1509,32 @@ minimize $\varepsilon_\mathsf{IOP}$. All errors are given as $\log_2$:
 | Key | Quantity | Proven, $N = 2^{28}$ | Conjectured, $N = 2^{28}$ | Proven, $N = 2^{21}$ | Conjectured, $N = 2^{21}$ |
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | `num_folding_rounds` | $R$ | 22 | 22 | 15 | 15 |
-| `log2_eta` | $\log_2 \eta$ | -19.12 | -3.80 | -20.84 | -4.02 |
+| `log2_eta` | $\log_2 \eta$ | -19.10 | -3.80 | -20.84 | -4.02 |
 | `log2_list_size` | $\log_2 \ell$ | 17.1 | 15.5 | 19.0 | 18.0 |
 | `eps_challenges` | $\varepsilon_{\boldsymbol{\chi}}$ | -141.8 | -143.4 | -146.9 | -147.9 |
-| `eps_quotient_weights` | $\varepsilon_\kappa$ | -165.6 | -167.2 | -163.7 | -164.7 |
+| `eps_quotient_weights` | $\varepsilon_\kappa$ | -165.6 | -167.3 | -163.7 | -164.7 |
 | `eps_ood_point` | $\varepsilon_\alpha$ | -143.7 | -145.3 | -148.8 | -149.8 |
 | `eps_deep_weights` | $\varepsilon_{\mu\nu\gamma}$ | -97.3 | -136.6 | -99.1 | -141.0 |
-| `eps_folding` | $\varepsilon_\mathsf{fold}$ | -107.2 | -146.5 | -109.1 | -151.0 |
-| `eps_folding_sum` | $\sum_r \varepsilon_{\mathsf{fold},r}$ | -106.2 | -145.5 | -108.1 | -150.0 |
+| `eps_folding` | $\varepsilon_\mathsf{fold}$ | -107.3 | -146.5 | -109.1 | -151.0 |
+| `eps_folding_sum` | $\sum_r \varepsilon_{\mathsf{fold},r}$ | -106.3 | -145.5 | -108.1 | -150.0 |
 | `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -143.9 | -145.5 | -149.0 | -150.0 |
 | `eps_queries` | $\varepsilon_\mathsf{query}$ | -84.0 | -137.4 | -84.0 | -141.3 |
 | `eps_last_round` | $\varepsilon_\mathsf{last}$ | -183.0 | -183.0 | -183.0 | -183.0 |
-| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -84.00 | -136.59 | -84.00 | -141.04 |
-| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -84.00 | -135.93 | -84.00 | -140.15 |
+| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -84.00 | -136.58 | -84.00 | -141.03 |
+| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -84.00 | -135.92 | -84.00 | -140.14 |
 <!-- soundness-results stop -->
 
 The last row is the result of this page: the knowledge error of Triton VM's
 IOP. In the conjectured regime, the knowledge claim also assumes an efficient
 decoder; see [Knowledge Soundness](#knowledge-soundness).
 
-In both regimes, the query term $(1 - \delta)^t$ determines the result. In the
-proven regime, $\delta$ is below the Johnson radius $1 - \sqrt{\rho} = 1/2$, so
+In the proven regime, the query term $(1 - \delta)^t$ determines the result: $\delta$ is below the Johnson radius $1 - \sqrt{\rho} = 1/2$, so
 each of the $t = 84$ queries contributes at most one bit. In the conjectured
-regime, a smaller $\eta$ improves the query term but increases $\ell$
-exponentially in $1/\eta$, and several terms are of similar size, so their sum
+regime, the term $\varepsilon_{\mu\nu\gamma}$ of the batching weights
+determines $\varepsilon_\mathsf{rbr}$ at both lengths, with the query term
+within one bit of it: a smaller $\eta$ improves the query term but increases
+$\ell$, and with it $\varepsilon_{\mu\nu\gamma}$, exponentially in $1/\eta$.
+Several terms are of similar size, so their sum
 $\varepsilon_\mathsf{IOP}$ is about one bit larger than the largest of them,
 $\varepsilon_\mathsf{rbr}$.
 
@@ -1448,7 +1618,7 @@ This section lists every check that the Rust verifier, `Verifier::verify` in `tr
 | Each item is of the kind the protocol expects next. Rows and segment values are fixed-size arrays, so this also fixes their widths. | `ProofStreamError::UnexpectedItem`, also wrapped in `LdtVerificationError` | `ProofItem::try_into_*` | every round, as above |
 | No item is missing. | `ProofStreamError::EmptyQueue`, also wrapped in `LdtVerificationError` | `ProofStream::dequeue` | every round, as above |
 | $8 \leqslant \log_2 N \leqslant 28$ | `Log2PaddedHeightTooLarge`, `Log2PaddedHeightTooSmall` | `Verifier::verify` | [the note on $N$](#the-interactive-oracle-proof); [Query Round](#query-round), where $\vert D \vert \leqslant 2^{31}$ makes the indices uniform; [Concrete Numbers](#concrete-numbers) |
-| The quotient equation holds. The claim enters it through `Challenges::new`, which computes the terminals of the program digest, the public input, the public output, and the obligation stream. | `OutOfDomainQuotientValueMismatch` | `Verifier::verify` | [Round 3](#round-3-out-of-domain-point); the [conditions](#conditions) after round 4 |
+| The quotient equation holds. The claim enters it through `Challenges::new`, which computes the terminals of the program digest, the public input, the public output, and the obligation stream. The same function computes the public terminal of the Lookup Table from Tip5's lookup table, which does not depend on the claim. | `OutOfDomainQuotientValueMismatch` | `Verifier::verify` | [Round 3](#round-3-out-of-domain-point); the [conditions](#conditions) after round 4 |
 | The last FRI codeword has $\vert D_R \vert$ entries. | `LdtVerificationError::LastCodewordMismatch` | `initialize` | [Final Round](#final-round) |
 | Each FRI opening reveals $t$ values. | `LdtVerificationError::IncorrectNumberOfRevealedLeaves` | `assert_enough_leaves_were_received` | [Query Round](#query-round): $t$ queries |
 | The opened values $f_0(x)$ and $f_0(-x)$ are in the tree of $f_0$. | `LdtVerificationError::BadMerkleAuthenticationPath` | `authenticate_partial_codeword_a_for_first_round`, `authenticate_partial_codeword_b_for_round` | [Query Round](#query-round); [From IOP to Non-Interactive Proof](#from-iop-to-non-interactive-proof) |
@@ -1458,7 +1628,7 @@ This section lists every check that the Rust verifier, `Verifier::verify` in `tr
 | The last polynomial has degree less than $\vert D_R \vert / 4$. | `LdtVerificationError::LastRoundPolynomialHasTooHighDegree` | `assert_last_round_codeword_corresponds_to_low_degree_polynomial` | [Final Round](#final-round) |
 | The last polynomial and the interpolant of the last codeword agree at a random point. | `LdtVerificationError::LastRoundPolynomialEvaluationMismatch` | `assert_last_round_codeword_corresponds_to_low_degree_polynomial` | [Final Round](#final-round): $\varepsilon_\mathsf{last}$ |
 | $t$ rows of the main table, $t$ rows of the auxiliary table, and $t$ rows of the quotient table are opened. | `IncorrectNumberOfMainTableRows`, `IncorrectNumberOfAuxTableRows`, `IncorrectNumberOfQuotientSegmentElements` | `Verifier::verify` | [FRI](#fri): $y$ is checked at every queried position |
-| The opened rows are in the trees of the main, auxiliary, and quotient tables. | `MainCodewordAuthenticationFailure`, `AuxiliaryCodewordAuthenticationFailure`, `QuotientCodewordAuthenticationFailure` | `Verifier::verify`, through `MerkleTreeInclusionProof::verify` | rounds 1 to 3, whose oracles these trees commit to; [From IOP to Non-Interactive Proof](#from-iop-to-non-interactive-proof) |
+| The opened rows are in the trees of the main, auxiliary, and quotient tables. The leaf of a main or quotient row is `Tip5::hash_varlen` of its words, and that of an auxiliary row is `merkle_leaf` of its words (section [Merkle Leaves](#merkle-leaves)). | `MainCodewordAuthenticationFailure`, `AuxiliaryCodewordAuthenticationFailure`, `QuotientCodewordAuthenticationFailure` | `Verifier::verify`, through `MerkleTreeInclusionProof::verify` | rounds 1 to 3, whose oracles these trees commit to; [From IOP to Non-Interactive Proof](#from-iop-to-non-interactive-proof) |
 | $f_0(x) = y(x)$, where $y(x)$ is computed from the opened rows; with obligations, $y'(x)$ of the chapter on [Obligation Soundness](obligation-soundness.md) | `CombinationCodewordMismatch` | `Verifier::verify` | [FRI](#fri) |
 
 The following checks are not relied on by this page.

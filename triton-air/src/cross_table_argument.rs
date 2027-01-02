@@ -163,10 +163,8 @@ impl GrandCrossTableArg {
             - ram_aux_row(RamAuxColumn::RunningProductPermArg);
         let processor_to_jump_stack = processor_aux_row(ProcessorAuxColumn::JumpStackTablePermArg)
             - j_stack_aux_row(JumpStackAuxColumn::RunningProductPermArg);
-        let hash_input = processor_aux_row(ProcessorAuxColumn::HashInputEvalArg)
-            - hash_aux_row(HashAuxColumn::HashInputRunningEvaluation);
-        let hash_digest = hash_aux_row(HashAuxColumn::HashDigestRunningEvaluation)
-            - processor_aux_row(ProcessorAuxColumn::HashDigestEvalArg);
+        let hash_lookup = processor_aux_row(ProcessorAuxColumn::HashLookupClientLogDerivative)
+            - hash_aux_row(HashAuxColumn::HashLookupServerLogDerivative);
         let sponge = processor_aux_row(ProcessorAuxColumn::SpongeEvalArg)
             - hash_aux_row(HashAuxColumn::SpongeRunningEvaluation);
         let hash_to_cascade = cascade_aux_row(CascadeAuxColumn::HashTableServerLogDerivative)
@@ -206,8 +204,7 @@ impl GrandCrossTableArg {
             processor_to_op_stack,
             processor_to_ram,
             processor_to_jump_stack,
-            hash_input,
-            hash_digest,
+            hash_lookup,
             sponge,
             hash_to_cascade,
             cascade_to_lookup,

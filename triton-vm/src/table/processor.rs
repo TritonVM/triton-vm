@@ -130,8 +130,7 @@ impl TraceTable for ProcessorTable {
             auxiliary_column_op_stack_table_perm_argument,
             auxiliary_column_ram_table_perm_argument,
             auxiliary_column_jump_stack_table_perm_argument,
-            auxiliary_column_hash_input_eval_argument,
-            auxiliary_column_hash_digest_eval_argument,
+            auxiliary_column_hash_lookup_log_derivative,
             auxiliary_column_sponge_eval_argument,
             auxiliary_column_for_u32_lookup_argument,
             auxiliary_column_for_clock_jump_difference_lookup_argument,
@@ -295,9 +294,9 @@ fn auxiliary_column_jump_stack_table_perm_argument(
     });
 }
 
-/// Hash Table – `hash`'s or `merkle_step`'s input from Processor to Hash
-/// Coprocessor
-fn auxiliary_column_hash_input_eval_argument(
+/// Hash Table – every `hash`, `merkle_step` and `merkle_step_mem` looks up
+/// its (input, digest) pair: the input from its row, the digest from the next.
+fn auxiliary_column_hash_lookup_log_derivative(
     main_table: ArrayView2<BFieldElement>,
     challenges: &Challenges,
     column: &mut [XFieldElement],
@@ -315,7 +314,6 @@ fn auxiliary_column_hash_input_eval_argument(
         MainColumn::ST9,
     ];
     let hash_state_weights = &challenges[ChallengeId::StackWeight0..ChallengeId::StackWeight10];
-
     let merkle_step_left_sibling = [
         MainColumn::ST0,
         MainColumn::ST1,
@@ -341,83 +339,49 @@ fn auxiliary_column_hash_input_eval_argument(
         MainColumn::ST4,
     ];
 
-    let addend = |row_idx: usize| {
-        let row = main_table.row(row_idx);
-        {
-            let current_instruction = row[MainColumn::CI.main_index()];
-            let is_hashing = current_instruction == Instruction::Hash.opcode_b()
-                || current_instruction == Instruction::MerkleStep.opcode_b()
-                || current_instruction == Instruction::MerkleStepMem.opcode_b();
-            is_hashing.then(|| {
-                let is_left_sibling = row[MainColumn::ST5.main_index()].value().is_multiple_of(2);
-                let hash_input = match instruction_from_row(row) {
-                    Some(Instruction::MerkleStep | Instruction::MerkleStepMem)
-                        if is_left_sibling =>
-                    {
-                        merkle_step_left_sibling
-                    }
-                    Some(Instruction::MerkleStep | Instruction::MerkleStepMem) => {
-                        merkle_step_right_sibling
-                    }
-                    Some(Instruction::Hash) => st0_through_st9,
-                    _ => unreachable!(),
-                };
-                hash_input
-                    .map(|st| row[st.main_index()])
-                    .into_iter()
-                    .zip_eq(hash_state_weights.iter())
-                    .map(|(st, &weight)| weight * st)
-                    .sum::<XFieldElement>()
-            })
-        }
-    };
-    par_running_evaluation_into(
-        column,
-        challenges[ChallengeId::HashInputIndeterminate],
-        EvalArg::default_initial(),
-        addend,
-    );
-}
-
-/// Hash Table – `hash`'s output from Hash Coprocessor to Processor
-fn auxiliary_column_hash_digest_eval_argument(
-    main_table: ArrayView2<BFieldElement>,
-    challenges: &Challenges,
-    column: &mut [XFieldElement],
-) {
-    let addend = |row_idx: usize| {
-        let (previous_row, current_row) = row_window(main_table, row_idx)?;
-        {
-            {
-                {
-                    let previous_ci = previous_row[MainColumn::CI.main_index()];
-                    let was_hashing = previous_ci == Instruction::Hash.opcode_b()
-                        || previous_ci == Instruction::MerkleStep.opcode_b()
-                        || previous_ci == Instruction::MerkleStepMem.opcode_b();
-                    was_hashing.then(|| {
-                        [
-                            MainColumn::ST0,
-                            MainColumn::ST1,
-                            MainColumn::ST2,
-                            MainColumn::ST3,
-                            MainColumn::ST4,
-                        ]
-                        .map(|st| current_row[st.main_index()])
-                        .into_iter()
-                        .zip_eq(&challenges[ChallengeId::StackWeight0..=ChallengeId::StackWeight4])
-                        .map(|(st, &weight)| weight * st)
-                        .sum::<XFieldElement>()
-                    })
+    let fraction = |row_idx: usize| {
+        let fraction = row_window(main_table, row_idx).and_then(|(previous_row, current_row)| {
+            let is_left_sibling = previous_row[MainColumn::ST5.main_index()]
+                .value()
+                .is_multiple_of(2);
+            let hash_input = match instruction_from_row(previous_row) {
+                Some(Instruction::MerkleStep | Instruction::MerkleStepMem) if is_left_sibling => {
+                    merkle_step_left_sibling
                 }
-            }
-        }
+                Some(Instruction::MerkleStep | Instruction::MerkleStepMem) => {
+                    merkle_step_right_sibling
+                }
+                Some(Instruction::Hash) => st0_through_st9,
+                _ => return None,
+            };
+            let compressed_input = hash_input
+                .map(|st| previous_row[st.main_index()])
+                .into_iter()
+                .zip_eq(hash_state_weights.iter())
+                .map(|(st, &weight)| weight * st)
+                .sum::<XFieldElement>();
+            let compressed_digest = [
+                MainColumn::ST0,
+                MainColumn::ST1,
+                MainColumn::ST2,
+                MainColumn::ST3,
+                MainColumn::ST4,
+            ]
+            .map(|st| current_row[st.main_index()])
+            .into_iter()
+            .zip_eq(&hash_state_weights[..Digest::LEN])
+            .map(|(st, &weight)| weight * st)
+            .sum::<XFieldElement>();
+            let pair = challenges[ChallengeId::HashLookupInputWeight] * compressed_input
+                + compressed_digest;
+            Some((
+                challenges[ChallengeId::HashLookupIndeterminate] - pair,
+                XFieldElement::ONE,
+            ))
+        });
+        [fraction]
     };
-    par_running_evaluation_into(
-        column,
-        challenges[ChallengeId::HashDigestIndeterminate],
-        EvalArg::default_initial(),
-        addend,
-    );
+    par_log_derivative_into(column, LookupArg::default_initial(), fraction);
 }
 
 /// Hash Table – `hash`'s or `merkle_step`'s input from Processor to Hash
@@ -450,7 +414,10 @@ fn auxiliary_column_sponge_eval_argument(
                     let previous_ci = previous_row[MainColumn::CI.main_index()];
                     if previous_ci == Instruction::SpongeInit.opcode_b() {
                         Some(ci_weight * Instruction::SpongeInit.opcode_b())
-                    } else if previous_ci == Instruction::SpongeAbsorb.opcode_b() {
+                    } else if previous_ci == Instruction::SpongeAbsorb.opcode_b()
+                        || previous_ci == Instruction::XAbsorbHorner3.opcode_b()
+                        || previous_ci == Instruction::BAbsorbHorner10.opcode_b()
+                    {
                         let compressed_row = st0_through_st9
                             .map(|st| previous_row[st.main_index()])
                             .into_iter()
