@@ -918,6 +918,7 @@ In addition to its [instruction groups](instruction-groups.md), this instruction
     else if `n` is 3, the running evaluation for standard input accumulates next row's `st0` through `st2`<br />
     else if `n` is 4, the running evaluation for standard input accumulates next row's `st0` through `st3`<br />
     else if `n` is 5, the running evaluation for standard input accumulates next row's `st0` through `st4`.
+1. The running evaluation for the obligation stream remains unchanged.
 
 ### Polynomials
 
@@ -926,6 +927,7 @@ In addition to its [instruction groups](instruction-groups.md), this instruction
     `+ ind_3(hv3, hv2, hv1, hv0)·(RunningEvaluationStandardInput' - 🛏·(🛏·(🛏·RunningEvaluationStandardInput - st0') - st1') - st2')`<br />
     `+ ind_4(hv3, hv2, hv1, hv0)·(RunningEvaluationStandardInput' - 🛏·(🛏·(🛏·(🛏·RunningEvaluationStandardInput - st0') - st1') - st2') - st3')`<br />
     `+ ind_5(hv3, hv2, hv1, hv0)·(RunningEvaluationStandardInput' - 🛏·(🛏·(🛏·(🛏·(🛏·RunningEvaluationStandardInput - st0') - st1') - st2') - st3') - st4')`
+1. `ObligationStreamEvalArg' - ObligationStreamEvalArg`
 
 ## Instruction `write_io` + `n`
 
@@ -938,6 +940,7 @@ In addition to its [instruction groups](instruction-groups.md), this instruction
     else if `n` is 3, the running evaluation for standard output accumulates `st0` through `st2`<br />
     else if `n` is 4, the running evaluation for standard output accumulates `st0` through `st3`<br />
     else if `n` is 5, the running evaluation for standard output accumulates `st0` through `st4`.
+1. The running evaluation for the obligation stream remains unchanged.
 
 ### Polynomials
 
@@ -946,6 +949,32 @@ In addition to its [instruction groups](instruction-groups.md), this instruction
     `+ ind_3(hv3, hv2, hv1, hv0)·(RunningEvaluationStandardOutput' - 🧯·(🧯·(🧯·RunningEvaluationStandardOutput - st0) - st1) - st2)`<br />
     `+ ind_4(hv3, hv2, hv1, hv0)·(RunningEvaluationStandardOutput' - 🧯·(🧯·(🧯·(🧯·RunningEvaluationStandardOutput - st0) - st1) - st2) - st3)`<br />
     `+ ind_5(hv3, hv2, hv1, hv0)·(RunningEvaluationStandardOutput' - 🧯·(🧯·(🧯·(🧯·(🧯·RunningEvaluationStandardOutput - st0) - st1) - st2) - st3) - st4)`
+1. `ObligationStreamEvalArg' - ObligationStreamEvalArg`
+
+## Instruction `write_pcs` + `n`
+
+In addition to its [instruction groups](instruction-groups.md), this instruction has the following constraints.
+Instructions `read_io` and `write_io` keep the running evaluation for the obligation stream unchanged; this instruction keeps those for standard input and output unchanged.
+
+### Description
+
+1. If `n` is 1, the running evaluation for the obligation stream accumulates `st0`<br />
+    else if `n` is 2, the running evaluation for the obligation stream accumulates `st0` and `st1`<br />
+    else if `n` is 3, the running evaluation for the obligation stream accumulates `st0` through `st2`<br />
+    else if `n` is 4, the running evaluation for the obligation stream accumulates `st0` through `st3`<br />
+    else if `n` is 5, the running evaluation for the obligation stream accumulates `st0` through `st4`.
+1. The running evaluation for standard input remains unchanged.
+1. The running evaluation for standard output remains unchanged.
+
+### Polynomials
+
+1. `ind_1(hv3, hv2, hv1, hv0)·(ObligationStreamEvalArg' - 📜·ObligationStreamEvalArg - st0)`<br />
+    `+ ind_2(hv3, hv2, hv1, hv0)·(ObligationStreamEvalArg' - 📜·(📜·ObligationStreamEvalArg - st0) - st1)`<br />
+    `+ ind_3(hv3, hv2, hv1, hv0)·(ObligationStreamEvalArg' - 📜·(📜·(📜·ObligationStreamEvalArg - st0) - st1) - st2)`<br />
+    `+ ind_4(hv3, hv2, hv1, hv0)·(ObligationStreamEvalArg' - 📜·(📜·(📜·(📜·ObligationStreamEvalArg - st0) - st1) - st2) - st3)`<br />
+    `+ ind_5(hv3, hv2, hv1, hv0)·(ObligationStreamEvalArg' - 📜·(📜·(📜·(📜·(📜·ObligationStreamEvalArg - st0) - st1) - st2) - st3) - st4)`
+1. `RunningEvaluationStandardInput' - RunningEvaluationStandardInput`
+1. `RunningEvaluationStandardOutput' - RunningEvaluationStandardOutput`
 
 ## Instruction `merkle_step`
 

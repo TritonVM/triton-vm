@@ -37,6 +37,7 @@ use crate::aet::CascadeEntryIndexCache;
 use crate::error::VMError;
 use crate::execution_trace_profiler::ExecutionTraceProfile;
 use crate::execution_trace_profiler::ExecutionTraceProfiler;
+use crate::obligation::ObligationWitness;
 use crate::profiler::profiler;
 use crate::table::op_stack::OpStackTableEntry;
 use crate::table::ram::RamTableCall;
@@ -70,6 +71,14 @@ pub struct VMState {
     /// A list of [`BFieldElement`]s the program can write to using instruction
     /// `write_io`.
     pub public_output: Vec<BFieldElement>,
+
+    /// A list of [`BFieldElement`]s the program can write to using instruction
+    /// `write_pcs`: the encodings of the evaluation obligations it writes.
+    pub obligation_stream: Vec<BFieldElement>,
+
+    /// The witnesses of the obligations, for the prover. The VM does not read
+    /// them.
+    pub obligation_witnesses: Vec<ObligationWitness>,
 
     /// A list of [`BFieldElement`]s the program can read from using instruction
     /// `divine`.
@@ -204,6 +213,8 @@ impl VM {
             }
         }
 
+        aet.obligation_stream = state.obligation_stream.clone();
+        aet.obligation_witnesses = state.obligation_witnesses.clone();
         Ok((aet, state))
     }
 
@@ -272,6 +283,8 @@ impl VMState {
             program_words,
             public_input: public_input.individual_tokens.into(),
             public_output: vec![],
+            obligation_stream: vec![],
+            obligation_witnesses: non_determinism.obligations,
             secret_individual_tokens: non_determinism.individual_tokens.into(),
             secret_digests: non_determinism.digests.into(),
             ram: non_determinism.ram,
@@ -308,7 +321,8 @@ impl VMState {
             | Instruction::ReadMem(_)
             | Instruction::WriteMem(_)
             | Instruction::ReadIo(_)
-            | Instruction::WriteIo(_) => {
+            | Instruction::WriteIo(_)
+            | Instruction::WritePcs(_) => {
                 let arg = current_instruction.arg().unwrap().value();
                 hvs[..4].copy_from_slice(&decompose_arg(arg));
             }
@@ -449,6 +463,7 @@ impl VMState {
             Instruction::XInvert => self.x_invert()?,
             Instruction::XbMul => self.xb_mul()?,
             Instruction::WriteIo(n) => self.write_io(n)?,
+            Instruction::WritePcs(n) => self.write_pcs(n)?,
             Instruction::ReadIo(n) => self.read_io(n)?,
             Instruction::MerkleStep => self.merkle_step_non_determinism()?,
             Instruction::MerkleStepMem => self.merkle_step_mem()?,
@@ -1025,6 +1040,16 @@ impl VMState {
         Ok(vec![])
     }
 
+    fn write_pcs(&mut self, n: NumberOfWords) -> InstructionResult<Vec<CoProcessorCall>> {
+        for _ in 0..n.num_words() {
+            let top_of_stack = self.op_stack.pop()?;
+            self.obligation_stream.push(top_of_stack);
+        }
+
+        self.instruction_pointer += 2;
+        Ok(vec![])
+    }
+
     fn read_io(&mut self, n: NumberOfWords) -> InstructionResult<Vec<CoProcessorCall>> {
         let input_len = self.public_input.len();
         if input_len < n.num_words() {
@@ -1577,6 +1602,10 @@ pub struct NonDeterminism {
     pub individual_tokens: Vec<BFieldElement>,
     pub digests: Vec<Digest>,
     pub ram: HashMap<BFieldElement, BFieldElement>,
+
+    /// The witnesses of the evaluation obligations that the program writes,
+    /// for the prover. See [`ObligationWitness`].
+    pub obligations: Vec<ObligationWitness>,
 }
 
 impl From<Vec<BFieldElement>> for NonDeterminism {
@@ -1609,7 +1638,14 @@ impl NonDeterminism {
             individual_tokens: individual_tokens.into(),
             digests: vec![],
             ram: HashMap::new(),
+            obligations: vec![],
         }
+    }
+
+    #[must_use]
+    pub fn with_obligations<V: Into<Vec<ObligationWitness>>>(mut self, obligations: V) -> Self {
+        self.obligations = obligations.into();
+        self
     }
 
     #[must_use]

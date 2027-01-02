@@ -621,7 +621,7 @@ impl StirParameters {
     //
     // Since 0 < δ < 1, we know that log₂(1 - δ) < 0:
     //             t ⩾ -security_level / log₂(1-δ)
-    fn num_in_domain_queries(&self, log2_expansion_factor: usize) -> SetupResult<usize> {
+    pub(crate) fn num_in_domain_queries(&self, log2_expansion_factor: usize) -> SetupResult<usize> {
         let rs_code = ReedSolomonCode::new(log2_expansion_factor).with_soundness(self.soundness);
         let proximity_parameter = rs_code.proximity_parameter()?;
         let num_queries = -(self.security_level as f64) / (1.0 - proximity_parameter).log2();
@@ -688,7 +688,7 @@ impl StirParameters {
     //
     // Long story short:
     //   s ⩾ (security_level - 1 + 2·log₂(ℓ)) / (log₂(|𝔽|) - log₂(d))
-    fn num_ood_queries(
+    pub(crate) fn num_ood_queries(
         &self,
         log2_poly_degree: u32,
         log2_expansion_factor: usize,
@@ -743,7 +743,7 @@ impl LowDegreeTest for Stir {
 
         for num_queries in &self.round_queries {
             profiler!(start "full rounds");
-            let folding_randomness = proof_stream.sample_scalars(1)[0];
+            let folding_randomness = proof_stream.sample_points_outside_base_field(1)[0];
             let folded_poly = Self::fold_polynomial(&poly, folding_factor, folding_randomness);
             let next_round_domain = Self::next_round_domain(domain);
 
@@ -751,7 +751,8 @@ impl LowDegreeTest for Stir {
             let folded_poly_commitment = StirMerkleTree::new(&folded_evaluations, folding_factor);
             proof_stream.enqueue(ProofItem::MerkleRoot(folded_poly_commitment.tree.root()));
 
-            let ood_queries = proof_stream.sample_scalars(num_queries.out_of_domain);
+            let ood_queries =
+                proof_stream.sample_points_outside_base_field(num_queries.out_of_domain);
             let ood_values = ood_queries
                 .iter()
                 .map(|&x| folded_poly.evaluate_in_same_field(x))
@@ -792,7 +793,7 @@ impl LowDegreeTest for Stir {
             let zerofier = Polynomial::zerofier(&quotient_set);
             let quotient = (folded_poly - answer_poly).par_clean_divide(zerofier);
 
-            let degree_correction_randomness = proof_stream.sample_scalars(1)[0];
+            let degree_correction_randomness = proof_stream.sample_points_outside_base_field(1)[0];
 
             // carry state to next round
             poly =
@@ -806,7 +807,7 @@ impl LowDegreeTest for Stir {
 
         // final round is special because there is no quotienting
         profiler!(start "final round");
-        let folding_randomness = proof_stream.sample_scalars(1)[0];
+        let folding_randomness = proof_stream.sample_points_outside_base_field(1)[0];
         let poly = Self::fold_polynomial(&poly, folding_factor, folding_randomness);
         proof_stream.enqueue(ProofItem::Polynomial(poly));
 
@@ -837,10 +838,11 @@ impl LowDegreeTest for Stir {
 
         for num_queries in &self.round_queries {
             profiler!(start "full rounds");
-            let folding_randomness = proof_stream.sample_scalars(1)[0];
+            let folding_randomness = proof_stream.sample_points_outside_base_field(1)[0];
             let commitment_to_current_polynomial =
                 proof_stream.dequeue()?.try_into_merkle_root()?;
-            let ood_queries = proof_stream.sample_scalars(num_queries.out_of_domain);
+            let ood_queries =
+                proof_stream.sample_points_outside_base_field(num_queries.out_of_domain);
             let ood_answers = proof_stream.dequeue()?.try_into_stir_ood_values()?;
             if ood_answers.len() != num_queries.out_of_domain {
                 return Err(LdtVerificationError::IncorrectNumberOfOutOfDomainValues);
@@ -867,7 +869,7 @@ impl LowDegreeTest for Stir {
                 .chain(ood_queries.iter().copied().zip(ood_answers))
                 .unique_by(|(query_point, _)| *query_point)
                 .unzip();
-            let degree_correction_randomness = proof_stream.sample_scalars(1)[0];
+            let degree_correction_randomness = proof_stream.sample_points_outside_base_field(1)[0];
             let quotienting_data = QuotientingData {
                 quotient_set,
                 quotient_answers,
@@ -897,7 +899,7 @@ impl LowDegreeTest for Stir {
         }
 
         profiler!(start "final round");
-        let folding_randomness = proof_stream.sample_scalars(1)[0];
+        let folding_randomness = proof_stream.sample_points_outside_base_field(1)[0];
         let poly = proof_stream.dequeue()?.try_into_polynomial()?;
 
         // for the low, low chance that the final polynomial is the zero
@@ -1013,7 +1015,7 @@ impl Stir {
     /// # Panics
     ///
     /// Panics if the folding factor is 0.
-    fn fold_polynomial<FF>(
+    pub(crate) fn fold_polynomial<FF>(
         poly: &Polynomial<FF>,
         folding_factor: usize,
         folding_randomness: FF,
@@ -1036,7 +1038,7 @@ impl Stir {
     /// `c_j = r·c_(j-1) + p_j - r^(num_points+1)·p_(j-num_points-1)`, which
     /// takes time linear in the length of `poly` instead of the product of
     /// both lengths.
-    fn degree_correct(
+    pub(crate) fn degree_correct(
         poly: &Polynomial<XFieldElement>,
         randomness: XFieldElement,
         num_points: usize,

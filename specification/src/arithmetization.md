@@ -68,6 +68,7 @@ both are given to the verifier explicitly.
 The verifier can compute the terminal of an [Evaluation Argument](evaluation-argument.md) using public input (respectively, output).
 In the [Processor Table](processor-table.md), AIR constraints guarantee that the used input (respectively, output) symbols are accumulated similarly.
 Comparing the two terminal values establishes that use of public input (respectively, production of public output) was integral.
+The obligation stream, which instruction `write_pcs` writes, is linked to the claim's obligations in the same way.
 
 The third public argument establishes correctness of the [Lookup Table](lookup-table.md), and is explained there.
 The fourth public argument relates to [program attestation](program-attestation.md), and is also explained on its corresponding page.

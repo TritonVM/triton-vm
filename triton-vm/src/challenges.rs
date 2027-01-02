@@ -22,6 +22,7 @@
 //!   is computed directly from the public input (respectively output) and the
 //!   indeterminate.
 
+use crate::obligation::Obligation;
 use arbitrary::Arbitrary;
 use std::ops::Index;
 use std::ops::Range;
@@ -96,6 +97,11 @@ impl Challenges {
             EvalArg::default_initial(),
             challenges[ChallengeId::StandardOutputIndeterminate.index()],
         );
+        let obligation_terminal = EvalArg::compute_terminal(
+            &Obligation::stream(&claim.obligations),
+            EvalArg::default_initial(),
+            challenges[ChallengeId::ObligationStreamIndeterminate.index()],
+        );
         let lookup_terminal = EvalArg::compute_terminal(
             &tip5::LOOKUP_TABLE.map(BFieldElement::from),
             EvalArg::default_initial(),
@@ -104,6 +110,10 @@ impl Challenges {
 
         challenges.insert(ChallengeId::StandardInputTerminal.index(), input_terminal);
         challenges.insert(ChallengeId::StandardOutputTerminal.index(), output_terminal);
+        challenges.insert(
+            ChallengeId::ObligationStreamTerminal.index(),
+            obligation_terminal,
+        );
         challenges.insert(
             ChallengeId::LookupTablePublicTerminal.index(),
             lookup_terminal,

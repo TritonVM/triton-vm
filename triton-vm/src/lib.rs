@@ -223,6 +223,7 @@ pub mod execution_trace_profiler;
 pub mod low_degree_test;
 pub mod memory_layout;
 mod ndarray_helper;
+pub mod obligation;
 pub mod prelude;
 pub mod profiler;
 pub mod proof;
@@ -282,7 +283,11 @@ pub fn prove_program(
     let (aet, public_output) = VM::trace_execution(program, public_input, non_determinism)?;
 
     // Now that the public output is computed, populate the claim accordingly.
-    let claim = claim.with_output(public_output);
+    let obligations = obligation::Obligation::decode_stream(&aet.obligation_stream)
+        .ok_or(ProvingError::ObligationStreamMismatch)?;
+    let claim = claim
+        .with_output(public_output)
+        .with_obligations(obligations);
 
     // The default parameters give a (conjectured) security level of 160 bits.
     let stark = Stark::default();
@@ -310,6 +315,9 @@ pub fn prove(
         VM::trace_execution(program, (&claim.input).into(), non_determinism)?;
     if public_output != claim.output {
         return Err(ProvingError::PublicOutputMismatch);
+    }
+    if aet.obligation_stream != obligation::Obligation::stream(&claim.obligations) {
+        return Err(ProvingError::ObligationStreamMismatch);
     }
 
     stark.prove(claim, &aet)

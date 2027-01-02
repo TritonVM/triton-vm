@@ -43,9 +43,9 @@ Every value the verifier reads from $v_i$ is authenticated against the Merkle ro
 **Differences from Construction 5.2.** The implemented protocol differs from Construction 5.2 of the STIR paper in four respects.
 
 - **The first word.** In Construction 5.2, the tested word is an oracle that the verifier reads directly. Here, the tested word is $y$, which the verifier computes at a point from the opened rows of the three tables. The prover commits to $v_0$ separately, and the verifier compares $v_0$ with $y$ at only one of the $\mathsf{k}$ points $w$ with $w^\mathsf{k} = x_{1,j}$ that it reads. The STIR paper's own compiler, Construction 7.2, avoids this by reading the outer oracles at every point the low-degree test reads.
-- **Out-of-domain points.** Construction 5.2 samples $r_{i,j}$ from $\mathbb{E} \setminus L_i$. Here, they are uniform in $\mathbb{E}$.
-- **No fill oracle.** Construction 5.2 has an oracle $\mathsf{Fill}_i$ for the points of $G_i \cap L_i$, and a check of $v_i$ against $\mathsf{Ans}_i$ at these points. The STIR paper, Remark 5.3, removes both if $L_{i-1}^\mathsf{k} \cap L_i = \emptyset$ for every $i$. This holds here. A common point would satisfy $o_{i-1}^\mathsf{k} \omega^a = o_{i-1}^3 \omega^b$ for some integers $a, b$, so $o_{i-1} = g_\mathbb{F}^{3^{i-1}}$ would lie in $\langle \omega \rangle$, whose order is a power of 2. But $p - 1 = 2^{32} \cdot 3 \cdot 5 \cdot 17 \cdot 257 \cdot 65537$, so the order of $g_\mathbb{F}^{3^{i-1}}$ is $(p - 1) / \gcd(p - 1, 3^{i-1}) \geqslant (p - 1)/3$, which is not a power of 2. An out-of-domain point may still lie in $L_i$; section [Out-of-Domain Rounds](#out-of-domain-rounds) adds the probability of this.
-- **Duplicates.** Prover and verifier remove repeated points from the union of query points and out-of-domain points, so $G_i$ is a set, as in Construction 5.2. An out-of-domain point that coincides with a query point or with another out-of-domain point still counts as bad in section [Out-of-Domain Rounds](#out-of-domain-rounds), which adds the probability of this.
+- **Out-of-domain points.** Construction 5.2 samples $r_{i,j}$ from $\mathbb{E} \setminus L_i$. Here, the $\mathsf{s}_i$ points of a round are uniform among the tuples of distinct points of $\mathbb{E} \setminus \mathbb{F}$, and the folding and degree-correction challenges uniform in $\mathbb{E} \setminus \mathbb{F}$ (section [Round-by-Round Errors](soundness.md#round-by-round-errors) of the chapter on Soundness).
+- **No fill oracle.** Construction 5.2 has an oracle $\mathsf{Fill}_i$ for the points of $G_i \cap L_i$, and a check of $v_i$ against $\mathsf{Ans}_i$ at these points. The STIR paper, Remark 5.3, removes both if $L_{i-1}^\mathsf{k} \cap L_i = \emptyset$ for every $i$. This holds here. A common point would satisfy $o_{i-1}^\mathsf{k} \omega^a = o_{i-1}^3 \omega^b$ for some integers $a, b$, so $o_{i-1} = g_\mathbb{F}^{3^{i-1}}$ would lie in $\langle \omega \rangle$, whose order is a power of 2. But $p - 1 = 2^{32} \cdot 3 \cdot 5 \cdot 17 \cdot 257 \cdot 65537$, so the order of $g_\mathbb{F}^{3^{i-1}}$ is $(p - 1) / \gcd(p - 1, 3^{i-1}) \geqslant (p - 1)/3$, which is not a power of 2. An out-of-domain point does not lie in $L_i \subseteq \mathbb{F}$.
+- **Duplicates.** Prover and verifier remove repeated points from the union of query points and out-of-domain points, so $G_i$ is a set, as in Construction 5.2. Only query points can repeat: the out-of-domain points are distinct and lie outside $\mathbb{F}$, which contains every query point.
 
 ## The Proximity Parameters
 
@@ -163,9 +163,9 @@ The protocol constants are those of section [Concrete Numbers](soundness.md#conc
 | `eps_shift_fold` | $\max_i \mathrm{err}^\star(d_i / \mathsf{k}, \rho_i, \delta_i, \mathsf{k})$ | -105.0 | -148.4 | -115.8 | -152.2 |
 | `eps_shift` | $\max_i \varepsilon_{\mathsf{shift},i}$ | -84.0 | -137.3 | -84.0 | -140.9 |
 | `eps_final` | $\varepsilon_\mathsf{fin}$ | -104.0 | -164.5 | -85.0 | -152.1 |
-| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -84.00 | -136.60 | -84.00 | -140.90 |
-| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -81.54 | -135.50 | -81.83 | -140.04 |
-| `eps_iop_theorem_4_1` | $\varepsilon_\mathsf{IOP}$ with $\mathrm{err}^\star_{4.1}$ in the proven regime | -80.79 | -135.50 | -81.60 | -140.04 |
+| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -84.00 | -136.59 | -84.00 | -140.90 |
+| `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -81.54 | -135.49 | -81.83 | -140.04 |
+| `eps_iop_theorem_4_1` | $\varepsilon_\mathsf{IOP}$ with $\mathrm{err}^\star_{4.1}$ in the proven regime | -80.79 | -135.49 | -81.60 | -140.04 |
 <!-- stir-soundness-results stop -->
 
 The row `eps_iop` is the knowledge error of Triton VM's IOP with STIR as the low-degree test, under the two assumptions on curves in both regimes and, in the conjectured regime, the assumptions of the chapter on Soundness. The last row replaces $\mathrm{err}^\star$ by the proven $\mathrm{err}^\star_{4.1}$ of the STIR paper, Theorem 4.1, in the proven regime, with $\eta$ and the $\eta'_i$ chosen anew; it needs only the mutual assumption for the first fold. In the conjectured regime, it equals `eps_iop`.
@@ -189,5 +189,5 @@ This section lists the checks of the STIR verifier, `Stir::verify`, and the func
 | The final polynomial agrees with the folded values at the final queries. | `LastRoundPolynomialEvaluationMismatch` | `Stir::verify` | [Final Round](#final-round) |
 | $f_0(x) = y(x)$ at the point $x$ of each first-round query | `CombinationCodewordMismatch` | `Verifier::verify` | [Initial Folding](#initial-folding), [Shift Rounds](#shift-rounds) |
 
-The verifier does not check whether an out-of-domain point is bad. If one lies in $L_i$, and the next round reads $f_i$ at that point of $L_i$, the division in the quotient fails and the verifier panics; a panic does not accept. The probability of a bad point is part of $\varepsilon_{\mathsf{out},i}$, so the soundness error needs no check for it.
+No out-of-domain point is bad: the points are distinct and lie outside $\mathbb{F} \supseteq L_i \cup L_{i-1}^\mathsf{k}$. So no division in a quotient fails, and the term of $\varepsilon_{\mathsf{out},i}$ for bad points is an upper bound on an event of probability 0.
 

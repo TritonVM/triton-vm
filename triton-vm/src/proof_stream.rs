@@ -1,4 +1,5 @@
 use arbitrary::Arbitrary;
+use itertools::Itertools;
 use twenty_first::prelude::*;
 
 use crate::error::ProofStreamError;
@@ -100,6 +101,31 @@ impl ProofStream {
     /// A thin wrapper around [`Tip5::sample_scalars`].
     pub fn sample_scalars(&mut self, num_scalars: usize) -> Vec<XFieldElement> {
         self.sponge.sample_scalars(num_scalars)
+    }
+
+    /// `num_scalars` scalars as [`sample_scalars`](Self::sample_scalars)
+    /// samples them, sampled again until `accept` holds of them. They are
+    /// uniform among the tuples that `accept` holds of.
+    pub fn sample_scalars_until(
+        &mut self,
+        num_scalars: usize,
+        accept: impl Fn(&[XFieldElement]) -> bool,
+    ) -> Vec<XFieldElement> {
+        loop {
+            let scalars = self.sample_scalars(num_scalars);
+            if accept(&scalars) {
+                return scalars;
+            }
+        }
+    }
+
+    /// `num_points` distinct points of the extension field outside the base
+    /// field, which contains every domain. Sampling them there makes every
+    /// division by the distance of such a point from a domain point defined.
+    pub fn sample_points_outside_base_field(&mut self, num_points: usize) -> Vec<XFieldElement> {
+        self.sample_scalars_until(num_points, |points| {
+            points.iter().all(|x| x.unlift().is_none()) && points.iter().all_unique()
+        })
     }
 }
 

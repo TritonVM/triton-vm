@@ -79,6 +79,7 @@ A summary of all instructions and which groups they are part of is given in the 
 | `xb_mul`            |                 |                              |    x    |    x     |                   |    x     |          |                 |                           |                        |                                 |                 |                    |                   |                             |
 | `read_io` + `n`     |        x        |              x               |         |    x     |                   |          |    x     |                 |             x             |                        |                                 |                 |                    |                   |                             |
 | `write_io` + `n`    |        x        |              x               |         |    x     |                   |          |    x     |                 |                           |                        |                                 |                 |                    |                   |              x              |
+| `write_pcs` + `n`   |        x        |              x               |         |    x     |                   |          |    x     |                 |                           |                        |                                 |                 |                    |                   |              x              |
 | `merkle_step`       |                 |                              |    x    |    x     |                   |    x     |          |                 |                           |                        |                6                |                 |                    |                   |                             |
 | `merkle_step_mem`   |                 |                              |    x    |          |                   |    x     |          |                 |                           |                        |                8                |                 |                    |                   |                             |
 | `xx_dot_step`       |                 |                              |    x    |          |                   |    x     |          |                 |                           |           x            |                5                |                 |                    |                   |                             |
@@ -180,11 +181,13 @@ Therefore, the instruction argument's correct binary decomposition is known to b
 
 1. The running evaluation for standard input remains unchanged.
 2. The running evaluation for standard output remains unchanged.
+3. The running evaluation for the obligation stream remains unchanged.
 
 ### Polynomials
 
 1. `RunningEvaluationStandardInput' - RunningEvaluationStandardInput`
 2. `RunningEvaluationStandardOutput' - RunningEvaluationStandardOutput`
+3. `ObligationStreamEvalArg' - ObligationStreamEvalArg`
 
 ## Group `no_ram`
 

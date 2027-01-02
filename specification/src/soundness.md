@@ -6,10 +6,15 @@ system is *sound with soundness error $\varepsilon$* if, for every false claim,
 every prover convinces the verifier with probability at most $\varepsilon$.
 
 For Triton VM, the claim consists of the program digest, the version of Triton
-VM, the public input, and the public output. A witness for the claim consists of
+VM, the public input, the public output, and a list of obligations. The
+*obligation stream* of the claim is the encoding of that list with `BFieldCodec`,
+without its first element. A witness for the claim consists of
 a program whose digest is the one in the claim, together with the secret input
 (the non-determinism) and the initial RAM under which that program, run on the
-claim's public input, halts and produces the claim's public output.
+claim's public input, halts, produces the claim's public output, and writes the
+claim's obligation stream with `write_pcs`. This page does not use what the
+obligations state; the chapter on
+[Obligation Soundness](obligation-soundness.md) adds that they hold.
 
 Knowledge soundness strengthens soundness: a prover that convinces the verifier
 must know a witness. This page establishes it for the interactive protocol, in
@@ -167,6 +172,11 @@ a verifier challenge.
 The verifier also checks, at each queried index of the first FRI round, that $y$
 is consistent with the opened rows of the main, auxiliary, and quotient tables.
 
+For a claim with obligations, obligation rounds follow round 4, and the
+low-degree test runs on a word $y'$ that adds words of the obligations to $y$.
+The chapter on [Obligation Soundness](obligation-soundness.md) describes them.
+It requires STIR; with FRI, the verifier rejects every claim with obligations.
+
 > **Note:** The prover chooses $N$, and the verifier rejects $\log_2 N > 28$.
 > This page reports the error for $N = 2^{28}$, the largest accepted trace
 > length, and for $N = 2^{21}$, a typical one. The error is not smaller at
@@ -250,7 +260,7 @@ The page relies on the following two properties.
   every $j$. Then the main table records a correct execution: a program whose
   [Tip5](https://eprint.iacr.org/2023/107) digest is the one in the claim, run
   on the claim's public input, some secret input, and some initial RAM, halts
-  with the claim's public output.
+  with the claim's public output and the claim's obligation stream.
 
 The section [Round 1](#round-1-table-linking-challenges) uses the two properties
 together. If the main table does not record a correct execution, then (AIR2)
@@ -611,6 +621,34 @@ finds it there. The sections below give the error of each round.
 
 ## Round-by-Round Errors
 
+**Challenges outside the base field.** The verifier samples some challenges
+again until they lie in a set $S \subseteq \mathbb{E}$, so that no division by
+the distance of the challenge from a point of a domain fails; every domain is a
+subset of $\mathbb{F}$. Such a challenge is uniform in $S$:
+
+- $\alpha$ (Round 3), with $S$ the set of $\alpha$ with $\alpha^k \notin \mathbb{F}$;
+- the folding challenges, the out-of-domain points and the degree-correction
+  challenges of STIR, and the out-of-domain points of the obligation rounds,
+  with $S = \mathbb{E} \setminus \mathbb{F}$ for one point, and the tuples
+  of distinct points of $\mathbb{E} \setminus \mathbb{F}$ for several.
+
+An event of probability $\varepsilon$ for a uniform challenge in $\mathbb{E}$
+(or $\mathbb{E}^\mathsf{s}$) has probability at most
+$\varepsilon \cdot \vert \mathbb{E} \vert / \vert S \vert$ for a uniform
+challenge in $S$. Since $\alpha^k \in \mathbb{F}$ has at most $k \vert \mathbb{F} \vert$
+solutions, and $\mathsf{s}$ points miss $\mathbb{F}$ and each
+other except with probability at most
+$\mathsf{s} (\vert \mathbb{F} \vert + \mathsf{s}) / \vert \mathbb{E} \vert$,
+every $S$ has $\vert S \vert \geqslant (1 - 2^{-117}) \vert \mathbb{E} \vert$
+(or the same for $\mathbb{E}^\mathsf{s}$), given $\mathsf{s} \leqslant 2^{10}$. That holds: `num_ood_queries` gives
+$\mathsf{s} = \lceil (\lambda - 1 + 2 \log_2 \ell) / (192 - \lceil \log_2 B \rceil) \rceil$
+for a code of degree bound $B \leqslant 2^{31}$, which is at most $2^{10}$
+whenever $\lambda + 2 \log_2 \ell < 161 \cdot 2^{10}$, far beyond every
+parameter set in use. So every bound below, stated for
+uniform challenges, holds for the verifier up to a factor $1 + 2^{-116}$, which
+changes no security level by more than $2^{-115}$ bits. The bounds keep their
+terms for *bad* challenges, which now have probability 0, as upper bounds.
+
 ### Round 1: Table-Linking Challenges
 
 Fix a list member of the main table that does not encode a valid execution. If
@@ -647,7 +685,7 @@ most 10 terms to those arguments.
 | Argument | Kind | Terms per row (client + server) | $\deg \Delta_j + n_j$ at most |
 | :--- | :--- | :--- | ---: |
 | [Program attestation](program-attestation.md) | evaluation | program table: 1 chunk per 10 rows; hash table: 1 chunk per 6 rows | $N/6 + 9$ |
-| Standard input, standard output | evaluation | $5$, claim | $\max(5N, \text{length of the public input or output})$ |
+| Standard input, standard output, obligation stream | evaluation | $5$, claim | $\max(5N, \text{length of the public input, output or obligation stream})$ |
 | Instruction lookup | lookup | $1 + 1$ | $4N$ |
 | Op stack, RAM | permutation | $10 + 1$ | $10N$ |
 | Jump stack | permutation | $1 + 1$ | $N$ |
@@ -710,13 +748,13 @@ the at most $\ell$ list members gives
 
 $$ \varepsilon_{\boldsymbol{\chi}} := \frac{34 N \ell}{\vert \mathbb{E} \vert} . $$
 
-> **Note:** Let $L$ be the length of the claim's public input or output,
-> whichever is longer. A true claim has $L \leqslant 5N$, since `read_io` and
-> `write_io` move at most 5 elements per row. A false claim can have any $L$,
+> **Note:** Let $L$ be the length of the claim's public input, public output or
+> obligation stream, whichever is longest. A true claim has $L \leqslant 5N$,
+> since `read_io`, `write_io` and `write_pcs` move at most 5 elements per row. A false claim can have any $L$,
 > because the verifier does not compare $L$ with $N$. The bound above holds for
 > $L \leqslant 34N$. For larger $L$, replace $34N$ by $L$. Each doubling of $L$
 > beyond $34N$ costs one bit of security. Nothing in the protocol bounds $L$,
-> but the verifier reads the whole public input and output, so $L$ is at most
+> but the verifier reads the whole public input, output and obligation stream, so $L$ is at most
 > what the verifier is willing to process. A verifier that also rejects
 > $L > 34N$ keeps the bound above.
 
@@ -1278,10 +1316,10 @@ by the test `soundness_chapter_agrees_with_code`:
 | `num_quotient_segments` | $k$ | Quotient segments | 4 |
 | `air_fan_in` | | Rows per AIR constraint, hence the points $\alpha$ and $g\alpha$ | 2 |
 | `constraint_degree` | $\mathsf{d}$ | Maximal constraint degree | 4 |
-| `num_constraints` | $\mathsf{c}$ | AIR constraints | 620 |
+| `num_constraints` | $\mathsf{c}$ | AIR constraints | 625 |
 | `num_cascade_clients` | | Cascade lookups per hash-table row | 16 |
-| `num_main_columns` | $\mathsf{n}_\mathsf{main}$ | Columns of the main table | 384 |
-| `num_aux_columns` | $\mathsf{n}_\mathsf{aux}$ | Columns of the auxiliary table | 94 |
+| `num_main_columns` | $\mathsf{n}_\mathsf{main}$ | Columns of the main table | 385 |
+| `num_aux_columns` | $\mathsf{n}_\mathsf{aux}$ | Columns of the auxiliary table | 96 |
 | `num_deep_codeword_components` | $\mathsf{n}_\mathsf{deep}$ | DEEP words that $\gamma$ batches, one per point | 4 |
 | `max_log2_padded_height` | | Largest $\log_2 N$ the verifier accepts | 28 |
 | `last_fri_domain_len` | $\vert D_R \vert$ | Length of the last FRI codeword | 512 |
@@ -1314,7 +1352,7 @@ minimize $\varepsilon_\mathsf{IOP}$. All errors are given as $\log_2$:
 | `eps_extractor` | $\varepsilon_\mathsf{Ext}$ | -143.9 | -145.5 | -149.0 | -150.0 |
 | `eps_queries` | $\varepsilon_\mathsf{query}$ | -84.0 | -137.4 | -84.0 | -141.3 |
 | `eps_last_round` | $\varepsilon_\mathsf{last}$ | -183.0 | -183.0 | -183.0 | -183.0 |
-| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -84.00 | -136.60 | -84.00 | -141.05 |
+| `eps_rbr` | $\varepsilon_\mathsf{rbr}$ | -84.00 | -136.59 | -84.00 | -141.04 |
 | `eps_iop` | $\varepsilon_\mathsf{IOP}$ | -84.00 | -135.93 | -84.00 | -140.15 |
 <!-- soundness-results stop -->
 
@@ -1402,15 +1440,15 @@ page ends at the Johnson radius.
 
 ## Verifier Checks
 
-This section lists every check that the Rust verifier, `Verifier::verify` in `triton-vm/src/stark.rs`, performs on a proof. A *check* is a place where `Verifier::verify` returns an error, either directly or by propagating one with `?`. The error type is `VerificationError`. It is `#[non_exhaustive]` and has 16 variants: `Log2PaddedHeightTooLarge`, which enforces the bound on the padded height, and 15 others. One of the 15, `LdtVerificationError`, stands for the checks of the low-degree test. For FRI, whose verifier is in `triton-vm/src/low_degree_test/fri.rs`, they are listed individually below. For STIR, the chapter on [STIR Soundness](stir-soundness.md) lists them. For each check, the table gives the error it returns, the function that performs it, and the part of this page that relies on it. Functions of the FRI verifier belong to `FriVerifier` in `triton-vm/src/low_degree_test/fri.rs`.
+This section lists every check that the Rust verifier, `Verifier::verify` in `triton-vm/src/stark.rs`, performs on a proof. A *check* is a place where `Verifier::verify` returns an error, either directly or by propagating one with `?`. The error type is `VerificationError`. It is `#[non_exhaustive]` and has 21 variants: `Log2PaddedHeightTooLarge` and `Log2PaddedHeightTooSmall`, which enforce the bounds on the padded height; `MalformedObligation`, `UnsupportedObligation`, `IncorrectNumberOfObligationValues` and `ObligationAuthenticationFailure`, which the chapter on [Obligation Soundness](obligation-soundness.md#verifier-checks) lists; and 15 others. One of the 15, `LdtVerificationError`, stands for the checks of the low-degree test. For FRI, whose verifier is in `triton-vm/src/low_degree_test/fri.rs`, they are listed individually below. For STIR, the chapter on [STIR Soundness](stir-soundness.md) lists them. For each check, the table gives the error it returns, the function that performs it, and the part of this page that relies on it. Functions of the FRI verifier belong to `FriVerifier` in `triton-vm/src/low_degree_test/fri.rs`.
 
 | Check | Error | Function | Relied on by |
 | :--- | :--- | :--- | :--- |
 | The proof decodes to a sequence of proof items. | `ProofStreamError::DecodingError` | `ProofStream::try_from` | every round: each message has the type the round prescribes |
 | Each item is of the kind the protocol expects next. Rows and segment values are fixed-size arrays, so this also fixes their widths. | `ProofStreamError::UnexpectedItem`, also wrapped in `LdtVerificationError` | `ProofItem::try_into_*` | every round, as above |
 | No item is missing. | `ProofStreamError::EmptyQueue`, also wrapped in `LdtVerificationError` | `ProofStream::dequeue` | every round, as above |
-| $\log_2 N \leqslant 28$ | `Log2PaddedHeightTooLarge` | `Verifier::verify` | [the note on $N$](#the-interactive-oracle-proof); [Query Round](#query-round), where $\vert D \vert \leqslant 2^{31}$ makes the indices uniform; [Concrete Numbers](#concrete-numbers) |
-| The quotient equation holds. The claim enters it through `Challenges::new`, which computes the terminals of the program digest, the public input, and the public output. | `OutOfDomainQuotientValueMismatch` | `Verifier::verify` | [Round 3](#round-3-out-of-domain-point); the [conditions](#conditions) after round 4 |
+| $8 \leqslant \log_2 N \leqslant 28$ | `Log2PaddedHeightTooLarge`, `Log2PaddedHeightTooSmall` | `Verifier::verify` | [the note on $N$](#the-interactive-oracle-proof); [Query Round](#query-round), where $\vert D \vert \leqslant 2^{31}$ makes the indices uniform; [Concrete Numbers](#concrete-numbers) |
+| The quotient equation holds. The claim enters it through `Challenges::new`, which computes the terminals of the program digest, the public input, the public output, and the obligation stream. | `OutOfDomainQuotientValueMismatch` | `Verifier::verify` | [Round 3](#round-3-out-of-domain-point); the [conditions](#conditions) after round 4 |
 | The last FRI codeword has $\vert D_R \vert$ entries. | `LdtVerificationError::LastCodewordMismatch` | `initialize` | [Final Round](#final-round) |
 | Each FRI opening reveals $t$ values. | `LdtVerificationError::IncorrectNumberOfRevealedLeaves` | `assert_enough_leaves_were_received` | [Query Round](#query-round): $t$ queries |
 | The opened values $f_0(x)$ and $f_0(-x)$ are in the tree of $f_0$. | `LdtVerificationError::BadMerkleAuthenticationPath` | `authenticate_partial_codeword_a_for_first_round`, `authenticate_partial_codeword_b_for_round` | [Query Round](#query-round); [From IOP to Non-Interactive Proof](#from-iop-to-non-interactive-proof) |
@@ -1421,7 +1459,7 @@ This section lists every check that the Rust verifier, `Verifier::verify` in `tr
 | The last polynomial and the interpolant of the last codeword agree at a random point. | `LdtVerificationError::LastRoundPolynomialEvaluationMismatch` | `assert_last_round_codeword_corresponds_to_low_degree_polynomial` | [Final Round](#final-round): $\varepsilon_\mathsf{last}$ |
 | $t$ rows of the main table, $t$ rows of the auxiliary table, and $t$ rows of the quotient table are opened. | `IncorrectNumberOfMainTableRows`, `IncorrectNumberOfAuxTableRows`, `IncorrectNumberOfQuotientSegmentElements` | `Verifier::verify` | [FRI](#fri): $y$ is checked at every queried position |
 | The opened rows are in the trees of the main, auxiliary, and quotient tables. | `MainCodewordAuthenticationFailure`, `AuxiliaryCodewordAuthenticationFailure`, `QuotientCodewordAuthenticationFailure` | `Verifier::verify`, through `MerkleTreeInclusionProof::verify` | rounds 1 to 3, whose oracles these trees commit to; [From IOP to Non-Interactive Proof](#from-iop-to-non-interactive-proof) |
-| $f_0(x) = y(x)$, where $y(x)$ is computed from the opened rows | `CombinationCodewordMismatch` | `Verifier::verify` | [FRI](#fri) |
+| $f_0(x) = y(x)$, where $y(x)$ is computed from the opened rows; with obligations, $y'(x)$ of the chapter on [Obligation Soundness](obligation-soundness.md) | `CombinationCodewordMismatch` | `Verifier::verify` | [FRI](#fri) |
 
 The following checks are not relied on by this page.
 
@@ -1434,7 +1472,7 @@ The verifier differs from the protocol on this page in the following four respec
 
 - **FRI consistency.** The section [Query Round](#query-round) assumes that, for each query $x$, the verifier checks $f_0(\pm x) = y(\pm x)$ and $f_r(x^{2^r}) = \mathrm{fold}(f_{r-1}, z_r)(x^{2^r})$ for every $1 \leqslant r \leqslant R$, with the folding challenges $z_r$ and the fold defined in [FRI](#fri). The verifier compares $f_0$ with $y$ only at $x$, not at $-x$. For $1 \leqslant r < R$, it opens $f_r$ only at $-x^{2^r}$. At $x^{2^r}$, it uses the value it folded from round $r - 1$ in place of $f_r(x^{2^r})$, and it compares a folded value with a committed value only once, for $f_R$ at $x^{2^R}$. Every transcript that passes the assumed checks passes the verifier's checks, but not conversely. The bound $(1 - \delta)^t$, cited from [Block et al., Theorem 4.2](https://eprint.iacr.org/2023/1071), therefore does not apply directly to the verifier as implemented. The soundness of this variant of FRI is the subject of the chapter on [FRI Soundness](fri-soundness.md). It is out of scope for this page, which uses the errors $\varepsilon_{\mathsf{fold},r}$ and $\varepsilon_\mathsf{query}$ as derived for the checks described in [FRI](#fri).
 - **Version.** The verifier absorbs the claim, including `Claim::version`, into the sponge, but does not compare the version with `CURRENT_VERSION`. It checks every claim against the AIR of the current version, whatever version the claim names. So the version binds the proof to the claim only through the transcript, and the soundness error on this page is for claims about the current version of Triton VM.
-- **Bad out-of-domain points.** The verifier does not check whether $\alpha$ is bad in the sense of [Round 3](#round-3-out-of-domain-point). If $\alpha \in H$, `XFieldElement::inverse` panics while computing the zerofiers. If a queried point of $D$ equals $\alpha$, $g\alpha$, $\alpha^k$, or $(\zeta\alpha)^k$, the division in `Stark::deep_update` panics. A panic does not accept. The probability of a bad $\alpha$ is part of $\varepsilon_\alpha$, because the state function counts a bad $\alpha$ as escaping doom, so the soundness error needs no check for it.
+- **Bad out-of-domain points.** `Stark::sample_out_of_domain_point` samples $\alpha$ again until $\alpha^k \notin \mathbb{F}$ (section [Round-by-Round Errors](#round-by-round-errors)). Then $\alpha$, $g\alpha$, $\alpha^k$ and $(\zeta\alpha)^k$ lie outside $\mathbb{F}$, since $g, \zeta \in \mathbb{F}$, so no zerofier vanishes at $\alpha$ and no queried point of $D$ equals one of them: $\alpha$ is never bad, and neither the zerofiers nor `Stark::deep_update` divide by 0.
 
-  Two further panics are not checks either, and no bound on this page depends on them. `barycentric_evaluate`, which the check on the last polynomial uses, inverts a batch of differences and panics if the sampled point coincides with a point of the evaluation domain of the last codeword; for FRI that domain has 512 points, so this happens with probability about $2^{-183}$. `ProofStream::sample_indices` asserts that the length it samples below is a power of two that fits in a `u32`, which holds for every $\log_2 N \leqslant 28$ at the default expansion factor. Neither accepts a proof.
-- **Length of the public input and output.** The verifier does not bound the length $L$ of the public input or output. The bound $\varepsilon_{\boldsymbol{\chi}}$ holds for $L \leqslant 34N$; the note at the end of [Round 1](#round-1-table-linking-challenges) gives the error for larger $L$.
+  Two panics are not checks, and no bound on this page depends on them. `barycentric_evaluate`, which the check on the last polynomial uses, inverts a batch of differences and panics if the sampled point coincides with a point of the evaluation domain of the last codeword; for FRI that domain has 512 points, so this happens with probability about $2^{-183}$. `ProofStream::sample_indices` asserts that the length it samples below is a power of two that fits in a `u32`, which holds for every $\log_2 N \leqslant 28$ at the default expansion factor. Neither accepts a proof.
+- **Length of the public input, output and obligation stream.** The verifier does not bound the length $L$ of the public input, output or obligation stream. The bound $\varepsilon_{\boldsymbol{\chi}}$ holds for $L \leqslant 34N$; the note at the end of [Round 1](#round-1-table-linking-challenges) gives the error for larger $L$.

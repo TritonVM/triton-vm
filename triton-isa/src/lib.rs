@@ -236,6 +236,7 @@ macro_rules! triton_asm {
     [write_mem $arg:literal; $num:expr] => { vec![ $crate::triton_instr!(write_mem $arg); $num ] };
     [read_io $arg:literal; $num:expr] => { vec![ $crate::triton_instr!(read_io $arg); $num ] };
     [write_io $arg:literal; $num:expr] => { vec![ $crate::triton_instr!(write_io $arg); $num ] };
+    [write_pcs $arg:literal; $num:expr] => { vec![ $crate::triton_instr!(write_pcs $arg); $num ] };
     [$instr:ident; $num:expr] => { vec![ $crate::triton_instr!($instr); $num ] };
 
     // entry point
@@ -325,6 +326,11 @@ macro_rules! triton_instr {
     (write_io $arg:literal) => {{
         let argument = $crate::op_stack::NumberOfWords::try_from($arg).unwrap();
         let instruction = $crate::instruction::AnInstruction::<String>::WriteIo(argument);
+        $crate::instruction::LabelledInstruction::Instruction(instruction)
+    }};
+    (write_pcs $arg:literal) => {{
+        let argument = $crate::op_stack::NumberOfWords::try_from($arg).unwrap();
+        let instruction = $crate::instruction::AnInstruction::<String>::WritePcs(argument);
         $crate::instruction::LabelledInstruction::Instruction(instruction)
     }};
     ($instr:ident) => {{

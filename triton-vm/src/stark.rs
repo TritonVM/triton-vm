@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+
 use std::ops::Mul;
 use std::ops::MulAssign;
 use std::ops::RangeInclusive;
@@ -46,6 +47,7 @@ use crate::proof::Claim;
 use crate::proof::Proof;
 use crate::proof_item::ProofItem;
 use crate::proof_stream::ProofStream;
+use crate::stark::obligations::ObligationPlan;
 use crate::table::RandQuotientSegments;
 use crate::table::auxiliary_table::Evaluable;
 use crate::table::master_table::BfeSlice;
@@ -68,6 +70,10 @@ use crate::table::master_table::offset_rng_seed;
 /// length 2^32, for which the leaf indices of the corresponding Merkle trees
 /// are no longer `u32`s.
 pub(crate) const MAX_LOG2_PADDED_HEIGHT: u32 = 28;
+
+/// The smallest log₂ of the padded height that the verifier accepts. A prover
+/// never pads to less; the recursive verifier of tasm-lib needs this bound.
+pub const MIN_LOG2_PADDED_HEIGHT: u32 = 8;
 
 /// The number of segments the quotient polynomial is split into.
 /// Helps keeping the low-degree test domain small.
@@ -162,6 +168,11 @@ pub struct Stark {
 pub use ldt_choice::LdtChoice;
 
 // The derived implementations mention the deprecated variant `Fri`.
+#[allow(deprecated)]
+mod obligations;
+pub use obligations::ObligationCheck;
+
+// The derives use the deprecated variant `Fri`.
 #[allow(deprecated)]
 mod ldt_choice {
     use arbitrary::Arbitrary;
@@ -629,7 +640,7 @@ impl Prover {
 
         profiler!(start "out-of-domain rows");
         let trace_domain_generator = master_main_table.domains().trace.generator();
-        let out_of_domain_point_curr_row = proof_stream.sample_scalars(1)[0];
+        let out_of_domain_point_curr_row = Stark::sample_out_of_domain_point(&mut proof_stream);
         let out_of_domain_point_next_row = trace_domain_generator * out_of_domain_point_curr_row;
 
         let out_of_domain_points = [out_of_domain_point_curr_row, out_of_domain_point_next_row];
@@ -846,7 +857,7 @@ impl Prover {
         profiler!(stop "sum");
         profiler!(stop "DEEP");
 
-        let combination_codeword = if ldt_domain_is_short_domain {
+        let mut combination_codeword = if ldt_domain_is_short_domain {
             deep_codeword
         } else {
             profiler!(start "combined DEEP polynomial LDE" ("LDE"));
@@ -857,6 +868,21 @@ impl Prover {
             deep_codeword
         };
         assert_eq!(domains.ldt.len(), combination_codeword.len());
+
+        profiler!(start "obligations");
+        let obligation_openings = if claim.obligations.is_empty() {
+            vec![]
+        } else {
+            let plan = ObligationPlan::new(&self.parameters, &claim.obligations, &*ldt)?;
+            profiler!(start "commit to the witnesses");
+            let commitments = self.obligation_commitments(claim, aet)?;
+            profiler!(stop "commit to the witnesses");
+            profiler!(start "rounds");
+            let openings = plan.prove(commitments, &mut proof_stream, &mut combination_codeword)?;
+            profiler!(stop "rounds");
+            openings
+        };
+        profiler!(stop "obligations");
 
         profiler!(start "low-degree test");
         let revealed_current_row_indices =
@@ -923,7 +949,57 @@ impl Prover {
         ));
         profiler!(stop "open trace leafs");
 
+        profiler!(start "open obligations");
+        for (codewords, merkle_tree) in obligation_openings {
+            let values = revealed_current_row_indices
+                .iter()
+                .flat_map(|&i| crate::obligation::row(&codewords, i))
+                .collect();
+            let authentication_structure =
+                merkle_tree.authentication_structure(&revealed_current_row_indices)?;
+            proof_stream.enqueue(ProofItem::ObligationValues(values));
+            proof_stream.enqueue(ProofItem::AuthenticationStructure(authentication_structure));
+        }
+        profiler!(stop "open obligations");
+
         Ok(proof_stream.into())
+    }
+
+    /// The codewords, the Merkle tree and the polynomials of each of the claim's
+    /// obligations, from the witnesses in the execution trace. Fails if an
+    /// obligation does not match its witness.
+    fn obligation_commitments(
+        &self,
+        claim: &Claim,
+        aet: &AlgebraicExecutionTrace,
+    ) -> Result<Vec<obligations::Commitment>, ProvingError> {
+        let witnesses = &aet.obligation_witnesses;
+        if witnesses.len() != claim.obligations.len() {
+            return Err(ProvingError::ObligationWitnessCountMismatch {
+                witnesses: witnesses.len(),
+                obligations: claim.obligations.len(),
+            });
+        }
+        claim
+            .obligations
+            .iter()
+            .zip(witnesses)
+            .enumerate()
+            .map(|(j, (obligation, witness))| {
+                let mismatch = || ProvingError::ObligationWitnessMismatch(j);
+                let degree_bound = obligation.degree_bound as usize;
+                if witness.coefficients.iter().any(|c| c.len() > degree_bound) {
+                    return Err(mismatch());
+                }
+                let (expected, codewords, merkle_tree) = witness
+                    .commit(obligation.degree_bound)
+                    .ok_or_else(mismatch)?;
+                if &expected != obligation {
+                    return Err(mismatch());
+                }
+                Ok((codewords, merkle_tree, witness.polynomials()))
+            })
+            .collect()
     }
 
     /// Whether to cache the low-degree extended trace, unless configured
@@ -1844,6 +1920,9 @@ impl Verifier {
         if log2_padded_height > MAX_LOG2_PADDED_HEIGHT {
             return Err(VerificationError::Log2PaddedHeightTooLarge);
         };
+        if log2_padded_height < MIN_LOG2_PADDED_HEIGHT {
+            return Err(VerificationError::Log2PaddedHeightTooSmall);
+        };
 
         let padded_height = 1 << log2_padded_height;
         let ldt = self.parameters.ldt(padded_height)?;
@@ -1880,7 +1959,7 @@ impl Verifier {
         profiler!(start "dequeue ood point and rows" ("hash"));
         let trace_domain_generator =
             ArithmeticDomain::generator_for_length(trace_domain_len as u64)?;
-        let out_of_domain_point_curr_row = proof_stream.sample_scalars(1)[0];
+        let out_of_domain_point_curr_row = Stark::sample_out_of_domain_point(&mut proof_stream);
         let out_of_domain_point_next_row = trace_domain_generator * out_of_domain_point_curr_row;
         let ood_point_curr_row_pow_num_segments =
             out_of_domain_point_curr_row.mod_pow_u32(NUM_QUOTIENT_SEGMENTS as u32);
@@ -2016,6 +2095,14 @@ impl Verifier {
                 .sum();
         profiler!(stop "sum out-of-domain values");
 
+        profiler!(start "obligations");
+        let obligation_check = self.parameters.verify_obligation_rounds(
+            &claim.obligations,
+            &mut proof_stream,
+            &*ldt,
+        )?;
+        profiler!(stop "obligations");
+
         // verify low degree of combination polynomial
         profiler!(start "low-degree test");
         let ldt_transcript = ldt.verify(&mut proof_stream)?;
@@ -2117,16 +2204,30 @@ impl Verifier {
             return Err(VerificationError::QuotientCodewordAuthenticationFailure);
         }
         profiler!(stop "Merkle verify (combined quotient)");
+
+        profiler!(start "Merkle verify (obligations)" ("hash"));
+        let obligation_values = match &obligation_check {
+            None => vec![],
+            Some(check) => {
+                check
+                    .read_openings(&mut proof_stream, revealed_current_row_indices)?
+                    .0
+            }
+        };
+        profiler!(stop "Merkle verify (obligations)");
         profiler!(stop "check leafs");
 
         profiler!(start "linear combination");
-        for (&row_idx, main_row, aux_row, quotient_segments_elements, &revealed_value) in izip!(
-            revealed_current_row_indices,
-            main_table_rows,
-            aux_table_rows,
-            revealed_quotient_segments_elements,
-            revealed_ldt_values,
-        ) {
+        for (query, (&row_idx, main_row, aux_row, quotient_segments_elements, &revealed_value)) in
+            izip!(
+                revealed_current_row_indices,
+                main_table_rows,
+                aux_table_rows,
+                revealed_quotient_segments_elements,
+                revealed_ldt_values,
+            )
+            .enumerate()
+        {
             let main_row = Array1::from(main_row.to_vec());
             let aux_row = Array1::from(aux_row.to_vec());
             let current_ldt_domain_value = ldt.initial_domain().value(row_idx as u32);
@@ -2192,7 +2293,11 @@ impl Verifier {
                 quot_curr_row_times_zeta_pow_num_segments_deep_value,
             ];
             let deep_value_components = Array1::from(deep_value_components.to_vec());
-            if revealed_value != weights.deep.dot(&deep_value_components) {
+            let mut expected_value = weights.deep.dot(&deep_value_components);
+            if let Some(check) = &obligation_check {
+                expected_value += check.value(current_ldt_domain_value, &obligation_values[query]);
+            }
+            if revealed_value != expected_value {
                 return Err(VerificationError::CombinationCodewordMismatch);
             };
             profiler!(stop "combination codeword equality");
@@ -2403,6 +2508,12 @@ impl Stark {
         max_degree_supported_by_that_smallest_arithmetic_domain as isize
     }
 
+    /// The degree bound of the codeword that the low-degree test `ldt` of this
+    /// STARK decides: polynomials of smaller degree are low.
+    pub fn ldt_degree_bound(&self, ldt: &dyn LowDegreeTest) -> usize {
+        ldt.initial_domain().len() >> self.log2_ldt_expansion_factor
+    }
+
     /// Derive the low-degree test (usually abbreviated “LDT”) for this STARK.
     ///
     /// The length of the [low-degree test domain](ArithmeticDomain) has a major
@@ -2608,6 +2719,15 @@ impl Stark {
         ldt.num_first_round_queries()
             + NUM_QUOTIENT_SEGMENTS * x_field_element::EXTENSION_DEGREE * AIR_FAN_IN
             + 1
+    }
+
+    /// The out-of-domain point α, sampled again until `α^k` lies outside the
+    /// base field, for `k` the number of quotient segments. Then α, gα, `α^k`
+    /// and `(ζα)^k` all lie outside the base field, which contains every
+    /// domain, so no zerofier vanishes at α and no DEEP update divides by 0.
+    pub fn sample_out_of_domain_point(proof_stream: &mut ProofStream) -> XFieldElement {
+        let k = NUM_QUOTIENT_SEGMENTS as u32;
+        proof_stream.sample_scalars_until(1, |a| a[0].mod_pow_u32(k).unlift().is_none())[0]
     }
 
     /// Given `f(x)` (the in-domain evaluation of polynomial `f` in `x`), the
@@ -3091,12 +3211,34 @@ pub(crate) mod tests {
 
         insta::assert_snapshot!(
             Tip5::hash(&proof),
-            @"12938148258718364552,\
-            08320300036077520696,\
-            00592138266325268054,\
-            16715090690720903051,\
-            08347713088463873470",
+            @"06497115972663030588,\
+            09886597286058009074,\
+            07839201205940993871,\
+            06056014836540785061,\
+            01600274645983605132",
         );
+    }
+
+    #[macro_rules_attr::apply(test)]
+    fn too_low_padded_height_results_in_immediate_verification_failure() {
+        let program = triton_program!(halt);
+        let claim = Claim::about_program(&program);
+        let (aet, _) =
+            VM::trace_execution(program, PublicInput::default(), NonDeterminism::default())
+                .unwrap();
+        assert!(aet.padded_height() >= 1 << MIN_LOG2_PADDED_HEIGHT);
+
+        let stark = Stark::low_security();
+        let proof = stark.prove(&claim, &aet).unwrap();
+        let mut proof_stream = ProofStream::try_from(&proof).unwrap();
+        for proof_item in &mut proof_stream.items {
+            if let ProofItem::Log2PaddedHeight(h) = proof_item {
+                *h = MIN_LOG2_PADDED_HEIGHT - 1
+            };
+        }
+        let proof = Proof::from(proof_stream);
+        let verdict = stark.verify(&claim, &proof);
+        let_assert!(Err(VerificationError::Log2PaddedHeightTooSmall) = verdict);
     }
 
     #[macro_rules_attr::apply(proptest)]
@@ -4054,6 +4196,18 @@ pub(crate) mod tests {
         triton_constraints_evaluate_to_zero(test_program_for_xb_mul())
     }
 
+    #[macro_rules_attr::apply(proptest(cases = 5))]
+    fn constraints_evaluate_to_zero_on_program_writing_obligations(
+        #[strategy(arb())] obligation: crate::obligation::Obligation,
+    ) {
+        let stream = crate::obligation::Obligation::stream(&[obligation]);
+        let mut code = "read_io 1 write_pcs 1 read_io 2 swap 1 write_pcs 2 ".to_string();
+        code += &"read_io 1 write_pcs 1 ".repeat(stream.len() - 3);
+        let program = isa::program::Program::from_code(&(code + "halt")).unwrap();
+        let program = TestableProgram::new(program).with_input(stream);
+        prop_assert!(triton_constraints_evaluate_to_zero(program).is_ok());
+    }
+
     #[macro_rules_attr::apply(test)]
     fn constraints_evaluate_to_zero_on_program_for_read_io_write_io() -> ConstraintResult {
         triton_constraints_evaluate_to_zero(test_program_for_read_io_write_io())
@@ -4773,7 +4927,12 @@ pub(crate) mod tests {
             .copied()
             .collect::<HashSet<_>>();
 
+        // `write_pcs` writes an obligation, which only a program with a
+        // matching witness can prove, for one choice of STARK parameters. The
+        // tests of module `obligation` and
+        // `constraints_evaluate_to_zero_on_program_writing_obligations` cover it.
         let all_opcodes = Instruction::iter()
+            .filter(|instruction| !matches!(instruction, Instruction::WritePcs(_)))
             .map(|instruction| instruction.opcode_b())
             .collect::<HashSet<_>>();
 

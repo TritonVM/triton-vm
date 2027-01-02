@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a3976fa01a24bcd2aceca180a9ae3ede6bd17c7a75cd91e69e85070028fe1a5c # shrinks to input = _StreamDecodesToTheObligationsArgs { obligations: [Obligation { root: Digest([BFieldElement(0), BFieldElement(0), BFieldElement(0), BFieldElement(0), BFieldElement(0)]), domain_offset: BFieldElement(0), log2_domain_length: 0, degree_bound: 0, evaluations: [] }] }

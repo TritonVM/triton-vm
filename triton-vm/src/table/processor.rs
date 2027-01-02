@@ -125,6 +125,7 @@ impl TraceTable for ProcessorTable {
         let all_column_generators = [
             auxiliary_column_input_table_eval_argument,
             auxiliary_column_output_table_eval_argument,
+            auxiliary_column_obligation_stream_eval_argument,
             auxiliary_column_instruction_lookup_argument,
             auxiliary_column_op_stack_table_perm_argument,
             auxiliary_column_ram_table_perm_argument,
@@ -205,6 +206,25 @@ fn auxiliary_column_output_table_eval_argument(
             previous_row[output_symbol_column.main_index()]
         });
         Some(affine_map_for_absorbing(output_symbols, indeterminate))
+    });
+}
+
+fn auxiliary_column_obligation_stream_eval_argument(
+    main_table: ArrayView2<BFieldElement>,
+    challenges: &Challenges,
+    column: &mut [XFieldElement],
+) {
+    let indeterminate = challenges[ChallengeId::ObligationStreamIndeterminate];
+    par_running_affine_maps_into(column, EvalArg::default_initial(), |row_idx| {
+        let (previous_row, _) = row_window(main_table, row_idx)?;
+        let Some(Instruction::WritePcs(st)) = instruction_from_row(previous_row) else {
+            return None;
+        };
+        let symbols = (0..st.num_words()).map(|i| {
+            let symbol_column = ProcessorTable::op_stack_column_by_index(i);
+            previous_row[symbol_column.main_index()]
+        });
+        Some(affine_map_for_absorbing(symbols, indeterminate))
     });
 }
 
@@ -1652,6 +1672,29 @@ pub(crate) mod tests {
         ];
         let debug_info = TestRowsDebugInfo {
             instruction: Instruction::WriteIo(n),
+            debug_cols_curr_row: debug_cols.to_vec(),
+            debug_cols_next_row: debug_cols.to_vec(),
+        };
+        assert_constraints_for_rows_with_debug_info(&test_rows, debug_info);
+    }
+
+    #[macro_rules_attr::apply(proptest(cases = 20))]
+    fn transition_constraints_for_instruction_write_pcs_n(#[strategy(arb())] n: NumberOfWords) {
+        let program = triton_program! {divine 5 write_pcs {n} halt};
+
+        let non_determinism = (1..=16).map(|b| bfe!(b)).collect_vec();
+        let program = TestableProgram::new(program).with_non_determinism(non_determinism);
+        let test_rows = [test_row_from_testable_program(program, 1)];
+        let debug_cols = [
+            MainColumn::ST0,
+            MainColumn::ST1,
+            MainColumn::ST2,
+            MainColumn::ST3,
+            MainColumn::ST4,
+            MainColumn::ST5,
+        ];
+        let debug_info = TestRowsDebugInfo {
+            instruction: Instruction::WritePcs(n),
             debug_cols_curr_row: debug_cols.to_vec(),
             debug_cols_next_row: debug_cols.to_vec(),
         };

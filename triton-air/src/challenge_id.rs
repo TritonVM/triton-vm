@@ -34,6 +34,12 @@ pub enum ChallengeId {
     /// [eval]: crate::cross_table_argument::EvalArg
     StandardOutputIndeterminate,
 
+    /// The indeterminate for the [Evaluation Argument][eval] with the
+    /// obligation stream, which instruction `write_pcs` writes to.
+    ///
+    /// [eval]: crate::cross_table_argument::EvalArg
+    ObligationStreamIndeterminate,
+
     /// The indeterminate for the instruction
     /// [Lookup Argument](crate::cross_table_argument::LookupArg)
     /// between the [Processor Table](crate::table::processor) and the
@@ -189,6 +195,13 @@ pub enum ChallengeId {
     /// [eval]: crate::cross_table_argument::EvalArg
     StandardOutputTerminal,
 
+    /// The terminal for the [`EvaluationArgument`][eval] with the obligation
+    /// stream. Makes use of challenge
+    /// [`ObligationStreamIndeterminate`][Self::ObligationStreamIndeterminate].
+    ///
+    /// [eval]: crate::cross_table_argument::EvalArg
+    ObligationStreamTerminal,
+
     /// The terminal for the [`EvaluationArgument`][eval] establishing
     /// correctness of the
     /// [Lookup Table](crate::table::lookup::LookupTable).
@@ -215,7 +228,7 @@ impl ChallengeId {
     ///
     /// The IDs of the derived challenges are guaranteed to be larger than the
     /// challenges they are derived from.
-    pub const NUM_DERIVED_CHALLENGES: usize = 4;
+    pub const NUM_DERIVED_CHALLENGES: usize = 5;
 
     pub const fn index(&self) -> usize {
         *self as usize
@@ -243,6 +256,7 @@ pub(crate) mod tests {
         const DERIVED: [ChallengeId; ChallengeId::NUM_DERIVED_CHALLENGES] = [
             ChallengeId::StandardInputTerminal,
             ChallengeId::StandardOutputTerminal,
+            ChallengeId::ObligationStreamTerminal,
             ChallengeId::LookupTablePublicTerminal,
             ChallengeId::CompressedProgramDigest,
         ];

@@ -165,6 +165,27 @@ pub enum ProvingError {
     #[error("claimed public output does not match actual public output")]
     PublicOutputMismatch,
 
+    #[error("claimed obligations do not match the obligation stream the program wrote")]
+    ObligationStreamMismatch,
+
+    #[error("the witness of obligation {0} does not discharge it")]
+    ObligationWitnessMismatch(usize),
+
+    #[error("got {witnesses} obligation witnesses for {obligations} obligations")]
+    ObligationWitnessCountMismatch {
+        witnesses: usize,
+        obligations: usize,
+    },
+
+    #[error("obligation {0} is not well formed")]
+    MalformedObligation(usize),
+
+    #[error(
+        "obligation {0} is unsupported, or the claim has more obligations than {0}, \
+         or the low-degree test is FRI"
+    )]
+    UnsupportedObligation(usize),
+
     #[error("expected row of length {expected_len} but got {actual_len}")]
     TableRowConversionError {
         expected_len: usize,
@@ -199,6 +220,9 @@ pub enum VerificationError {
     #[error("received a log₂ padded height larger than 28")]
     Log2PaddedHeightTooLarge,
 
+    #[error("received a log₂ padded height smaller than 8")]
+    Log2PaddedHeightTooSmall,
+
     #[error("received and computed out-of-domain quotient values don't match")]
     OutOfDomainQuotientValueMismatch,
 
@@ -213,6 +237,21 @@ pub enum VerificationError {
 
     #[error("received and computed combination codewords don't match")]
     CombinationCodewordMismatch,
+
+    #[error("obligation {0} is not well formed")]
+    MalformedObligation(usize),
+
+    #[error(
+        "obligation {0} is unsupported, or the claim has more obligations than {0}, \
+         or the low-degree test is FRI"
+    )]
+    UnsupportedObligation(usize),
+
+    #[error("received the wrong number of values of an obligation's function")]
+    IncorrectNumberOfObligationValues,
+
+    #[error("failed to verify authentication path for an obligation's function")]
+    ObligationAuthenticationFailure,
 
     #[error("the number of received combination codeword indices does not match the parameters")]
     IncorrectNumberOfRowIndices,
